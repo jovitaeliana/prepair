@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Crab">
+  <title>Crab</title>
+  <defs>
+    <linearGradient id="crab-shell" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF8D72"/><stop offset="1" stop-color="#E8563F"/></linearGradient>
+    <linearGradient id="crab-claw" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF9B80"/><stop offset="1" stop-color="#E2563F"/></linearGradient>
+    <radialGradient id="crab-eye" cx=".45" cy=".3" r=".75"><stop offset="0" stop-color="#8E3F27"/><stop offset="1" stop-color="#34110A"/></radialGradient>
+    <clipPath id="crab-body-clip"><ellipse cx="128" cy="162" rx="80" ry="60"/></clipPath>
+  </defs>
+  <!-- Legs: an outline stroke under a body-coloured stroke. -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <g stroke="#9C3424" stroke-width="19">
+      <path id="crab-leg-l" d="M74 180Q46 186 38 212M84 194Q62 208 60 232M100 202Q90 218 92 238"/>
+      <use href="#crab-leg-l" transform="translate(256 0) scale(-1 1)"/>
+    </g>
+    <g stroke="#EE674F" stroke-width="10">
+      <use href="#crab-leg-l"/>
+      <use href="#crab-leg-l" transform="translate(256 0) scale(-1 1)"/>
+    </g>
+    <g stroke="#FFB49E" stroke-width="3" opacity=".7">
+      <path id="crab-leg-shine" d="M60 186Q50 192 46 200M70 204Q64 212 62 220"/>
+      <use href="#crab-leg-shine" transform="translate(256 0) scale(-1 1)"/>
+    </g>
+  </g>
+  <!-- Claws, drawn once and mirrored. -->
+  <g id="crab-claw-l">
+    <path d="M84 156Q64 142 62 118" fill="none" stroke="#9C3424" stroke-width="30" stroke-linecap="round"/>
+    <path d="M84 156Q64 142 62 118" fill="none" stroke="url(#crab-claw)" stroke-width="20" stroke-linecap="round"/>
+    <g transform="rotate(-14 60 96)">
+      <path d="M38 122C16 104 14 60 38 38C46 31 58 30 64 36C58 46 56 58 62 68C64 58 70 50 78 46C88 43 96 50 96 60C99 82 94 106 80 120C68 131 50 131 38 122Z" fill="url(#crab-claw)" stroke="#9C3424" stroke-width="5" stroke-linejoin="round"/>
+      <path d="M58 44L63 48L58 52M62 60L66 63M80 54L76 58L80 62" fill="none" stroke="#9C3424" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+      <ellipse cx="30" cy="78" rx="6" ry="16" fill="#fff" opacity=".45" transform="rotate(-6 30 78)"/>
+      <circle cx="70" cy="108" r="3.2" fill="#FFB49E" opacity=".8"/>
+      <circle cx="56" cy="114" r="2.2" fill="#FFB49E" opacity=".8"/>
+    </g>
+  </g>
+  <use href="#crab-claw-l" transform="translate(256 0) scale(-1 1)"/>
+  <!-- Body: ellipse plus two eye bumps, outlined as one shape. -->
+  <g stroke="#9C3424" stroke-width="10">
+    <ellipse cx="128" cy="162" rx="80" ry="60"/>
+    <circle cx="100" cy="114" r="30"/>
+    <circle cx="156" cy="114" r="30"/>
+  </g>
+  <g fill="url(#crab-shell)">
+    <ellipse cx="128" cy="162" rx="80" ry="60"/>
+    <circle cx="100" cy="114" r="30"/>
+    <circle cx="156" cy="114" r="30"/>
+  </g>
+  <path d="M40 172Q128 206 216 172V230H40Z" fill="#F8A88E" clip-path="url(#crab-body-clip)"/>
+  <path d="M54 174Q128 204 202 174" fill="none" stroke="#B9452F" stroke-width="3" stroke-linecap="round" opacity=".55"/>
+  <ellipse cx="90" cy="96" rx="10" ry="5.5" fill="#fff" opacity=".5" transform="rotate(-25 90 96)"/>
+  <ellipse cx="146" cy="96" rx="10" ry="5.5" fill="#fff" opacity=".5" transform="rotate(-25 146 96)"/>
+  <circle cx="186" cy="138" r="3.2" fill="#FFB49E" opacity=".8"/>
+  <circle cx="194" cy="150" r="2.2" fill="#FFB49E" opacity=".8"/>
+  <circle cx="66" cy="140" r="2.6" fill="#FFB49E" opacity=".8"/>
+  <!-- Face. -->
+  <circle cx="104" cy="120" r="16.5" fill="url(#crab-eye)"/>
+  <circle cx="152" cy="120" r="16.5" fill="url(#crab-eye)"/>
+  <circle cx="98" cy="112" r="6" fill="#fff"/>
+  <circle cx="146" cy="112" r="6" fill="#fff"/>
+  <circle cx="110" cy="128" r="2.6" fill="#fff" opacity=".9"/>
+  <circle cx="158" cy="128" r="2.6" fill="#fff" opacity=".9"/>
+  <ellipse cx="80" cy="150" rx="12.5" ry="7.5" fill="#FF5E66" opacity=".38"/>
+  <ellipse cx="176" cy="150" rx="12.5" ry="7.5" fill="#FF5E66" opacity=".38"/>
+  <path d="M116 152Q128 165 140 152" fill="none" stroke="#7E2416" stroke-width="3.6" stroke-linecap="round"/>
+</svg>

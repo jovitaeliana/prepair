@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="prepair">
+  <title>prepair</title>
+  <!-- Two P letterforms, one turned half a turn, facing each other: the pair.
+       Cyan is one player, blurple the other. The chevrons and bars between them are code. -->
+  <defs>
+    <linearGradient id="pp-tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#12304F"/>
+      <stop offset="1" stop-color="#071A2E"/>
+    </linearGradient>
+    <linearGradient id="pp-cyan" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3FE3FF"/>
+      <stop offset="1" stop-color="#00A8E8"/>
+    </linearGradient>
+    <linearGradient id="pp-blurple" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8F87FF"/>
+      <stop offset="1" stop-color="#5A4FF0"/>
+    </linearGradient>
+    <linearGradient id="pp-bars" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#00D4FF"/>
+      <stop offset="1" stop-color="#635BFF"/>
+    </linearGradient>
+    <radialGradient id="pp-glow" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#635BFF" stop-opacity=".35"/>
+      <stop offset="1" stop-color="#635BFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#pp-tile)"/>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="184.5" fill="none" stroke="#fff" stroke-opacity=".08"/>
+  <circle cx="512" cy="512" r="330" fill="url(#pp-glow)"/>
+  <!-- Cyan: a P turned half a turn. Bowl on the left, stem rising above it. -->
+  <path d="M466 408H372A104 104 0 0 0 372 616H440" fill="none" stroke="url(#pp-cyan)" stroke-width="76"/>
+  <path d="M468 236H544L464 654H388Z" fill="url(#pp-cyan)"/>
+  <!-- Blurple: a P. Bowl on the right, stem dropping below it. -->
+  <path d="M558 616H652A104 104 0 0 0 652 408H584" fill="none" stroke="url(#pp-blurple)" stroke-width="76"/>
+  <path d="M560 370H636L556 788H480Z" fill="url(#pp-blurple)"/>
+  <!-- Code between them. -->
+  <path d="M396 470L352 512L396 554" fill="none" stroke="#3FE3FF" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M628 470L672 512L628 554" fill="none" stroke="#8F87FF" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <g stroke="#F6F9FC" stroke-width="20" stroke-linecap="round">
+    <path d="M462 478H566"/>
+    <path d="M454 512H558"/>
+    <path d="M446 546H550"/>
+  </g>
+</svg>

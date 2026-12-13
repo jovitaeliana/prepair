@@ -1,4 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#c026d3"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">P</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="prepair">
+  <title>prepair</title>
+  <!-- Two p letterforms mirrored left to right, stems back to back: the pair.
+       Periwinkle is one player, white the other. A code chevron sits in each bowl. Indigo tile. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#5266EB"/>
+  <path d="M468 324H374A104 104 0 0 0 374 532H468" fill="none" stroke="#9CB4E8" stroke-width="64"/>
+  <rect x="436" y="292" width="64" height="440" rx="10" fill="#9CB4E8"/>
+  <path d="M556 324H650A104 104 0 0 1 650 532H556" fill="none" stroke="#FFFFFF" stroke-width="64"/>
+  <rect x="524" y="292" width="64" height="440" rx="10" fill="#FFFFFF"/>
+  <path d="M392 400L360 428L392 456" fill="none" stroke="#FFFFFF" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M632 400L664 428L632 456" fill="none" stroke="#9CB4E8" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
