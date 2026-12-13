@@ -1,0 +1,41 @@
+{
+  "name": "prepair",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Ranked interview prep ladder for a pair of players",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "postinstall": "install-electron",
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc -p tsconfig.node.json --noEmit --composite false && tsc -p tsconfig.web.json --noEmit --composite false && tsc -p tsconfig.e2e.json --noEmit --composite false",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test:e2e": "bun run test:e2e:match && bun run test:e2e:app",
+    "test:e2e:match": "bun test e2e/recall-match.test.ts --timeout 900000",
+    "test:e2e:app": "electron-vite build && node --test --test-timeout=900000 e2e/app.e2e.mts"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.346",
+    "@fontsource-variable/host-grotesk": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "convex": "^1.51.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@types/bun": "^1.4.5",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.7.0",
+    "electron-vite": "^6.0.0",
+    "playwright-core": "^1.66.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

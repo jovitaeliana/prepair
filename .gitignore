@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Build output
+out/
+dist/
+release/
+*.tsbuildinfo
+
+# Env files (Convex writes CONVEX_DEPLOYMENT to .env.local)
+.env
+.env.*
+!.env.example
+
+# Convex local backend state
+.convex/
+
+# OS and editor
+.DS_Store
+*.log
+
+# End-to-end test artifacts
+artifacts/

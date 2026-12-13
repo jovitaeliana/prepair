@@ -1,0 +1,121 @@
+import { execFile } from "node:child_process";
+import { constants } from "node:fs";
+import { access, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { delimiter, join } from "node:path";
+import { z } from "zod";
+import { MIN_CLAUDE_VERSION } from "./config";
+import { claudeEnv } from "./env";
+import type { ClaudeStatus } from "./types";
+
+/**
+ * Where `claude` is looked for, in order: PATH first, then the usual install locations.
+ * An app opened from Finder gets a minimal PATH, so the fixed locations matter.
+ */
+function candidatePaths(): string[] {
+  const home = homedir();
+  const fromPath = (process.env.PATH ?? "")
+    .split(delimiter)
+    .filter(Boolean)
+    .map((dir) => join(dir, "claude"));
+  const usual = [
+    join(home, ".local", "bin", "claude"),
+    join(home, ".claude", "local", "claude"),
+    "/opt/homebrew/bin/claude",
+    "/usr/local/bin/claude",
+    join(home, ".bun", "bin", "claude"),
+    join(home, ".npm-global", "bin", "claude"),
+  ];
+  return [...new Set([...fromPath, ...usual])];
+}
+
+/** True for an executable file. A directory named `claude` on PATH does not count. */
+async function isExecutable(path: string): Promise<boolean> {
+  try {
+    await access(path, constants.X_OK);
+    return (await stat(path)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+interface RunOutput {
+  stdout: string;
+  stderr: string;
+  failed: boolean;
+}
+
+/** Runs the binary and returns its output even when it exits non-zero. */
+function run(path: string, args: string[]): Promise<RunOutput> {
+  return new Promise((resolve) => {
+    execFile(
+      path,
+      args,
+      { env: claudeEnv(), timeout: 20_000, encoding: "utf8" },
+      (error, stdout, stderr) => resolve({ stdout, stderr, failed: error !== null }),
+    );
+  });
+}
+
+/** Compares dotted numeric versions. */
+function versionAtLeast(version: string, min: string): boolean {
+  const a = version.split(".").map(Number);
+  const b = min.split(".").map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff > 0;
+  }
+  return true;
+}
+
+const AuthStatusSchema = z.object({
+  loggedIn: z.boolean(),
+  authMethod: z.string().optional(),
+  subscriptionType: z.string().nullish(),
+});
+
+export async function detectClaude(): Promise<ClaudeStatus> {
+  const searched = candidatePaths();
+  let path: string | undefined;
+  for (const candidate of searched) {
+    if (await isExecutable(candidate)) {
+      path = candidate;
+      break;
+    }
+  }
+  if (!path) return { state: "missing", searched };
+
+  const versionOut = await run(path, ["--version"]);
+  const version = /^(\d+\.\d+\.\d+)/.exec(versionOut.stdout.trim())?.[1];
+  if (!version) {
+    return {
+      state: "error",
+      path,
+      message: `Could not read the version: ${(versionOut.stderr || versionOut.stdout).trim()}`,
+    };
+  }
+  if (!versionAtLeast(version, MIN_CLAUDE_VERSION)) {
+    return { state: "outdated", path, version, minVersion: MIN_CLAUDE_VERSION };
+  }
+
+  // `claude auth status` prints JSON whether or not the user is logged in.
+  const authOut = await run(path, ["auth", "status", "--json"]);
+  let auth: z.infer<typeof AuthStatusSchema>;
+  try {
+    auth = AuthStatusSchema.parse(JSON.parse(authOut.stdout));
+  } catch {
+    return {
+      state: "error",
+      path,
+      message: `Could not read the login state: ${(authOut.stderr || authOut.stdout).trim()}`,
+    };
+  }
+  if (!auth.loggedIn) return { state: "logged_out", path, version };
+  return {
+    state: "ready",
+    path,
+    version,
+    authMethod: auth.authMethod ?? "unknown",
+    subscriptionType: auth.subscriptionType ?? null,
+  };
+}

@@ -1,0 +1,62 @@
+// Line icons, drawn on a 24 px grid in the current text colour.
+const paths = {
+  today: (
+    <>
+      <rect x="3.5" y="5" width="17" height="15.5" rx="2" />
+      <path d="M3.5 10h17M8 3v4M16 3v4" />
+    </>
+  ),
+  ladder: <path d="M7 2.5v19M17 2.5v19M7 6.5h10M7 11.5h10M7 16.5h10" />,
+  pair: (
+    <>
+      <circle cx="8.5" cy="8.5" r="3.5" />
+      <circle cx="16.5" cy="9.5" r="3" />
+      <path d="M2.5 20c.8-3.4 3.2-5.5 6-5.5s5.2 2.1 6 5.5M14.5 15c2.8-.6 6 .8 7 5" />
+    </>
+  ),
+  profile: (
+    <>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 20.5c1.4-3.8 4.4-5.5 8-5.5s6.6 1.7 8 5.5" />
+    </>
+  ),
+  check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
+  alert: <path d="M12 7.5v6M12 17v.5" />,
+  lock: (
+    <>
+      <rect x="5" y="10.5" width="14" height="10" rx="2" />
+      <path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3" />
+    </>
+  ),
+  left: <path d="M14.5 6 8.5 12l6 6" />,
+  right: <path d="M9.5 6l6 6-6 6" />,
+  review: (
+    <>
+      <path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5" />
+      <path d="M4.5 3.5v4h4M12 8v4.5l3 2" />
+    </>
+  ),
+  external: <path d="M14 4.5h5.5V10M19.5 4.5 11 13M17 14v5.5H4.5V7H10" />,
+  panelLeft: (
+    <>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+      <path d="M9.5 4.5v15" />
+    </>
+  ),
+  panelRight: (
+    <>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+      <path d="M14.5 4.5v15" />
+    </>
+  ),
+} as const;
+
+export type IconName = keyof typeof paths;
+
+export function Icon({ name, className = "ic" }: { name: IconName; className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+      {paths[name]}
+    </svg>
+  );
+}
