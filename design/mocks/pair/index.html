@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pair sync mocks</title>
+<meta name="claude:search" content="Three static mock directions for pairing two players in a desktop interview prep app: making an account, inviting a partner, entering an invite code, keeping a recovery code, and seeing offline or sync state. Each direction shows its states as app windows drawn with the app's own styles.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@300..800&family=JetBrains+Mono:wght@400..700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+<style>
+:root{--sans:"Host Grotesk",ui-sans-serif,system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace}
+html,body{height:auto}
+body{overflow:auto;padding:24px 16px 64px}
+.doc{max-width:1140px;margin:0 auto;display:grid;gap:40px}
+.doc>header h1{font-size:30px;font-weight:600;letter-spacing:-.02em}
+.doc>header p{color:var(--muted);max-width:70ch;margin-top:8px}
+.opt{display:grid;gap:16px}
+.opt>h2{font-size:22px}
+.opt>p{color:var(--muted);max-width:75ch}
+.frames{display:grid;gap:20px}
+figure{margin:0;display:grid;gap:8px}
+figcaption{font-size:13px;color:var(--muted)}
+.scroll{overflow-x:auto}
+.win{width:1100px;height:600px;border:1px solid var(--line-2);border-radius:12px;overflow:hidden;background:var(--ground);position:relative}
+.win .app{height:100%}
+.win main{overflow:hidden}
+.nav-item{border:0;background:none;width:100%;text-align:left}
+.status.second{margin-top:-6px}
+.dot.warn{background:var(--warn)}
+.addp{display:flex;gap:10px;align-items:center;padding:6px 8px;border:0;background:none;width:100%;text-align:left;color:var(--soft-ink);font-weight:500;cursor:pointer;border-radius:8px}
+.addp:hover{background:var(--panel-2)}
+.addp .plus{width:28px;height:28px;border-radius:50%;border:1px solid var(--line-2);display:grid;place-items:center;color:var(--soft-ink);font-size:18px;line-height:1}
+.waiting{font-size:12px;color:var(--warn);font-family:var(--mono)}
+.codebox{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.code-in.sm{font-size:20px;padding:12px 16px}
+.err{font-size:13px;color:var(--bad)}
+.join{display:flex;gap:8px;align-items:end}
+.join .field{flex:1}
+.side-col{display:grid;gap:14px;align-content:start;padding:18px}
+.sheetbg{position:absolute;inset:0;background:rgba(10,37,64,.28);display:grid;place-items:center}
+.sheet{width:520px;background:var(--panel);border-radius:12px;border:1px solid var(--line);display:grid}
+.sheet .tabsrow{display:flex;border-bottom:1px solid var(--line);padding:0 18px}
+.sheet .tabsrow button{border:0;background:none;padding:14px 12px;font-weight:500;color:var(--muted);border-bottom:2px solid transparent}
+.sheet .tabsrow button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--primary)}
+.sheet .body{padding:20px 18px;display:grid;gap:14px}
+.sheet .foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--line)}
+.vrow .slot{display:grid;gap:12px;justify-items:start}
+.pend{color:var(--warn)}
+</style>
+</head>
+<body>
+<div class="doc">
+<header>
+  <h1>Pair sync: three directions</h1>
+  <p>Static mocks for the new things a player sees: making an account, inviting a partner, entering a code, the recovery code, and offline or sync state. Ranks and names are sample data. Pick one, or parts of several.</p>
+</header>
+
+<section class="opt" id="a">
+  <h2>A. Setup and Profile</h2>
+  <p>The account is made when setup finishes, from the name and character already picked. Setup's pair step shows a real code and takes the partner's; a new step shows the recovery code once. Profile holds the pair, sync state and moving to another computer. Sync state is a second status line in the sidebar.</p>
+  <div class="frames">
+    <figure><figcaption>A1. Setup, pair step, after a used code</figcaption><div class="scroll"><div class="win" id="a1"></div></div></figure>
+    <figure><figcaption>A2. Setup, recovery code, shown once</figcaption><div class="scroll"><div class="win" id="a2"></div></div></figure>
+    <figure><figcaption>A3. Profile, paired, offline with two attempts waiting</figcaption><div class="scroll"><div class="win" id="a3"></div></div></figure>
+  </div>
+</section>
+
+<section class="opt" id="b">
+  <h2>B. The Pair screen</h2>
+  <p>Setup stays as it is. Until there is a partner, the partner's column of the Pair screen holds the invite and the join field; the account is made at the first invite or join. Sync state sits at the end of the Pair header, and a waiting attempt shows in the feed. Profile keeps the recovery code and moving to another computer.</p>
+  <div class="frames">
+    <figure><figcaption>B1. Pair, no partner yet</figcaption><div class="scroll"><div class="win" id="b1"></div></div></figure>
+    <figure><figcaption>B2. Pair, paired, offline</figcaption><div class="scroll"><div class="win" id="b2"></div></div></figure>
+    <figure><figcaption>B3. Profile, recovery and move</figcaption><div class="scroll"><div class="win" id="b3"></div></div></figure>
+  </div>
+</section>
+
+<section class="opt" id="c">
+  <h2>C. Sidebar slot and sheet</h2>
+  <p>The partner's place in the sidebar standings says "Add partner" until someone joins. It opens a sheet with Invite, Join and Move here; the first time, the sheet makes the account and shows the recovery code. Waiting uploads show under the player's own RR, and the status line says offline.</p>
+  <div class="frames">
+    <figure><figcaption>C1. Today, unpaired</figcaption><div class="scroll"><div class="win" id="c1"></div></div></figure>
+    <figure><figcaption>C2. Sheet, first open: recovery code, then the invite</figcaption><div class="scroll"><div class="win" id="c2"></div></div></figure>
+    <figure><figcaption>C3. Sheet, join with a wrong code</figcaption><div class="scroll"><div class="win" id="c3"></div></div></figure>
+    <figure><figcaption>C4. Paired, offline, two waiting</figcaption><div class="scroll"><div class="win" id="c4"></div></div></figure>
+  </div>
+</section>
+</div>
+
+<script>
+{
+const NAV = ["Today", "Ladder", "Pair", "Profile"];
+const me = { name: "Ada", art: "crab.png", rank: "Gold 2", rr: 64 };
+const jun = { name: "Jun", art: "turtle.png", rank: "Silver 3", rr: 88 };
+const emblem = '<svg class="rk" viewBox="0 0 20 20"><path d="M10 1l8 5v8l-8 5-8-5V6z" fill="#c9a227"/><path d="M10 5l4 5-4 5-4-5z" fill="#1d2b3a"/></svg>';
+const standing = (p, extra = "") =>
+  `<div class="pr"><img class="av" src="${p.art}" alt=""><div><b>${p.name}</b><small>${emblem}${p.rank}</small>${extra}</div><span class="num">${p.rr}</span></div>`;
+const status = (lines) =>
+  lines.map(([cls, text], i) => `<div class="status${i ? " second" : ""}"><span class="dot ${cls}"></span>${text}</div>`).join("");
+
+function side({ current = "Today", partner = standing(jun), meExtra = "", lines = [["ready", "Claude Code ready"]] } = {}) {
+  return `<nav class="side"><div class="brand"><img src="app-icon.svg" alt="">prepair</div>
+    ${NAV.map((n) => `<button class="nav-item" ${n === current ? 'aria-current="page"' : ""}>${n}${n === "Today" ? '<span class="count">3</span>' : ""}</button>`).join("")}
+    <div class="standings">${standing(me, meExtra)}${partner}${status(lines)}</div></nav>`;
+}
+const app = (sideHtml, mainHtml) => `<div class="app">${sideHtml}<main>${mainHtml}</main></div>`;
+const head = (title, end = "") => `<header class="page"><h1>${title}</h1>${end ? `<div class="end">${end}</div>` : ""}</header>`;
+const kv = (icon, label, value, action = "") =>
+  `<div class="kv">${icon || "<span></span>"}<span class="${icon ? "" : "muted"}">${icon ? `<b>${label}</b>` : label}</span><span class="${action ? "" : "span"}">${value}</span>${action}</div>`;
+
+const profileTop = `${head("Profile", '<button class="btn primary" disabled>Save profile</button>')}
+  <div class="field"><label>Display name</label><input value="Ada"></div>`;
+const claudePanel = `<div class="panel">${kv("", "Claude Code", '<span class="num">2.4.1</span>, signed in')}</div>`;
+
+const set = (id, html) => { document.getElementById(id).innerHTML = html; };
+
+// A
+set("a1", `<div class="app focus"><main><div class="wiz"><img src="app-icon.svg" alt="">
+  <div class="step"><h1>Pair with a friend</h1><p>Send your code, or enter theirs.</p>
+  <div class="codebox"><span class="code-in">KRAB-7Q4M</span><button class="btn">Copy</button></div>
+  <div class="join" style="max-width:420px;width:100%"><div class="field" style="max-width:none"><label>Partner's code</label><input value="TQ7M-2KDX"></div><button class="btn">Join</button></div>
+  <div class="err">That code has been used. Ask for a new one.</div>
+  <div class="row"><button class="btn">Skip for now</button><button class="btn primary big">Next</button></div></div></div></main></div>`);
+
+set("a2", `<div class="app focus"><main><div class="wiz"><img src="app-icon.svg" alt="">
+  <div class="step"><h1>Your recovery code</h1><p>It moves your account to another computer. It is shown once, so keep it somewhere safe.</p>
+  <div class="codebox"><span class="code-in sm">H4QK-7MZP-2TXR-9BNC-WF3D</span><button class="btn">Copy</button></div>
+  <button class="btn primary big">I saved it</button></div></div></main></div>`);
+
+set("a3", app(
+  side({ current: "Profile", lines: [["ready", "Claude Code ready"], ["warn", "Offline, 2 to upload"]] }),
+  `<section class="screen">${profileTop}${claudePanel}<div>
+  <div class="panel">
+    ${kv('<img class="av" src="turtle.png" alt="">', "Partner", "Jun, paired 2 Dec")}
+    ${kv("", "Pair code", '<span class="num">KRAB-7Q4M</span>')}
+    ${kv("", "Sync", '<span class="pend">Offline, 2 attempts waiting</span>')}
+    ${kv("", "Recovery code", '<span class="num muted">&bull;&bull;&bull;&bull;-&bull;&bull;&bull;&bull;-&bull;&bull;&bull;&bull;</span>', '<button class="btn xs">Show</button>')}
+    ${kv("", "Move here", '<input class="num" style="height:32px;border:1px solid var(--line-2);border-radius:8px;padding:0 10px;width:100%" placeholder="Recovery code">', '<button class="btn xs">Move</button>')}
+  </div></div></section>`));
+
+// B
+const vrow = (label, mine, theirs) => `<div class="vrow"><div><div><b>${mine}</b></div>${emblem}</div><div>${label}</div><div>${theirs}</div></div>`;
+set("b1", app(side({ current: "Pair", partner: "" }),
+  `<section class="screen">${head("Pair")}
+  <div class="versus">
+    <div class="vh"><img class="av" src="crab.png" alt=""><b>Ada</b></div><div class="vs">vs</div>
+    <div class="vh"><div class="slot"><b>Invite a partner</b>
+      <div class="codebox"><span class="code-in sm">KRAB-7Q4M</span><button class="btn sm">Copy</button></div>
+      <div class="join"><div class="field"><label>Or enter theirs</label><input placeholder="XXXX-XXXX"></div><button class="btn sm">Join</button></div>
+    </div></div>
+    ${vrow("DSA", "Gold 2", '<span class="muted">-</span>')}
+    ${vrow("System design", "Gold 1", '<span class="muted">-</span>')}
+  </div></section>`));
+
+set("b2", app(side({ current: "Pair" }),
+  `<section class="screen">${head("Pair", '<span class="pend">Offline, 1 waiting</span>')}
+  <div class="two even"><div class="panel feed"><h2>Activity</h2><ul class="list">
+    <li><div class="who"><img class="av" src="crab.png" alt="">You solved a drill in Hash Tracking</div><span class="num plus">+2</span><span class="num pend">waiting</span></li>
+    <li><div class="who"><img class="av" src="turtle.png" alt="">Jun mastered Inheritance and Polymorphism</div><span class="num plus">+24</span><span class="num muted">2h</span></li>
+    <li><div class="who"><img class="av" src="crab.png" alt="">You reached Gold 2 in DSA</div><span class="num muted"></span><span class="num muted">5h</span></li>
+  </ul></div></div></section>`));
+
+set("b3", app(side({ current: "Profile" }),
+  `<section class="screen">${profileTop}${claudePanel}<div>
+  <div class="panel">
+    ${kv('<img class="av" src="turtle.png" alt="">', "Partner", "Jun, paired 2 Dec")}
+    ${kv("", "Recovery code", '<span class="num">H4QK-7MZP-2TXR-9BNC-WF3D</span>', '<button class="btn xs">Copy</button>')}
+    ${kv("", "Move here", '<input class="num" style="height:32px;border:1px solid var(--line-2);border-radius:8px;padding:0 10px;width:100%" placeholder="Recovery code from your other computer">', '<button class="btn xs">Move</button>')}
+  </div></div></section>`));
+
+// C
+const addPartner = '<button class="addp"><span class="plus">+</span>Add partner</button>';
+const today = `<section class="screen">${head("Today")}<div class="panel" style="padding:18px"><h2>Next</h2><p class="muted" style="margin-top:6px">Hash Tracking, step 2 of 7: subproblem drills</p></div></section>`;
+set("c1", app(side({ partner: addPartner }), today));
+
+const sheet = (tab, body, foot) => `<div class="sheetbg"><div class="sheet" role="dialog">
+  <div class="tabsrow">${["Invite", "Join", "Move here"].map((t) => `<button aria-selected="${t === tab}">${t}</button>`).join("")}</div>
+  <div class="body">${body}</div><div class="foot">${foot}</div></div></div>`;
+set("c2", app(side({ partner: addPartner }), today) + sheet("Invite",
+  `<div><b>Recovery code</b><p class="muted" style="margin-top:4px">Moves your account to another computer. Shown once.</p></div>
+   <div class="codebox"><span class="code-in sm">H4QK-7MZP-2TXR-9BNC-WF3D</span><button class="btn sm">Copy</button></div>
+   <div style="border-top:1px solid var(--line);padding-top:14px"><b>Your invite</b><p class="muted" style="margin-top:4px">Single use. Send it to your partner.</p></div>
+   <div class="codebox"><span class="code-in sm">KRAB-7Q4M</span><button class="btn sm">Copy</button></div>`,
+  '<button class="btn">Close</button>'));
+set("c3", app(side({ partner: addPartner }), today) + sheet("Join",
+  `<div class="field" style="max-width:none"><label>Partner's code</label><input class="num" value="KRAB-7Q4N"></div>
+   <div class="err">No invite has this code.</div>`,
+  '<button class="btn">Close</button><button class="btn primary">Join</button>'));
+set("c4", app(side({ meExtra: '<div class="waiting">2 waiting</div>', lines: [["ready", "Claude Code ready"], ["warn", "Offline"]] }), today));
+}
+</script>
+</body>
+</html>

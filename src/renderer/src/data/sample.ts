@@ -1,13 +1,12 @@
-// Sample data for every screen that has no backend yet: ranks, RR, lessons read and recall
-// matches passed, placeholder RR per row and notes nudges, the ladder, due work, the pair,
-// activity, the partner's notes, subskill levels and placement. A subconcept's rows come from
-// main (SubconceptPage); drills, exercises and questions are complete when the drill engine's
-// attempt log says so (SubconceptCompletion), not by sample data.
-// The sample state is in memory, so a recall match result or a lesson marked read shows up across
-// screens until the app restarts. data/index.ts is the only importer; swap this module for Convex queries there.
-import type { Grade } from "../../../ai-host/grade";
+// Sample data for what is not built yet: lessons read, recall matches passed and notes nudges (in
+// memory), the subconcepts placed as mastered, RR for rows with no rule yet, due work, the
+// partner and their activity until the player is paired, the partner's notes, subskill levels and
+// placement. Ranks, RR and the player's activity come from the ladder snapshot main derives
+// (src/main/ladder.ts); drills, exercises and questions are complete when the drill engine's
+// attempt log says so (SubconceptCompletion). data/index.ts is the only importer.
 import { CURRICULUM_MAP } from "../../../content/map";
 import type { ItemRef, SubconceptCompletion } from "../../../shared/ipc";
+import { DRILL_RR, MASTERY_RR, PRACTICE_RR, RECALL_RR } from "../../../shared/ladder";
 import {
   type ActivityItem,
   type DueItem,
@@ -17,10 +16,8 @@ import {
   type LoopStep,
   type NextStep,
   type PlacementView,
-  type PlayerIdentity,
   type PlayerStanding,
   type ProfileView,
-  type RecallOutcome,
   SECTION_IDS,
   type SectionId,
   type SubconceptPage,
@@ -28,29 +25,26 @@ import {
   type SubconceptView,
   type Tier,
   type Track,
-  type TrackRank,
 } from "../../../shared/view-models";
-import { addRr } from "../rank";
 
 const HOUR = 3_600_000;
 const loadedAt = Date.now();
 
 export const HASH_TRACKING_ID = "dsa.arrays.hash-tracking";
 
-/** Sample rules for a recall match until RR is computed on the server. */
-const RECALL_RR = 10;
-const RECALL_PASS_PERCENT = 60;
-
-/** Placeholder RR for each kind of row until RR is computed on the server. */
+/**
+ * The most RR each kind of row pays (src/shared/ladder.ts). LeetCode problems and reviews have no
+ * rule yet and show placeholders.
+ */
 const ITEM_RR: Record<ItemContent["kind"], number> = {
-  lesson: 1,
-  visual: 1,
-  reading: 1,
-  drill: 2,
-  match: RECALL_RR,
+  lesson: 0,
+  visual: 0,
+  reading: 0,
+  drill: DRILL_RR,
+  match: RECALL_RR + MASTERY_RR,
   problem: 4,
-  exercise: 4,
-  question: 4,
+  exercise: PRACTICE_RR,
+  question: PRACTICE_RR,
   review: 3,
 };
 
@@ -77,63 +71,21 @@ const MASTERED_IDS = [
 
 /** The parts of sample data that the player's actions change. */
 export interface SampleState {
-  ranks: Record<Track, TrackRank>;
-  rrToday: Record<Track, number>;
   progress: Record<string, SampleProgress>;
   /** The section each subconcept's notes nudge is for, until the player acts on it. */
   nudges: Record<string, SectionId>;
-  myActivity: ActivityItem[];
 }
 
 export const initialState: SampleState = {
-  ranks: {
-    dsa: { tier: "gold", subtier: 2, rr: 64 },
-    "system-design": { tier: "gold", subtier: 1, rr: 22 },
-  },
-  rrToday: { dsa: 18, "system-design": 0 },
   // Hash Tracking has its lessons read, and its drills are next.
   progress: {
     ...Object.fromEntries(MASTERED_IDS.map((id) => [id, { sections: SECTION_IDS, items: [] }])),
     [HASH_TRACKING_ID]: { sections: ["learn"], items: [] },
   },
   nudges: {},
-  myActivity: [
-    {
-      id: "me-1",
-      actor: "me",
-      at: loadedAt - 5 * HOUR,
-      event: { kind: "rank-reached", track: "dsa", rank: { tier: "gold", subtier: 2 } },
-    },
-  ],
 };
 
-/** The local player's standing; name and character come from the local profile. */
-export function myStanding(state: SampleState, identity: PlayerIdentity): PlayerStanding {
-  return {
-    ...identity,
-    tracks: {
-      dsa: {
-        state: "ranked",
-        rank: state.ranks.dsa,
-        rrToday: state.rrToday.dsa,
-        defenceInDays: null,
-      },
-      "system-design": {
-        state: "ranked",
-        rank: state.ranks["system-design"],
-        rrToday: state.rrToday["system-design"],
-        defenceInDays: 2,
-      },
-    },
-    overall: {
-      rank: { tier: state.ranks.dsa.tier, subtier: state.ranks.dsa.subtier },
-      cap: { tier: "platinum", by: "system-design" },
-    },
-    subconceptsMastered: 23,
-    reviewStreakDays: 3,
-  };
-}
-
+/** Stands in for the partner until the player is paired. */
 export const partner: PlayerStanding = {
   name: "Jun",
   character: "turtle",
@@ -186,7 +138,7 @@ export function nextStep(state: SampleState, pages: Pages): NextStep | null {
     subconcept: "Hash Tracking",
     pattern: "Arrays",
     step,
-    rrUpTo: step === "recall" ? RECALL_RR : 12,
+    rrUpTo: step === "recall" ? RECALL_RR + MASTERY_RR : 12,
   };
 }
 
@@ -348,6 +300,7 @@ export function ladder(
   state: SampleState,
   pages: Pages,
   me: PlayerStanding,
+  partner: PlayerStanding,
   track: Track,
 ): LadderView {
   const map = CURRICULUM_MAP[track];
@@ -458,38 +411,18 @@ export const placement: PlacementView = {
 };
 
 /**
- * Applies a graded recall match. Sample rule until RR is computed on the server: RR scales
- * with the score up to the match's maximum, a voided match pays nothing, and a pass opens the
- * subconcept's LeetCode set or question set and nudges the player to update their notes.
+ * Opens the subconcept's LeetCode set or question set after a passed recall match, and nudges the
+ * player to update their notes.
  */
-export function applyRecall(
-  state: SampleState,
-  s: SubconceptPage,
-  grade: Grade,
-): { state: SampleState; outcome: RecallOutcome } {
-  const rrGained = grade.voided ? 0 : Math.round((RECALL_RR * grade.overallPercent) / 100);
-  const passed = !grade.voided && grade.overallPercent >= RECALL_PASS_PERCENT;
-  const before = state.ranks[s.track];
-  const after = addRr(before, rrGained);
-  const progress = state.progress[s.id] ?? { sections: [], items: [] };
-  const newlyPassed = passed && !progress.sections.includes("recall");
+export function passRecall(state: SampleState, id: string): SampleState {
+  const progress = state.progress[id] ?? { sections: [], items: [] };
+  if (progress.sections.includes("recall")) return state;
   return {
-    state: {
-      ...state,
-      ranks: { ...state.ranks, [s.track]: after },
-      rrToday: { ...state.rrToday, [s.track]: state.rrToday[s.track] + rrGained },
-      progress: newlyPassed
-        ? { ...state.progress, [s.id]: { ...progress, sections: [...progress.sections, "recall"] } }
-        : state.progress,
-      nudges: newlyPassed ? { ...state.nudges, [s.id]: "recall" } : state.nudges,
+    ...state,
+    progress: {
+      ...state.progress,
+      [id]: { ...progress, sections: [...progress.sections, "recall"] },
     },
-    outcome: {
-      track: s.track,
-      before,
-      after,
-      rrGained,
-      passed,
-      easyUnlocked: s.easyProblems,
-    },
+    nudges: { ...state.nudges, [id]: "recall" },
   };
 }

@@ -36,13 +36,17 @@ export function activityText(event: ActivityEvent, subject?: string): string {
     return text.charAt(0).toUpperCase() + text.slice(1);
   }
   const predicate =
-    event.kind === "mastered"
-      ? `mastered ${event.subconcept}`
-      : event.kind === "review-passed"
-        ? "passed a spaced review"
-        : event.kind === "review-failed"
-          ? "failed a spaced review"
-          : `reached ${rankLabel(event.rank)} in ${trackLabel(event.track)}`;
+    event.kind === "solved"
+      ? `solved a ${event.item} in ${event.subconcept}`
+      : event.kind === "recall"
+        ? `scored ${event.percent}% in the ${event.subconcept} recall match`
+        : event.kind === "mastered"
+          ? `mastered ${event.subconcept}`
+          : event.kind === "review-passed"
+            ? "passed a spaced review"
+            : event.kind === "review-failed"
+              ? "failed a spaced review"
+              : `reached ${rankLabel(event.rank)} in ${trackLabel(event.track)}`;
   return subject
     ? `${subject} ${predicate}`
     : predicate.charAt(0).toUpperCase() + predicate.slice(1);
@@ -51,6 +55,8 @@ export function activityText(event: ActivityEvent, subject?: string): string {
 /** The RR an activity changed, or null when it changed none. */
 export function activityRr(event: ActivityEvent): number | null {
   switch (event.kind) {
+    case "solved":
+    case "recall":
     case "mastered":
       return event.rr;
     case "review-failed":

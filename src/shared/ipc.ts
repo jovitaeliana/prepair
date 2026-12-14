@@ -20,7 +20,13 @@ import type {
   SubconceptDrills,
 } from "../drill-host/types";
 import type { NoteTree } from "./notes";
-import type { SubconceptPage } from "./view-models";
+import type {
+  ActivityItem,
+  PlayerIdentity,
+  PlayerStanding,
+  RecallOutcome,
+  SubconceptPage,
+} from "./view-models";
 
 export type {
   AssistantContext,
@@ -37,6 +43,43 @@ export interface AppInfo {
   version: string;
   electronVersion: string;
 }
+
+/** A player's standing without name and character; the local player's come from the profile. */
+export type Standing = Omit<PlayerStanding, keyof PlayerIdentity>;
+
+/**
+ * Where uploads stand. "solo": no account on this device. "locked": an account is saved here but
+ * the OS keychain cannot unlock it, so the app plays solo until a recovery code replaces it.
+ * "offline": not connected to the server. `pending` counts attempts in the local log the server
+ * has not confirmed.
+ */
+export type SyncStatus =
+  | { state: "solo" }
+  | { state: "locked"; error: string }
+  | { state: "offline" | "syncing" | "synced"; pending: number; error: string | null };
+
+/** The ladder as main derives it (src/main/ladder.ts) and syncs it (src/main/sync.ts). */
+export interface LadderSnapshot {
+  /** The local player, folded from the local attempt log, so it shows offline and unpaired. */
+  me: Standing;
+  /** The local player's activity, newest first. */
+  myActivity: ActivityItem[];
+  /** The account on this device, or null before one is made. */
+  account: PlayerIdentity | null;
+  /** The partner as the server has them, or null until paired and synced once. */
+  pair: {
+    partner: PlayerStanding;
+    /** Newest first. */
+    partnerActivity: ActivityItem[];
+    /** Epoch milliseconds. */
+    pairedAt: number;
+    code: string;
+  } | null;
+  sync: SyncStatus;
+}
+
+/** What a graded recall match did to the player's rank; the renderer adds the unlocked problems. */
+export type RecallResult = Omit<RecallOutcome, "easyUnlocked">;
 
 export interface PrepairInvoke {
   getAppInfo(): Promise<AppInfo>;
@@ -92,6 +135,25 @@ export interface PrepairInvoke {
   getDrillCompletion(subconceptId: string): Promise<SubconceptCompletion>;
   /** Completion summaries for several subconcepts in one call. */
   getDrillCompletions(subconceptIds: string[]): Promise<Record<string, SubconceptCompletion>>;
+
+  // Ladder and pair (src/main/ladder.ts, src/main/sync.ts). Errors from the server carry a code
+  // first in their message: "invite-used: ...". See ErrorCode in convex/model.ts.
+  getLadder(): Promise<LadderSnapshot>;
+  /** What the last graded recall match on the subconcept did to the player's rank. */
+  getRecallResult(subconceptId: string): Promise<RecallResult>;
+  /**
+   * Makes an account for this device and uploads the local attempt log to it. Returns the
+   * recovery code, which is shown once and never stored. Fails when one exists or offline.
+   */
+  createAccount(identity: PlayerIdentity): Promise<{ recoveryCode: string }>;
+  /** Moves an account to this device; the old device's access ends. Fails offline. */
+  recoverAccount(recoveryCode: string): Promise<PlayerIdentity>;
+  /** Changes the name and character the partner sees. Does nothing without an account. */
+  updateAccount(identity: PlayerIdentity): Promise<void>;
+  /** A single-use code a partner joins with. Fails once the pair is full, and offline. */
+  createInvite(): Promise<{ code: string }>;
+  /** Joins the pair an invite code belongs to. Fails offline. */
+  joinPair(code: string): Promise<void>;
 }
 
 export interface PrepairEvents {
@@ -99,6 +161,8 @@ export interface PrepairEvents {
   assistantEvent: { sessionId: string; event: AssistantEvent };
   /** Something in the notes bundle changed on disk, by the app or another editor. */
   notesChanged: null;
+  /** The local log, the account, the pair or the sync status changed. */
+  ladderChanged: LadderSnapshot;
 }
 
 export type EventChannel = keyof PrepairEvents;

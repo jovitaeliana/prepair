@@ -8,13 +8,23 @@
  * @module
  */
 
+import type * as accounts from "../accounts.js";
+import type * as attempts from "../attempts.js";
+import type * as model from "../model.js";
+import type * as pairs from "../pairs.js";
+
 import type {
   ApiFromModules,
   FilterApi,
   FunctionReference,
 } from "convex/server";
 
-declare const fullApi: ApiFromModules<{}>;
+declare const fullApi: ApiFromModules<{
+  accounts: typeof accounts;
+  attempts: typeof attempts;
+  model: typeof model;
+  pairs: typeof pairs;
+}>;
 
 /**
  * A utility for referencing Convex functions in your app's public API.

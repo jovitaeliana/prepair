@@ -36,6 +36,14 @@ const api = {
   cancelDrillRun: () => invoke("cancelDrillRun"),
   getDrillCompletion: (subconceptId) => invoke("getDrillCompletion", subconceptId),
   getDrillCompletions: (subconceptIds) => invoke("getDrillCompletions", subconceptIds),
+  // Ladder and pair (src/main/sync.ts).
+  getLadder: () => invoke("getLadder"),
+  getRecallResult: (subconceptId) => invoke("getRecallResult", subconceptId),
+  createAccount: (identity) => invoke("createAccount", identity),
+  recoverAccount: (recoveryCode) => invoke("recoverAccount", recoveryCode),
+  updateAccount: (identity) => invoke("updateAccount", identity),
+  createInvite: () => invoke("createInvite"),
+  joinPair: (code) => invoke("joinPair", code),
   saveNoteNow(path, content) {
     ipcRenderer.sendSync(SAVE_NOTE_NOW, path, content);
   },

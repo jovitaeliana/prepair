@@ -16,10 +16,11 @@ bun run build      # bundle main, preload and renderer into out/
 bun run start      # build, then launch the built app
 bun run typecheck
 bun run lint       # Biome lint and format check; `bun run format` fixes
-bun run test:e2e   # runs drills and host in parallel, then app; spends subscription quota
+bun run test:e2e   # runs drills and host in parallel, then app, then pair; spends subscription quota
 bun run test:e2e:drills # the drill engine over every content item, plus its failure modes (about 1.5 to 2 min)
 bun run test:e2e:host   # two recall matches and one assistant question straight through the AI host
 bun run test:e2e:app    # builds, then drives the app window: setup, every screen, the sidebar, drills, one match
+bun run test:e2e:pair   # builds, then two app windows pair and sync over a local Convex backend
 ```
 
 The app keeps the player's notes as Markdown files in `~/Documents/prepair`, or in `PREPAIR_NOTES_DIR` when that is set.
@@ -31,6 +32,9 @@ Recall matches need [Claude Code](https://code.claude.com) installed and signed 
 The AI host test writes transcripts and grades to `artifacts/e2e/<timestamp>/`.
 The app test uses a temporary notes folder and a fresh attempt log, plays an item of every drill kind (free-text parts go to the real judge), checks the sidebar notes and assistant, and writes a screenshot of each distinct screen and state, the match transcript and the assistant transcript to `artifacts/e2e-app/<timestamp>/`.
 It runs under Node's test runner because Playwright's Electron launch hangs under Bun.
+The pair test starts the open-source Convex backend binary on free ports with a temporary database (downloading it into the Convex CLI's cache the first time), pushes `convex/` to it, runs two app instances with separate user data folders, and deletes the backend when done.
+Player A connects through a TCP proxy the test cuts to play offline.
+It writes screenshots of both windows, the server's attempt rows and `result.json` to `artifacts/e2e-pair/<timestamp>/`.
 
 ## Drill engine
 
@@ -99,15 +103,47 @@ If a write fails, the result still comes back with `logged: false`, and the reco
 Known differences from desktop CPython: Pyodide runs about 2x slower, and its 32-bit hashes iterate sets of strings, tuples and negative ints in another order.
 `bun run test:e2e:drills` replays every recorded answer in the engine and lists any recorded value it does not reproduce, so run it after changing content.
 
+## Rank, sync and pair
+
+Rank comes from attempts, never from stored totals.
+`src/shared/ladder.ts` holds every RR and rank rule as pure functions: `applyAttempt` turns one attempt into RR, rank, mastery and feed lines, and rank is that fold over a player's attempts in upload order.
+The Convex functions and the app both import it, so they agree, and the rules can be retuned and replayed (`npx convex run attempts:recompute '{"player": "<id>"}'`).
+Its tunable constants are at the top of the file.
+
+Main keeps the ladder log, `ladder-attempts.jsonl` in the user data folder (`src/main/ladder.ts`): each drill engine attempt is copied in after it is marked (and on start, any the log lacks), and each recall match is written when the judge grades it.
+The player's own rank, RR today and activity are folded from this log, so they show with no account and no network.
+
+`src/main/sync.ts` owns the Convex connection; the renderer never sees the server or the device secret, and its CSP stays `'self'`.
+An account is a random device secret, kept encrypted with Electron `safeStorage` in `account.json`, and a recovery code that is shown once; the server keeps only SHA-256 hashes of both.
+When the OS keychain is unavailable, no account is made; when it cannot unlock a saved one, the sync state is `locked`, the app plays solo, and only the recovery code replaces the account.
+The ladder log is the outbox: attempts upload in log order in batches of 50, and `sync.json` records how many the server has confirmed.
+Each attempt carries an id made on the device, and the server skips one it already has, so a retry or a crash between upload and cursor write never counts twice.
+The server orders a player's attempts by arrival (`seq`) and dates each at the device's time, but never later than its own.
+Main pushes a `LadderSnapshot` to the renderer on every change (`ladderChanged`); the partner's standing and feed come from a live `pairs.view` query.
+
+Until the player has an account and a partner, the app is solo and the partner shown is sample data.
+The screens for making an account, inviting, joining, the recovery code and sync state wait on a pick of the mocks in `design/mocks/pair/`; meanwhile `createAccount`, `createInvite`, `joinPair`, `recoverAccount` and `updateAccount` are typed IPC calls.
+
+Convex (`convex/`): `players`, `groups`, `memberships`, `invites`, `attempts` and `activity`.
+Public functions: `accounts.create`, `accounts.recover`, `accounts.update`, `pairs.createInvite`, `pairs.join`, `pairs.view`, `attempts.submit`, `attempts.mine`; `attempts.recompute` is internal.
+Every public function but `create` and `recover` proves who calls it with the device secret.
+Grades come from the player's machine and are not re-graded on the server, which is accepted for two friends; the server checks shape, ownership and idempotency.
+
+The deployment URL is `VITE_CONVEX_URL`, read when main is built (from `.env.local` in development).
+A release build must be built with `VITE_CONVEX_URL` set to the production deployment's URL.
+`PREPAIR_CONVEX_URL` overrides it when the app starts; the pair test uses it.
+With neither, the app stays solo.
+
 ## Layout
 
-- `src/main`: Electron main process. `notes.ts` owns the notes folder.
+- `src/main`: Electron main process. `notes.ts` owns the notes folder; `ladder.ts` the ladder log; `sync.ts` the account, upload and pair.
 - `src/preload`: exposes the typed `window.prepair` bridge.
 - `src/shared/ipc.ts`: the IPC contract shared by main, preload and renderer.
-- `src/renderer`: React UI. Screens read view models (`src/shared/view-models.ts`) from `src/renderer/src/data`, which combines the page content main serves, the attempt log, and sample data until the backend exists.
+- `src/renderer`: React UI. Screens read view models (`src/shared/view-models.ts`) from `src/renderer/src/data`, which combines the page content main serves, the attempt log, the ladder snapshot, and sample data for what is not built yet.
   Content files never reach the renderer: main loads each content file lazily on demand, validates it with the schema on first use, projects the subconcept's page (`src/main/page.ts`), and serves drills, exercises and questions through the drill engine.
 - `src/ai-host`: runs recall matches (examiner and judge) and the study assistant through the local Claude Code via the Agent SDK. No Electron imports.
 - `src/drill-host`: the drill engine (see above). No Electron imports.
 - `src/content`: curriculum schemas and content files.
 - `e2e`: end-to-end tests.
-- `convex/`: Convex backend schema.
+- `src/shared/ladder.ts`: the RR and rank rules, shared by the app and the server.
+- `convex/`: Convex schema and functions for accounts, pairs and the attempt log.

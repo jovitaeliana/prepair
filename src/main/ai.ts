@@ -10,6 +10,7 @@ import type {
 } from "../ai-host/types";
 import { subconceptContent } from "../shared/content";
 import type { EventChannel, IpcHandlers, PrepairEvents } from "../shared/ipc";
+import type { Ladder } from "./ladder";
 import type { NotesBundle } from "./notes";
 
 type AiHandlers = Pick<
@@ -54,9 +55,13 @@ function broadcast<E extends EventChannel>(channel: E, payload: PrepairEvents[E]
  * Exposes the AI host to the renderer. Matches and assistant sessions run in the main process,
  * which also enforces closed book: no assistant session may start or answer while a match runs,
  * and starting a match ends every assistant session. The examiner gets the player's note for
- * the subconcept from the bundle; the assistant reads the bundle through read-only tools.
+ * the subconcept from the bundle; the assistant reads the bundle through read-only tools. A
+ * graded match goes into the ladder log.
  */
-export function aiHandlers(notes: NotesBundle): { handlers: AiHandlers; claude: MainClaude } {
+export function aiHandlers(
+  notes: NotesBundle,
+  ladder: Ladder,
+): { handlers: AiHandlers; claude: MainClaude } {
   const host = createAiHost();
   let cachedReady: { status: ReadyClaude; at: number } | null = null;
   let inflightDetect: Promise<ClaudeStatus> | null = null;
@@ -190,6 +195,9 @@ export function aiHandlers(notes: NotesBundle): { handlers: AiHandlers; claude: 
                 started = true;
               } else if (event.type === "failed" && !started) {
                 void invalidateAndRecheck();
+              } else if (event.type === "graded" && holder.id) {
+                // Recorded before the renderer hears of the grade, so it can ask for the result.
+                void ladder.recordRecall(holder.id, subconcept, event.grade);
               }
               if (holder.id) broadcast("matchEvent", { matchId: holder.id, event });
             },

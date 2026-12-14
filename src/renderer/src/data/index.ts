@@ -1,13 +1,19 @@
 // The renderer's data API. Screens import view models only from here.
-// Ranks, lessons read and recall matches come from ./sample.ts; a later milestone replaces that
-// with Convex queries and mutations behind these same functions. A subconcept's rows come from
-// main (getSubconceptPage), drills, exercises and questions from the drill engine (getDrills),
-// and their completion from its attempt log (getDrillCompletion). Content files never reach the
-// renderer.
+// Ranks, RR and activity come from the ladder snapshot main derives from the local attempt log and
+// syncs with the partner (getLadder, ladderChanged). Until the player is paired, the partner is
+// sample data, as are lessons read, recall matches passed and the rest of ./sample.ts.
+// A subconcept's rows come from main (getSubconceptPage), drills, exercises and questions from the
+// drill engine (getDrills), and their completion from its attempt log (getDrillCompletion).
+// Content files never reach the renderer.
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import type { Grade } from "../../../ai-host/grade";
 import { CURRICULUM_MAP } from "../../../content/map";
-import type { AttemptRequest, AttemptResult, SubconceptDrills } from "../../../shared/ipc";
+import type {
+  AttemptRequest,
+  AttemptResult,
+  LadderSnapshot,
+  SubconceptDrills,
+} from "../../../shared/ipc";
+import { playerStanding, START_RANK } from "../../../shared/ladder";
 import type {
   LadderView,
   PairView,
@@ -30,9 +36,17 @@ export type DrillsLoad = { drills: SubconceptDrills } | { error: string };
 interface Store extends sample.Pages {
   sample: sample.SampleState;
   drills: Readonly<Record<string, DrillsLoad>>;
+  /** Null until main first answers. */
+  ladder: LadderSnapshot | null;
 }
 
-let store: Store = { sample: sample.initialState, pages: {}, completions: {}, drills: {} };
+let store: Store = {
+  sample: sample.initialState,
+  pages: {},
+  completions: {},
+  drills: {},
+  ladder: null,
+};
 const listeners = new Set<() => void>();
 
 function set(next: Store): void {
@@ -50,6 +64,15 @@ function useStore(): Store {
     () => store,
   );
 }
+
+// The ladder snapshot: asked for once, then kept current by main's pushes.
+window.prepair.on("ladderChanged", (ladder) => set({ ...store, ladder }));
+void window.prepair.getLadder().then(
+  (ladder) => {
+    if (!store.ladder) set({ ...store, ladder });
+  },
+  (e: unknown) => console.error(`The ladder did not load: ${message(e)}`),
+);
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -138,41 +161,59 @@ function useEnsureCompletions(ids: readonly string[]): void {
 /** Before setup has saved a profile, the local player shows with placeholder identity. */
 const fallbackIdentity: PlayerIdentity = { name: "You", character: "crab" };
 
-function useMe() {
+/** The standing shown before main's first snapshot arrives: the start of the ladder. */
+const startStanding = playerStanding(fallbackIdentity, START_RANK, 0, {
+  dsa: 0,
+  "system-design": 0,
+});
+
+/** Both players: the local one from the ladder snapshot and profile, the partner once paired. */
+function usePlayers() {
   const profile = useProfile();
   const data = useStore();
   const name = profile?.name || fallbackIdentity.name;
   const character = profile?.character ?? fallbackIdentity.character;
-  const sampleState = data.sample;
+  const ladder = data.ladder;
   const me = useMemo(
-    () => sample.myStanding(sampleState, { name, character }),
-    [sampleState, name, character],
+    () => ({ ...(ladder?.me ?? startStanding), name, character }),
+    [ladder, name, character],
   );
-  return { me, data };
+  const pair = ladder?.pair ?? null;
+  return {
+    me,
+    data,
+    partner: pair?.partner ?? sample.partner,
+    myActivity: ladder?.myActivity ?? [],
+    partnerActivity: pair?.partnerActivity ?? sample.partnerActivity,
+    pair,
+  };
 }
 
 export function useShell(): ShellView {
-  const { me } = useMe();
-  return { me, partner: sample.partner, dueCount: sample.due.length };
+  const { me, partner } = usePlayers();
+  return { me, partner, dueCount: sample.due.length };
 }
 
 export function useToday(): TodayView {
-  const { me, data } = useMe();
+  const { me, partner, partnerActivity, data } = usePlayers();
   useEnsure([sample.HASH_TRACKING_ID]);
   return {
     me,
-    partner: sample.partner,
+    partner,
     due: sample.due,
     next: sample.nextStep(data.sample, data),
-    partnerActivity: sample.partnerActivity,
+    partnerActivity,
   };
 }
 
 export function useLadder(track: Track): LadderView {
-  const { me, data } = useMe();
+  const { me, partner, data } = usePlayers();
   // Only non-mastered in-progress subconcepts need completion data to determine their current step.
   useEnsureCompletions(sample.inProgressIds(data.sample));
-  return useMemo(() => sample.ladder(data.sample, data, me, track), [data, me, track]);
+  return useMemo(
+    () => sample.ladder(data.sample, data, me, partner, track),
+    [data, me, partner, track],
+  );
 }
 
 /** Where a subconcept sits in the curriculum, or null for an id the curriculum does not list. */
@@ -242,20 +283,30 @@ export async function submitDrillAttempt(request: AttemptRequest): Promise<Attem
 }
 
 export function usePair(): PairView {
-  const { me, data } = useMe();
+  const { me, partner, myActivity, partnerActivity, pair } = usePlayers();
   return {
     me,
-    partner: sample.partner,
-    activity: [...data.sample.myActivity, ...sample.partnerActivity].sort((a, b) => b.at - a.at),
-    partnerNotes: sample.partnerLatestNotes,
+    partner,
+    activity: [...myActivity, ...partnerActivity].sort((a, b) => b.at - a.at),
+    // Notes are not synced yet: a real partner's notes are never stood in for by sample text.
+    partnerNotes: pair ? null : sample.partnerLatestNotes,
   };
 }
 
 export function useProfileMeta(): ProfileView {
+  const { partner, pair } = usePlayers();
   return {
     ...sample.profileMeta,
-    partner: { name: sample.partner.name, character: sample.partner.character },
+    ...(pair && { pairedAt: pair.pairedAt, pairCode: pair.code }),
+    partner: { name: partner.name, character: partner.character },
   };
+}
+
+/** Sends a changed name or character to the partner. Does nothing without an account. */
+export function syncIdentity(identity: PlayerIdentity): void {
+  window.prepair.updateAccount(identity).catch((e: unknown) => {
+    console.error(`The new name did not reach the server: ${message(e)}`);
+  });
 }
 
 export function usePlacement(): PlacementView {
@@ -267,15 +318,14 @@ function setSample(next: sample.SampleState): void {
 }
 
 /**
- * Records a graded recall match and returns what it did to the player's rank. The match started
- * from the subconcept's page, so the page has loaded.
+ * What a graded recall match did to the player's rank; main recorded it in the ladder log when the
+ * judge graded it. A pass opens the subconcept's next section. The match started from the
+ * subconcept's page, so the page has loaded.
  */
-export function recordRecallMatch(subconceptId: string, grade: Grade): RecallOutcome {
-  const page = store.pages[subconceptId];
-  if (!page) throw new Error(`No page for subconcept ${subconceptId}`);
-  const applied = sample.applyRecall(store.sample, page, grade);
-  setSample(applied.state);
-  return applied.outcome;
+export async function recallOutcome(subconceptId: string): Promise<RecallOutcome> {
+  const result = await window.prepair.getRecallResult(subconceptId);
+  if (result.passed) setSample(sample.passRecall(store.sample, subconceptId));
+  return { ...result, easyUnlocked: store.pages[subconceptId]?.easyProblems ?? 0 };
 }
 
 /** Marks a Learn row of a subconcept read. */

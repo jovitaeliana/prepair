@@ -5,7 +5,7 @@ import { accountLabel, recheckClaude, useClaudeStatus } from "../claude";
 import { CharacterPicker } from "../components/CharacterPicker";
 import { Check, ClaudeGuidance, claudeStatusText } from "../components/Claude";
 import { History } from "../components/History";
-import { useProfileMeta } from "../data";
+import { syncIdentity, useProfileMeta } from "../data";
 import { dayMonth } from "../format";
 import { type LocalProfile, saveProfile, useProfile } from "../profile";
 import { useAppShell } from "../shell";
@@ -74,7 +74,10 @@ function ProfileForm({ profile }: { profile: LocalProfile }) {
             type="button"
             className="btn primary"
             disabled={!changed || !name.trim()}
-            onClick={() => saveProfile({ ...profile, name: name.trim(), character })}
+            onClick={() => {
+              saveProfile({ ...profile, name: name.trim(), character });
+              syncIdentity({ name: name.trim(), character });
+            }}
           >
             Save profile
           </button>

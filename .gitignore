@@ -21,3 +21,5 @@ release/
 
 # End-to-end test artifacts
 artifacts/
+.env.local.bak
+.env.local

@@ -16,7 +16,7 @@ import { clearThreads } from "./assistant";
 import { recheckClaude } from "./claude";
 import { Sidebar } from "./components/Sidebar";
 import { SidePanel } from "./components/SidePanel";
-import { recordRecallMatch } from "./data";
+import { recallOutcome } from "./data";
 import { useProfile } from "./profile";
 import { type Route, sameRoute, sidebarEntry } from "./routes";
 import type { MatchResultView } from "./screens/Match";
@@ -150,10 +150,15 @@ export function App() {
   const onGraded = useCallback(
     (grade: Grade, name: string) => {
       if (!running) return;
-      const outcome = recordRecallMatch(running.subconceptId, grade);
-      setResult({ subconceptId: running.subconceptId, name, grade, outcome });
+      const { subconceptId } = running;
       endMatch();
-      go({ screen: "result" });
+      void recallOutcome(subconceptId).then(
+        (outcome) => {
+          setResult({ subconceptId, name, grade, outcome });
+          go({ screen: "result" });
+        },
+        (e: unknown) => console.error("The recall match result did not load:", e),
+      );
     },
     [running, endMatch, go],
   );

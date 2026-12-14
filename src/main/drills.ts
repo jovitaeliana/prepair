@@ -50,8 +50,10 @@ export function pyodideCacheDir(): string {
 /**
  * The drill channels. The host is created on first use, and its Python pool boots only when a DSA
  * subconcept's drills are opened or Python code runs, never for getDrillCompletion alone.
+ * `submitted` runs after each attempt is marked and logged, before the result is returned, so the
+ * ladder already counts the attempt when the page shows it.
  */
-export function drillHandlers(claude: MainClaude): DrillHandlers {
+export function drillHandlers(claude: MainClaude, submitted: () => Promise<void>): DrillHandlers {
   let host: DrillHost | null = null;
   const engine = (): DrillHost => {
     if (host) return host;
@@ -87,7 +89,14 @@ export function drillHandlers(claude: MainClaude): DrillHandlers {
   app.on("will-quit", () => void host?.close());
   return {
     getDrills: (subconceptId) => engine().drills(SubconceptId.parse(subconceptId)),
-    submitDrillAttempt: (request) => engine().submit(AttemptRequestSchema.parse(request)),
+    submitDrillAttempt: async (request) => {
+      const result = await engine().submit(AttemptRequestSchema.parse(request));
+      await submitted().catch((error: unknown) => {
+        // The next start copies it in from the drill log.
+        console.error("The attempt could not be copied to the ladder log:", error);
+      });
+      return result;
+    },
     runDrillCode: (request) => engine().runScratch(ScratchRunRequestSchema.parse(request)),
     cancelDrillRun: () => host?.cancelScratch(),
     getDrillCompletion: (subconceptId) => engine().completion(SubconceptId.parse(subconceptId)),

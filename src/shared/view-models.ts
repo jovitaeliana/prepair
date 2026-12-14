@@ -1,6 +1,7 @@
 // What each renderer screen needs, independent of where the data comes from.
-// Today the renderer fills these from page content main serves, the drill engine's attempt log
-// and sample data (src/renderer/src/data); a later milestone fills them from Convex queries.
+// The renderer fills these (src/renderer/src/data) from page content main serves, the drill
+// engine's attempt log, the ladder snapshot main derives and syncs (src/main/ladder.ts), and
+// sample data for what is not built yet.
 // Pure types: no runtime imports.
 import type { LoopStepName } from "../ai-host/types";
 import type { Tier, Track } from "../content/schema";
@@ -67,6 +68,10 @@ export const LOOP_STEPS = [
 export type LoopStep = (typeof LOOP_STEPS)[number];
 
 export type ActivityEvent =
+  /** A drill, exercise or question answered all right for the first time. */
+  | { kind: "solved"; subconcept: string; item: "drill" | "exercise" | "question"; rr: number }
+  /** A recall match that paid RR without passing. A pass is "mastered". */
+  | { kind: "recall"; subconcept: string; percent: number; rr: number }
   | { kind: "mastered"; subconcept: string; rr: number }
   | { kind: "review-passed" }
   | { kind: "review-failed"; rr: number }

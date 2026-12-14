@@ -4,8 +4,10 @@ import { app, BrowserWindow, Menu, type MenuItemConstructorOptions, shell } from
 import { aiHandlers } from "./ai";
 import { drillHandlers } from "./drills";
 import { registerIpcHandlers } from "./ipc";
+import { openLadder } from "./ladder";
 import { notesHandlers, notesRoot, openNotesBundle, watchNotes } from "./notes";
 import { pageHandlers } from "./page";
+import { openSync } from "./sync";
 
 /**
  * Replaces Electron's default menu, which binds Cmd+R to reload: a reload would wipe a running
@@ -66,7 +68,10 @@ void app.whenReady().then(async () => {
   // IPC calls wait for notes.ready, and the file watcher starts once seeding finishes.
   const root = notesRoot();
   const notes = await openNotesBundle(root);
-  const ai = aiHandlers(notes);
+  // The ladder log behind rank and sync; drill attempts and graded matches are added to it.
+  const ladder = openLadder();
+  const ai = aiHandlers(notes, ladder);
+  const sync = await openSync(ladder);
   registerIpcHandlers({
     getAppInfo: () => ({
       name: app.getName(),
@@ -76,7 +81,8 @@ void app.whenReady().then(async () => {
     ...ai.handlers,
     ...notesHandlers(notes),
     ...pageHandlers(),
-    ...drillHandlers(ai.claude),
+    ...drillHandlers(ai.claude, () => ladder.importDrills()),
+    ...sync,
   });
   Menu.setApplicationMenu(appMenu());
   createWindow();

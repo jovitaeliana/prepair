@@ -1,6 +1,7 @@
 // Runs the end-to-end suites: the CPU-bound drill suite and the network-bound AI host suite
 // run side by side with buffered output so their logs never interleave, then the app suite
-// rebuilds out/ and drives the Electron window. Fails if any suite fails.
+// rebuilds out/ and drives the Electron window, then the pair suite drives two windows against a
+// local Convex backend. Fails if any suite fails.
 
 interface SuiteResult {
   name: string;
@@ -52,9 +53,20 @@ const appProc = Bun.spawn(["bun", "run", "test:e2e:app"], {
 });
 const appCode = await appProc.exited;
 const appSeconds = (performance.now() - appStarted) / 1000;
+
+// Pair sync: two app instances against a local Convex backend. Also rebuilds out/, so it runs
+// after the app suite rather than beside it.
+console.log("\n=== test:e2e:pair ===");
+const pairStarted = performance.now();
+const pairProc = Bun.spawn(["bun", "run", "test:e2e:pair"], {
+  stdout: "inherit",
+  stderr: "inherit",
+});
+const pairCode = await pairProc.exited;
+const pairSeconds = (performance.now() - pairStarted) / 1000;
 const totalSeconds = (performance.now() - totalStarted) / 1000;
 
 console.log(
-  `\nE2E summary: drills ${drills.seconds.toFixed(1)}s, host ${host.seconds.toFixed(1)}s (parallel ${parallelSeconds.toFixed(1)}s), app ${appSeconds.toFixed(1)}s, total ${totalSeconds.toFixed(1)}s`,
+  `\nE2E summary: drills ${drills.seconds.toFixed(1)}s, host ${host.seconds.toFixed(1)}s (parallel ${parallelSeconds.toFixed(1)}s), app ${appSeconds.toFixed(1)}s, pair ${pairSeconds.toFixed(1)}s, total ${totalSeconds.toFixed(1)}s`,
 );
-process.exit(appCode);
+process.exit(appCode !== 0 ? appCode : pairCode);
