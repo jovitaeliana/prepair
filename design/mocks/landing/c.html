@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>prepair landing C</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400..700&family=JetBrains+Mono:wght@400..500&display=swap" rel="stylesheet">
+<style>
+/* Landing C, Face-off: one full-bleed indigo band with the two characters facing each other
+   across the title, then a white band holding requirements and first launch side by side. */
+:root{--indigo:#5266eb;--deep:#3c4fcf;--soft:#9cb4e8;--ink:#0a2540;--muted:#4a5b70;--line:rgba(10,37,64,.14);--panel-2:#edf1f7;--sans:"Host Grotesk",ui-sans-serif,system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;color-scheme:light}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#fff;color:var(--ink);font:16px/1.55 var(--sans);overflow-x:clip}
+a{color:var(--indigo)}
+.wrap{max-width:1180px;margin:0 auto;padding:0 max(4vw,16px)}
+.band{background:var(--indigo);color:#fff}
+.band header{display:flex;align-items:center;gap:10px;padding:22px 0;font-weight:600;font-size:18px}
+.band header img{width:30px;height:30px;border-radius:8px;outline:1px solid rgba(255,255,255,.35)}
+.band header span{margin-left:auto;font-weight:400;font-size:14px;color:#dfe5ff}
+.stage{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr);align-items:end;gap:16px;padding:28px 0 0}
+.stage .ch{width:100%;max-width:240px;justify-self:center;display:block}
+.stage .ch.r{transform:scaleX(-1)}
+.who{text-align:center;font-size:14px;color:#dfe5ff;padding:6px 0 28px}
+.who img{width:22px;height:22px;vertical-align:-5px;margin-right:6px}
+.mid{text-align:center;padding-bottom:40px}
+h1{font-size:clamp(36px,5vw,54px);line-height:1.05;letter-spacing:-.02em;margin:0 0 16px}
+.lede{font-size:18px;color:#e9edff;margin:0 auto 26px;max-width:30em}
+.dl{display:inline-flex;align-items:center;height:50px;padding:0 26px;border-radius:10px;background:#fff;color:var(--indigo);text-decoration:none;font-weight:700;font-size:17px}
+.dl:hover{background:#eef1ff}
+.dls{display:flex;flex-wrap:wrap;justify-content:center;gap:10px}
+.dl.ghost{background:none;color:#fff;box-shadow:inset 0 0 0 1.5px #fff}
+.dl.ghost:hover{background:rgba(255,255,255,.12)}
+h3{font-size:16px;margin:18px 0 8px}
+.meta{margin:12px 0 0;font-size:14px;color:#dfe5ff}
+.lower{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:56px;padding:44px 0 52px}
+h2{font-size:22px;margin:0 0 12px}
+dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:10px 20px;font-size:15px}
+dt{font-weight:600}dd{margin:0;color:var(--muted)}
+ol{margin:0;padding-left:22px;display:grid;gap:8px}
+ol li::marker{font-weight:700;color:var(--indigo)}
+.why{margin:0 0 12px;color:var(--muted);font-size:15px}
+.term{margin:18px 0 0;background:var(--ink);color:#e9edff;border-radius:10px;padding:14px 16px;font:14px/1.6 var(--mono);overflow-x:auto}
+.term b{color:var(--soft);font-weight:400}
+.after{margin:12px 0 0;color:var(--muted);font-size:15px}
+@media(max-width:820px){.stage{grid-template-columns:1fr 1fr}.mid{grid-column:1/-1;grid-row:1}.lower{grid-template-columns:1fr;gap:36px}}
+</style>
+</head>
+<body>
+<section class="band">
+  <div class="wrap">
+    <header><img src="art/app-icon.svg" alt="">prepair<span>macOS and Windows</span></header>
+    <div class="stage">
+      <div><img class="ch" src="art/crab.svg" alt="Crab"><div class="who"><img src="art/gold-1.svg" alt="">You, Gold 2</div></div>
+      <div class="mid">
+        <h1>Interview prep as a ranked ladder for two</h1>
+        <p class="lede">Climb from Bronze to Challenger in DSA and system design. Your partner sees your rank and you see theirs. Your own Claude Code examines every recall match.</p>
+        <div class="dls"><a class="dl" href="/download/mac">Download for Mac</a><a class="dl ghost" href="/download/windows">Download for Windows</a></div>
+      </div>
+      <div><img class="ch r" src="art/turtle.svg" alt="Turtle"><div class="who"><img src="art/silver-1.svg" alt="">Your partner, Silver 3</div></div>
+    </div>
+  </div>
+</section>
+<div class="wrap">
+  <section class="lower">
+    <div>
+      <h2>Before you start</h2>
+      <dl>
+        <dt>Mac</dt><dd>macOS 12 or later, Apple Silicon or Intel</dd>
+        <dt>Windows</dt><dd>Windows 10 or 11, 64-bit</dd>
+        <dt>Claude Code</dt><dd>Installed and signed in with your Claude account. <a href="https://code.claude.com/docs">Install</a></dd>
+        <dt>A partner</dt><dd>One friend on their own computer</dd>
+      </dl>
+    </div>
+    <div>
+      <h2>First launch</h2>
+      <p class="why">prepair is not signed with a developer certificate, so your computer asks you to allow it once.</p>
+      <h3>Mac</h3>
+      <ol>
+        <li>Open prepair.dmg and drag prepair into Applications.</li>
+        <li>Open prepair. macOS says it could not verify it: click Done.</li>
+        <li>System Settings, Privacy &amp; Security: click Open Anyway next to prepair, then Open.</li>
+      </ol>
+      <div class="term"><b># or, instead of 2 and 3</b><br>xattr -dr com.apple.quarantine /Applications/prepair.app</div>
+      <h3>Windows</h3>
+      <ol>
+        <li>Run prepair-setup.exe. If the browser calls it uncommon, choose Keep.</li>
+        <li>On "Windows protected your PC": click More info, then Run anyway.</li>
+        <li>prepair installs for your account, no administrator prompt, and opens.</li>
+      </ol>
+      <p class="after">From then on prepair updates itself.</p>
+    </div>
+  </section>
+</div>
+</body>
+</html>

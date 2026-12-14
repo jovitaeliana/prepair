@@ -199,6 +199,27 @@ In macOS CI, where Claude Code is installed but not signed in, `PREPAIR_CHECK_CL
 The Windows build, check and updater are written but have not yet run on a Windows machine.
 `bun run test:update` installs 1.0.0 in a temporary Applications folder, serves 1.0.1 locally, and checks each failure mode (same or older version, bad checksum, cut-off download, unwritable folder, read-only DMG, app killed after staging, failed swap, installer killed mid-install) leaves 1.0.0 working before the update itself, with each `update.log`, screenshots and `result.json` in `artifacts/update/<timestamp>/`.
 
+### Landing page
+
+`site/` is the download page: static files in `site/public/` (no build step) and `site/Caddyfile`, which Railway's builder (Railpack) uses in place of its own Caddy template.
+It is Railpack's template with two redirects added, `/download/mac` to the newest `prepair.dmg` and `/download/windows` to the newest `prepair-setup.exe`, so the page names no GitHub account.
+The page loads nothing from other hosts: its fonts come from the app's `@fontsource` packages, and the content security policy allows only the site itself.
+`/health` answers 200 for Railway's health check.
+
+To run it locally as Railway does, from `site/` with [Caddy](https://caddyserver.com) 2 installed:
+
+```sh
+portless prepair.web caddy run --config Caddyfile --adapter caddyfile
+```
+
+To deploy on Railway, once:
+
+1. New project, Deploy from GitHub repo, and pick this repo (Railway asks to install its GitHub app on it).
+2. In the service's Settings, set Root Directory to `/site` and the config file path to `/site/railway.json`; Railway's config file does not follow the root directory.
+   `site/railway.json` sets the Railpack builder, the `/health` check, and watch paths so only changes under `site/` redeploy it.
+3. Settings, Networking: Generate Domain, or add a custom domain and the DNS record Railway shows.
+4. Open `/download/mac` and `/download/windows` on the new domain; each should start a download once the releases repo has a release.
+
 ## Layout
 
 - `src/main`: Electron main process. `notes.ts` owns the notes folder; `ladder.ts` the ladder log; `sync.ts` the account, upload and pair; `updates.ts` and `update-install.sh` the updater.
@@ -210,5 +231,6 @@ The Windows build, check and updater are written but have not yet run on a Windo
 - `src/drill-host`: the drill engine (see above). No Electron imports.
 - `src/content`: curriculum schemas and content files.
 - `e2e`: end-to-end tests.
+- `site/`: the landing page, served by Caddy on Railway.
 - `src/shared/ladder.ts`: the RR and rank rules, shared by the app and the server.
 - `convex/`: Convex schema and functions for accounts, pairs and the attempt log.

@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Turtle">
+  <title>Turtle</title>
+  <defs>
+    <linearGradient id="turtle-shell" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E9B672"/><stop offset="1" stop-color="#B57837"/></linearGradient>
+    <linearGradient id="turtle-skin" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6CD8CD"/><stop offset="1" stop-color="#2FA59D"/></linearGradient>
+    <radialGradient id="turtle-eye" cx=".45" cy=".3" r=".75"><stop offset="0" stop-color="#8A4528"/><stop offset="1" stop-color="#2E1309"/></radialGradient>
+  </defs>
+  <g stroke="#17625D" stroke-width="5" stroke-linejoin="round">
+    <path d="M42 176L18 188L46 196Z" fill="url(#turtle-skin)"/>
+    <rect x="50" y="170" width="32" height="44" rx="15" fill="#33A9A0"/>
+    <rect x="96" y="178" width="32" height="46" rx="15" fill="#33A9A0"/>
+  </g>
+  <!-- Shell. -->
+  <path d="M30 184C26 112 80 64 138 66C186 68 214 110 210 180Z" fill="url(#turtle-shell)" stroke="#7A4A1E" stroke-width="5" stroke-linejoin="round"/>
+  <g fill="none" stroke="#8E5A26" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M90 110L132 98L166 118L162 156L118 164L86 146Z" fill="#DDA45E"/>
+    <path d="M90 110L66 94M132 98L134 70M166 118L196 106M162 156L196 170M118 164L116 184M86 146L44 158"/>
+  </g>
+  <path d="M100 116L128 108" stroke="#FFE2B0" stroke-width="5" stroke-linecap="round" opacity=".7"/>
+  <path d="M60 104Q80 82 108 76" fill="none" stroke="#FFE2B0" stroke-width="6" stroke-linecap="round" opacity=".55"/>
+  <path d="M24 178Q120 198 214 174L216 190Q120 216 22 194Z" fill="#F4D9A0" stroke="#7A4A1E" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M58 186L56 200M90 190L90 205M122 191L123 207M154 189L157 204M186 184L190 198" stroke="#C99A55" stroke-width="3" stroke-linecap="round"/>
+  <!-- Front legs, toes, neck and head. -->
+  <g stroke="#17625D" stroke-width="5" stroke-linejoin="round">
+    <rect x="114" y="192" width="36" height="42" rx="16" fill="url(#turtle-skin)"/>
+    <rect x="170" y="186" width="36" height="46" rx="16" fill="url(#turtle-skin)"/>
+  </g>
+  <g fill="#FFF6E2" stroke="#17625D" stroke-width="2">
+    <ellipse cx="122" cy="232" rx="4.5" ry="3.5"/><ellipse cx="132" cy="234" rx="4.5" ry="3.5"/><ellipse cx="142" cy="232" rx="4.5" ry="3.5"/>
+    <ellipse cx="178" cy="230" rx="4.5" ry="3.5"/><ellipse cx="188" cy="232" rx="4.5" ry="3.5"/><ellipse cx="198" cy="230" rx="4.5" ry="3.5"/>
+  </g>
+  <g fill="#2A958D" opacity=".55">
+    <circle cx="124" cy="210" r="3"/><circle cx="134" cy="203" r="2.2"/><circle cx="186" cy="206" r="3"/><circle cx="194" cy="214" r="2.2"/>
+  </g>
+  <path d="M150 156Q182 140 212 158L208 196Q184 208 158 194Z" fill="url(#turtle-skin)" stroke="#17625D" stroke-width="5" stroke-linejoin="round"/>
+  <circle cx="182" cy="110" r="56" fill="url(#turtle-skin)" stroke="#17625D" stroke-width="5"/>
+  <g fill="#249089" opacity=".5">
+    <ellipse cx="162" cy="70" rx="8" ry="5.5"/><ellipse cx="184" cy="62" rx="6" ry="4.5"/><ellipse cx="204" cy="72" rx="7" ry="4.5"/>
+    <circle cx="148" cy="86" r="4"/><circle cx="220" cy="90" r="3.5"/>
+  </g>
+  <ellipse cx="156" cy="72" rx="12" ry="6" fill="#fff" opacity=".35" transform="rotate(-30 156 72)"/>
+  <!-- Face. -->
+  <circle cx="162" cy="114" r="16" fill="url(#turtle-eye)"/>
+  <circle cx="208" cy="112" r="14.5" fill="url(#turtle-eye)"/>
+  <circle cx="156" cy="106" r="5.8" fill="#fff"/>
+  <circle cx="203" cy="105" r="5.2" fill="#fff"/>
+  <circle cx="167" cy="122" r="2.4" fill="#fff" opacity=".9"/>
+  <circle cx="212" cy="119" r="2.2" fill="#fff" opacity=".9"/>
+  <ellipse cx="143" cy="138" rx="11" ry="6.5" fill="#FF7896" opacity=".55"/>
+  <ellipse cx="226" cy="135" rx="9" ry="6" fill="#FF7896" opacity=".55"/>
+  <circle cx="183" cy="129" r="1.9" fill="#17625D"/>
+  <circle cx="191" cy="128" r="1.9" fill="#17625D"/>
+  <path d="M170 140Q186 154 202 139" fill="none" stroke="#17625D" stroke-width="3.6" stroke-linecap="round"/>
+</svg>

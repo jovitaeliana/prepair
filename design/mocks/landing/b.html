@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>prepair landing B</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400..700&family=JetBrains+Mono:wght@400..500&display=swap" rel="stylesheet">
+<style>
+/* Landing B, Spec sheet: white, the real app as the picture, every fact in one ruled table
+   beside it. First launch is a ruled table too: what you see, what you do. */
+:root{--ground:#fff;--panel-2:#edf1f7;--primary:#5266eb;--primary-hover:#4357d6;--ink:#0a2540;--muted:#4a5b70;--line:rgba(10,37,64,.14);--sans:"Host Grotesk",ui-sans-serif,system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;color-scheme:light}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.55 var(--sans);overflow-x:clip}
+a{color:var(--primary)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+header{display:flex;align-items:center;gap:10px;height:72px;border-bottom:1px solid var(--line);font-weight:600;font-size:18px}
+header img{width:28px;height:28px}
+.dl{display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 18px;border-radius:8px;background:var(--primary);color:#fff;text-decoration:none;font-weight:600}
+.dl:hover{background:var(--primary-hover)}
+header .dl{margin-left:8px}header .dl:first-of-type{margin-left:auto}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margin:40px 0 28px;max-width:20em}
+.top{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:40px;align-items:start;padding-bottom:48px}
+.shot{width:100%;border:1px solid var(--line);border-radius:10px;display:block}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:11px 0;border-bottom:1px solid var(--line)}
+th{width:8.5em;font-weight:600;padding-right:16px}
+td{color:var(--muted)}
+.dls{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+.facts small{display:block;margin-top:8px;color:var(--muted);font-size:14px}
+.first{border-top:1px solid var(--ink);padding:32px 0 48px}
+.first .head{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 24px;margin-bottom:12px}
+h2{font-size:24px;margin:0}
+.first .head p{margin:0;color:var(--muted)}
+.steps th{width:2.5em;color:var(--primary);font-size:20px;font-weight:700;padding-top:8px}
+.steps td{color:var(--ink)}
+.steps td+td{color:var(--muted);width:45%}
+.steps tr.os td{font-weight:600;padding-top:22px}
+code{font:14px var(--mono);background:var(--panel-2);padding:2px 6px;border-radius:4px;overflow-wrap:anywhere}
+@media(max-width:860px){.top{grid-template-columns:1fr}.steps td+td{width:auto}}
+@media(max-width:600px){.steps tr{display:grid;grid-template-columns:2.5em 1fr}.steps td+td{grid-column:2}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><img src="art/app-icon.svg" alt="">prepair<a class="dl" href="/download/mac">Mac</a><a class="dl" href="/download/windows">Windows</a></header>
+  <h1>A ranked interview prep ladder for two players</h1>
+  <section class="top">
+    <img class="shot" src="art/ladder.jpg" alt="The prepair Ladder screen: ranks from Platinum to Challenger, the Gold tier open with its subconcepts, both players in the sidebar">
+    <div class="facts">
+      <table>
+        <tr><th>What</th><td>A rank in DSA and one in system design, each saying how ready you are for interviews.</td></tr>
+        <tr><th>Pair</th><td>You and one partner see each other's rank and progress at all times.</td></tr>
+        <tr><th>Rank</th><td>Earned in recall matches examined by your own Claude Code, not by counting problems.</td></tr>
+        <tr><th>Needs</th><td>Claude Code, installed and signed in with a Claude account. <a href="https://code.claude.com/docs">Install</a></td></tr>
+        <tr><th>Runs on</th><td>macOS 12 or later, Apple Silicon or Intel. Windows 10 or 11, 64-bit.</td></tr>
+        <tr><th>Updates</th><td>Installs them itself and asks before restarting.</td></tr>
+      </table>
+      <div class="dls"><a class="dl" href="/download/mac">Download for Mac</a><a class="dl" href="/download/windows">Download for Windows</a></div>
+      <small>prepair.dmg for Mac, prepair-setup.exe for Windows.</small>
+    </div>
+  </section>
+  <section class="first">
+    <div class="head"><h2>First launch</h2><p>No developer certificate, so your computer asks once.</p></div>
+    <table class="steps">
+      <tr class="os"><th></th><td colspan="2">Mac</td></tr>
+      <tr><th>1</th><td>Open prepair.dmg. Drag prepair into Applications.</td><td></td></tr>
+      <tr><th>2</th><td>Open prepair from Applications. Click Done.</td><td>macOS says it could not verify prepair.</td></tr>
+      <tr><th>3</th><td>System Settings, Privacy &amp; Security. Click Open Anyway next to prepair, then Open.</td><td>Asks for your password or Touch ID.</td></tr>
+      <tr><th>or</th><td>In Terminal: <code>xattr -dr com.apple.quarantine /Applications/prepair.app</code></td><td>Then open prepair as usual.</td></tr>
+      <tr class="os"><th></th><td colspan="2">Windows</td></tr>
+      <tr><th>1</th><td>Run prepair-setup.exe.</td><td>If the browser says it is not commonly downloaded, choose Keep.</td></tr>
+      <tr><th>2</th><td>Click More info, then Run anyway.</td><td>Windows protected your PC.</td></tr>
+      <tr><th>3</th><td>prepair installs for your account and opens.</td><td>No administrator prompt.</td></tr>
+    </table>
+  </section>
+</div>
+</body>
+</html>

@@ -1,0 +1,52 @@
+# Serves the landing page on Railway. Railpack (Railway's builder) uses a Caddyfile at the root of
+# the service in place of its own template; this is that template with the download redirects
+# added, a stricter content security policy (the page loads nothing from other hosts), and the
+# site's files in public/. Run it locally from site/ with `caddy run --config Caddyfile`.
+{
+	admin off
+	persist_config off
+	auto_https off
+
+	log {
+		format json
+	}
+
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
+:{$PORT:80} {
+	log {
+		format json
+	}
+
+	respond /health 200
+
+	# The newest release's files. Temporary redirects, so browsers never cache an old target.
+	redir /download/mac https://github.com/wongkang01/prepair-releases/releases/latest/download/prepair.dmg 302
+	redir /download/windows https://github.com/wongkang01/prepair-releases/releases/latest/download/prepair-setup.exe 302
+
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Content-Security-Policy "default-src 'self'; script-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+		-Server
+	}
+
+	root * public
+
+	file_server
+
+	encode {
+		gzip
+		zstd
+	}
+
+	try_files {path} {path}.html {path}/index.html
+
+	handle_errors {
+		rewrite * /{err.status_code}.html
+		file_server
+	}
+}

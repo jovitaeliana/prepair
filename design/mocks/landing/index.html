@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>prepair landing mocks</title>
+<meta name="claude:search" content="Three static mocks of the prepair download page, shown one at a time with buttons to switch between them. A: rank ladder beside the copy. B: app screenshot with a ruled fact table. C: indigo band with the two characters facing each other.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f9fc,#0d1420);--ink:light-dark(#0a2540,#e8eef6);--line:light-dark(rgba(10,37,64,.16),rgba(255,255,255,.16));--accent:#5266eb}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 ui-sans-serif,system-ui,sans-serif;display:grid;grid-template-rows:auto 1fr}
+nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line)}
+button{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 14px;cursor:pointer}
+button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);font-weight:600}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+nav span{color:light-dark(#4a5b70,#a3b4c8);font-size:14px}
+iframe{width:100%;height:100%;border:0;background:#fff}
+</style>
+</head>
+<body>
+<nav>
+  <button id="m-a" data-src="a.html" aria-pressed="true">A: Ladder</button>
+  <button id="m-b" data-src="b.html" aria-pressed="false">B: Spec sheet</button>
+  <button id="m-c" data-src="c.html" aria-pressed="false">C: Face-off</button>
+  <span id="note">Rank ladder beside the copy, both players on their rungs.</span>
+</nav>
+<iframe id="frame" src="a.html" title="Landing page mock"></iframe>
+<script>
+{
+  const notes = {
+    "a.html": "Rank ladder beside the copy, both players on their rungs.",
+    "b.html": "The real app as the picture, every fact in one ruled table.",
+    "c.html": "Full-bleed indigo, the two characters facing off across the title.",
+  };
+  const frame = document.getElementById("frame");
+  const note = document.getElementById("note");
+  const buttons = [...document.querySelectorAll("nav button")];
+  for (const b of buttons) {
+    b.addEventListener("click", () => {
+      frame.src = b.dataset.src;
+      note.textContent = notes[b.dataset.src];
+      for (const o of buttons) o.setAttribute("aria-pressed", String(o === b));
+    });
+  }
+}
+</script>
+</body>
+</html>
