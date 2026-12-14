@@ -17,6 +17,7 @@ import { recheckClaude } from "./claude";
 import { Sidebar } from "./components/Sidebar";
 import { SidePanel } from "./components/SidePanel";
 import { recallOutcome } from "./data";
+import { shortcutKey } from "./platform";
 import { useProfile } from "./profile";
 import { type Route, sameRoute, sidebarEntry } from "./routes";
 import type { MatchResultView } from "./screens/Match";
@@ -119,7 +120,7 @@ export function App() {
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       // History is locked during a match.
-      if (!event.metaKey || running) return;
+      if (!shortcutKey(event) || running) return;
       if (event.key === "[") back();
       else if (event.key === "]") forward();
       else return;

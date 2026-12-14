@@ -1,0 +1,57 @@
+# Packages out/ (built by `bun run build`). macOS: prepair.app, a .dmg for first installs and a
+# .zip the app's own updater downloads. Windows: an NSIS installer and latest.yml for
+# electron-updater. See "Release" in README.md.
+appId: app.prepair
+productName: prepair
+copyright: Copyright © 2026 prepair
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+  # Shipped by dependencies but never run by the app: the Agent SDK's bundled Claude Code (the
+  # player's own `claude` is used instead) and the Convex CLI's bundler and formatter.
+  - "!node_modules/@anthropic-ai/claude-agent-sdk-*/**"
+  - "!node_modules/esbuild/**"
+  - "!node_modules/@esbuild/**"
+  - "!node_modules/prettier/**"
+electronLanguages: [en]
+mac:
+  # One build runs on Apple Silicon and Intel, so there is one download and one update file.
+  target:
+    - target: dmg
+      arch: universal
+    - target: zip
+      arch: universal
+  icon: build/icon.icns
+  category: public.app-category.education
+  artifactName: ${productName}-${version}-mac.${ext}
+  # Ad-hoc signature: no Apple Developer ID. Hardened runtime and notarization need one.
+  identity: "-"
+  hardenedRuntime: false
+  notarize: false
+dmg:
+  # No version in the name, so releases/latest/download/prepair.dmg always works.
+  artifactName: ${productName}.${ext}
+  title: ${productName}
+  writeUpdateInfo: false
+win:
+  target:
+    - target: nsis
+      arch: x64
+  icon: build/icon.ico
+  # electron-updater reads latest.yml from the newest release of this repo. The installer is
+  # unsigned and no publisherName is set, so electron-updater does not check update signatures.
+  publish:
+    provider: github
+    owner: wongkang01
+    repo: prepair-releases
+nsis:
+  # No version in the name, so releases/latest/download/prepair-setup.exe always works. Without
+  # a version in the name a previous release's blockmap cannot be found, so updates are full
+  # downloads.
+  artifactName: ${productName}-setup.${ext}
+  differentialPackage: false
+# macOS updates come from latest.json (scripts/release/manifest.ts), not from electron-builder.
+publish: null

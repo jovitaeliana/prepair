@@ -1,6 +1,7 @@
 // The right sidebar: a strip when closed, else tabs of two kinds, notes and assistant threads,
 // for the page in view. Resized from its left edge. During a recall match it is a locked strip
-// and every tab is hidden. "+" or Cmd T opens the new-tab menu: N for a note, T for a thread.
+// and every tab is hidden. "+" or Cmd T (Ctrl T on Windows) opens the new-tab menu: N for a note,
+// T for a thread.
 import {
   type KeyboardEvent,
   lazy,
@@ -17,6 +18,7 @@ import type { AssistantContext } from "../../../shared/ipc";
 import { useAssistantContext, useThread } from "../assistant";
 import { stepLabel } from "../format";
 import { baseName, dirOf, type NoteTarget, useNotesTree } from "../notes";
+import { IS_MAC, shortcutKey } from "../platform";
 import type { Route } from "../routes";
 import {
   activate,
@@ -40,6 +42,8 @@ import {
 import { Icon } from "./Icon";
 
 // Load Markdown and the note and assistant views only when the sidebar is opened.
+const NEW_TAB_KEYS = IS_MAC ? "Cmd T" : "Ctrl T";
+
 const loadAssistant = () => import("./Assistant");
 const loadNote = () => import("./Note");
 const ThreadView = lazy(() => loadAssistant().then((m) => ({ default: m.ThreadView })));
@@ -133,7 +137,7 @@ function NewTabMenu({
   return (
     <div className="newtab" role="menu" aria-label="New tab" ref={menu}>
       <div className="head">
-        New tab<span className="num muted">Cmd T</span>
+        New tab<span className="num muted">{NEW_TAB_KEYS}</span>
       </div>
       <button type="button" role="menuitem" onClick={onNote}>
         <Icon name="note" className="ic kind-note" />
@@ -235,7 +239,7 @@ export function SidePanel({
       return;
     }
     function onKey(event: globalThis.KeyboardEvent) {
-      if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (!shortcutKey(event) || event.altKey || event.shiftKey) return;
       if (event.key.toLowerCase() !== "t") return;
       event.preventDefault();
       event.stopPropagation();
@@ -329,7 +333,7 @@ export function SidePanel({
             type="button"
             className="tbtn"
             aria-label="New tab"
-            title="New tab (Cmd T)"
+            title={`New tab (${NEW_TAB_KEYS})`}
             aria-expanded={menu}
             onClick={() => setMenu(!menu)}
           >

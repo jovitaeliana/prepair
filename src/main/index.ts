@@ -8,6 +8,7 @@ import { openLadder } from "./ladder";
 import { notesHandlers, notesRoot, openNotesBundle, watchNotes } from "./notes";
 import { pageHandlers } from "./page";
 import { openSync } from "./sync";
+import { startUpdates, updateMenuItems } from "./updates";
 
 /**
  * Replaces Electron's default menu, which binds Cmd+R to reload: a reload would wipe a running
@@ -16,7 +17,27 @@ import { openSync } from "./sync";
  */
 function appMenu(): Menu {
   const template: MenuItemConstructorOptions[] = [
-    { role: "appMenu" },
+    // The standard app menu, with "Check for Updates…" under About in the packaged app. Windows
+    // has no Services or Hide.
+    {
+      label: app.name,
+      submenu: [
+        { role: "about" },
+        ...updateMenuItems(),
+        { type: "separator" },
+        ...(process.platform === "darwin"
+          ? ([
+              { role: "services" },
+              { type: "separator" },
+              { role: "hide" },
+              { role: "hideOthers" },
+              { role: "unhide" },
+              { type: "separator" },
+            ] satisfies MenuItemConstructorOptions[])
+          : []),
+        { role: "quit" },
+      ],
+    },
     { role: "editMenu" },
     ...(app.isPackaged
       ? []
@@ -86,6 +107,7 @@ void app.whenReady().then(async () => {
   });
   Menu.setApplicationMenu(appMenu());
   createWindow();
+  startUpdates();
   let watcher: FSWatcher | null = null;
   let quitting = false;
   app.on("will-quit", () => {

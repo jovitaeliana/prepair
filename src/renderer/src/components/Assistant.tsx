@@ -5,6 +5,7 @@ import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 
 import type { AssistantContext, AssistantPhase } from "../../../shared/ipc";
 import { ask, prepareThread, useThread } from "../assistant";
 import { baseName, type NoteTarget } from "../notes";
+import { IS_MAC } from "../platform";
 import type { ThreadTab } from "../sidebar";
 import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
@@ -61,7 +62,7 @@ function AssistantComposer({
         onKeyDown={onKeyDown}
       />
       <div className="foot">
-        <span className="sub">{locked ? "" : "⌘ Enter sends"}</span>
+        <span className="sub">{locked ? "" : `${IS_MAC ? "⌘" : "Ctrl"} Enter sends`}</span>
         <button type="submit" className="btn primary" disabled={!canSend}>
           Send
         </button>

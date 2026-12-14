@@ -8,6 +8,13 @@ import { MIN_CLAUDE_VERSION } from "./config";
 import { claudeEnv } from "./env";
 import type { ClaudeStatus } from "./types";
 
+const WINDOWS = process.platform === "win32";
+/**
+ * On Windows only the native installer's claude.exe is used. An npm install's claude.cmd is
+ * skipped: Node cannot start a .cmd file without a shell.
+ */
+const BINARY = WINDOWS ? "claude.exe" : "claude";
+
 /**
  * Where `claude` is looked for, in order: PATH first, then the usual install locations.
  * An app opened from Finder gets a minimal PATH, so the fixed locations matter.
@@ -17,15 +24,17 @@ function candidatePaths(): string[] {
   const fromPath = (process.env.PATH ?? "")
     .split(delimiter)
     .filter(Boolean)
-    .map((dir) => join(dir, "claude"));
-  const usual = [
-    join(home, ".local", "bin", "claude"),
-    join(home, ".claude", "local", "claude"),
-    "/opt/homebrew/bin/claude",
-    "/usr/local/bin/claude",
-    join(home, ".bun", "bin", "claude"),
-    join(home, ".npm-global", "bin", "claude"),
-  ];
+    .map((dir) => join(dir, BINARY));
+  const usual = WINDOWS
+    ? [join(home, ".local", "bin", BINARY)]
+    : [
+        join(home, ".local", "bin", BINARY),
+        join(home, ".claude", "local", BINARY),
+        "/opt/homebrew/bin/claude",
+        "/usr/local/bin/claude",
+        join(home, ".bun", "bin", BINARY),
+        join(home, ".npm-global", "bin", BINARY),
+      ];
   return [...new Set([...fromPath, ...usual])];
 }
 

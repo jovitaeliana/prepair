@@ -21,6 +21,11 @@ bun run test:e2e:drills # the drill engine over every content item, plus its fai
 bun run test:e2e:host   # two recall matches and one assistant question straight through the AI host
 bun run test:e2e:app    # builds, then drives the app window: setup, every screen, the sidebar, drills, one match
 bun run test:e2e:pair   # builds, then two app windows pair and sync over a local Convex backend
+bun run package         # builds prepair.app, prepair.dmg, the update zip and latest.json into release/
+bun run test:packaged   # packages, then opens both slices of the app as Finder would and plays a drill
+bun run package:win     # Windows only: release/prepair-setup.exe and latest.yml
+bun run test:packaged:win # Windows only: packages, then runs the same check on release/win-unpacked
+bun run test:update     # builds versions 1.0.0 and 1.0.1 and updates one to the other (about 5 min)
 ```
 
 The app keeps the player's notes as Markdown files in `~/Documents/prepair`, or in `PREPAIR_NOTES_DIR` when that is set.
@@ -134,9 +139,69 @@ A release build must be built with `VITE_CONVEX_URL` set to the production deplo
 `PREPAIR_CONVEX_URL` overrides it when the app starts; the pair test uses it.
 With neither, the app stays solo.
 
+## Release
+
+On macOS prepair ships as a universal app (Apple Silicon and Intel in one bundle), so there is one download and one update file.
+On Windows it ships as an unsigned x64 NSIS installer, `prepair-setup.exe`, that installs for the current user without an administrator prompt.
+`electron-builder.yml` configures both.
+`bun run package` writes `release/prepair.dmg`, `release/prepair-<version>-mac.zip` and `release/latest.json`, which `scripts/release/manifest.ts` writes with the zip's size and SHA-512.
+`bun run package:win`, on Windows, writes `release/prepair-setup.exe` and electron-updater's `release/latest.yml`.
+
+To cut a release, on a clean `main`:
+
+```sh
+bun pm version patch      # or minor; commits the version and tags it v<version>
+git push --follow-tags
+```
+
+The tag starts `.github/workflows/release.yml`: a macOS job (lint, typecheck, package, the packaged-app check) and a Windows job (package, the packaged-app check) run side by side, and only when both pass does a third job publish every file with one `gh release create` on the public releases-only repo `<owner>/prepair-releases`.
+Each platform is built on its own runner; electron-builder's NSIS target is most reliable on Windows itself.
+It needs the `RELEASES_TOKEN` secret (a fine-grained token with Contents read and write on that repo) and the `VITE_CONVEX_URL` repository variable set to the production Convex deployment.
+`https://github.com/<owner>/prepair-releases/releases/latest/download/prepair.dmg` and `.../prepair-setup.exe` always serve the newest builds.
+
+### Signing and first launch
+
+Neither build is signed with a developer certificate.
+On macOS the app is ad-hoc signed: there is no Apple Developer ID, so no hardened runtime and no notarization.
+A browser marks the downloaded DMG as quarantined, and the app copied out of it inherits the flag, so macOS refuses the first launch ("could not verify").
+The player allows it once:
+
+1. Open `prepair.dmg` and drag prepair into Applications.
+2. Open prepair. macOS says it could not verify the app; click Done, not Move to Trash.
+3. In System Settings, Privacy & Security, click Open Anyway next to prepair, confirm with a password or Touch ID, then Open.
+
+Or, instead of steps 2 and 3, in Terminal: `xattr -dr com.apple.quarantine /Applications/prepair.app`.
+Updates downloaded by the app carry no quarantine flag, so they never ask again.
+On Windows, SmartScreen stops the unsigned installer with "Windows protected your PC": click More info, then Run anyway.
+A browser may first call the file uncommon; choose Keep.
+Windows 11 with Smart App Control turned on blocks unsigned apps outright, with no Run anyway; only signing fixes that.
+On Windows prepair uses only the native installer's `claude.exe` (on PATH or in `%USERPROFILE%\.local\bin`); an npm install's `claude.cmd` is not found.
+Shortcuts use Ctrl where macOS uses Cmd.
+With a Developer ID certificate one day: set `mac.identity` to it, turn `hardenedRuntime` and `notarize` on in `electron-builder.yml`, and give the workflow `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`.
+
+### Updates
+
+Both platforms behave the same: a check ten seconds after launch and every four hours, a background download, a native Restart or Later dialog (Later installs on quit), Check for Updates… in the menu, silent failures logged to `update.log` in the user data folder, and nothing in development or when `PREPAIR_NO_UPDATES` is set.
+On Windows `src/main/updates.ts` uses `electron-updater`, which reads `latest.yml` from the newest release; it checks an update's signature only when a publisher name is configured, so the unsigned installer updates.
+On macOS it cannot.
+Squirrel.Mac, which `electron-updater` installs through, refuses updates to an ad-hoc signed app: the new bundle must satisfy the running app's designated requirement, which for an ad-hoc signature is its exact code hash.
+So on macOS `src/main/updates.ts` does it itself.
+It reads `latest.json` from the newest release, and when it names a later version it downloads the zip, checks its size and SHA-512, unpacks it with `ditto` into `updates/` in the user data folder, and checks the bundle's identifier, version and signature.
+Once the app quits, `src/main/update-install.sh` moves the new bundle next to the old one, moves the old one aside, renames the new one into place (putting the old one back if that fails), and relaunches the app after Restart.
+If the app cannot replace its bundle (run from the DMG, translocated, or a folder it cannot write), the dialog offers the download page instead and asks the player to move prepair to Applications.
+A failure leaves the installed app as it was.
+The one unguarded moment is between the installer's two renames, a few microseconds: if the installer is killed exactly then, prepair is missing from Applications and `.prepair-old.app` next to it is the old app.
+Tests build with `MAIN_VITE_UPDATE_FEED` to point the app at a local server.
+
+`bun run test:packaged` opens `release/mac-universal/prepair.app` through Launch Services, as Finder does, once per slice (x86_64 under Rosetta), with launchd's environment and no shell PATH; it checks the window, a code drill marked by Pyodide, Claude Code detection, the notes folder and the Pyodide cache, and writes screenshots and `result.json` to `artifacts/packaged/<timestamp>/`.
+In macOS CI, where Claude Code is installed but not signed in, `PREPAIR_CHECK_CLAUDE=installed` accepts a signed-out Claude Code.
+`bun run test:packaged:win` runs the same check on `release/win-unpacked/prepair.exe`; in Windows CI Claude Code is not installed and `PREPAIR_CHECK_CLAUDE=missing` expects detection to say so cleanly.
+The Windows build, check and updater are written but have not yet run on a Windows machine.
+`bun run test:update` installs 1.0.0 in a temporary Applications folder, serves 1.0.1 locally, and checks each failure mode (same or older version, bad checksum, cut-off download, unwritable folder, read-only DMG, app killed after staging, failed swap, installer killed mid-install) leaves 1.0.0 working before the update itself, with each `update.log`, screenshots and `result.json` in `artifacts/update/<timestamp>/`.
+
 ## Layout
 
-- `src/main`: Electron main process. `notes.ts` owns the notes folder; `ladder.ts` the ladder log; `sync.ts` the account, upload and pair.
+- `src/main`: Electron main process. `notes.ts` owns the notes folder; `ladder.ts` the ladder log; `sync.ts` the account, upload and pair; `updates.ts` and `update-install.sh` the updater.
 - `src/preload`: exposes the typed `window.prepair` bridge.
 - `src/shared/ipc.ts`: the IPC contract shared by main, preload and renderer.
 - `src/renderer`: React UI. Screens read view models (`src/shared/view-models.ts`) from `src/renderer/src/data`, which combines the page content main serves, the attempt log, the ladder snapshot, and sample data for what is not built yet.

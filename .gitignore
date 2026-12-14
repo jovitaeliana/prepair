@@ -4,7 +4,7 @@ node_modules/
 # Build output
 out/
 dist/
-release/
+/release/
 *.tsbuildinfo
 
 # Env files (Convex writes CONVEX_DEPLOYMENT to .env.local)

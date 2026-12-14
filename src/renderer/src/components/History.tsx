@@ -1,7 +1,8 @@
+import { IS_MAC } from "../platform";
 import { useAppShell } from "../shell";
 import { Icon } from "./Icon";
 
-/** Back and forward through the pages of the main pane, as in a browser. Cmd+[ and Cmd+] too. */
+/** Back and forward through the pages of the main pane, as in a browser. Cmd+[ and Cmd+] too (Ctrl on Windows). */
 export function History() {
   const { back, forward, canBack, canForward } = useAppShell();
   return (
@@ -10,7 +11,7 @@ export function History() {
         type="button"
         className="ibtn sm"
         aria-label="Previous page"
-        title="Back (⌘[)"
+        title={IS_MAC ? "Back (⌘[)" : "Back (Ctrl [)"}
         disabled={!canBack}
         onClick={back}
       >
@@ -20,7 +21,7 @@ export function History() {
         type="button"
         className="ibtn sm"
         aria-label="Next page"
-        title="Forward (⌘])"
+        title={IS_MAC ? "Forward (⌘])" : "Forward (Ctrl ])"}
         disabled={!canForward}
         onClick={forward}
       >
