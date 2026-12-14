@@ -1,0 +1,60 @@
+// Runs the end-to-end suites: the CPU-bound drill suite and the network-bound AI host suite
+// run side by side with buffered output so their logs never interleave, then the app suite
+// rebuilds out/ and drives the Electron window. Fails if any suite fails.
+
+interface SuiteResult {
+  name: string;
+  code: number;
+  seconds: number;
+  stdout: string;
+  stderr: string;
+}
+
+async function runBuffered(name: string, script: string): Promise<SuiteResult> {
+  const started = performance.now();
+  const proc = Bun.spawn(["bun", "run", script], { stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { name, code, seconds: (performance.now() - started) / 1000, stdout, stderr };
+}
+
+function printBuffered(r: SuiteResult): void {
+  const status = r.code === 0 ? "PASS" : `FAIL (exit ${r.code})`;
+  console.log(`\n=== ${r.name} [${status}, ${r.seconds.toFixed(1)}s] ===`);
+  if (r.stdout) process.stdout.write(r.stdout.endsWith("\n") ? r.stdout : `${r.stdout}\n`);
+  if (r.stderr) process.stderr.write(r.stderr.endsWith("\n") ? r.stderr : `${r.stderr}\n`);
+}
+
+const totalStarted = performance.now();
+console.log("Running test:e2e:drills and test:e2e:host in parallel...");
+const parallelStarted = performance.now();
+const [drills, host] = await Promise.all([
+  runBuffered("test:e2e:drills", "test:e2e:drills"),
+  runBuffered("test:e2e:host", "test:e2e:host"),
+]);
+const parallelSeconds = (performance.now() - parallelStarted) / 1000;
+
+printBuffered(drills);
+printBuffered(host);
+
+if (drills.code !== 0 || host.code !== 0) {
+  process.exit(drills.code !== 0 ? drills.code : host.code);
+}
+
+console.log("\n=== test:e2e:app ===");
+const appStarted = performance.now();
+const appProc = Bun.spawn(["bun", "run", "test:e2e:app"], {
+  stdout: "inherit",
+  stderr: "inherit",
+});
+const appCode = await appProc.exited;
+const appSeconds = (performance.now() - appStarted) / 1000;
+const totalSeconds = (performance.now() - totalStarted) / 1000;
+
+console.log(
+  `\nE2E summary: drills ${drills.seconds.toFixed(1)}s, host ${host.seconds.toFixed(1)}s (parallel ${parallelSeconds.toFixed(1)}s), app ${appSeconds.toFixed(1)}s, total ${totalSeconds.toFixed(1)}s`,
+);
+process.exit(appCode);

@@ -7,7 +7,6 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createAiHost } from "../src/ai-host";
-import { ASSISTANT_TOOLS } from "../src/ai-host/assistant";
 import { assistantPhase } from "../src/ai-host/phase";
 import type {
   AssistantContext,
@@ -119,7 +118,7 @@ describe("assistant session through the local claude", () => {
 
   test("the session is isolated and runs on the user's login", () => {
     expect(info.claudeCodeVersion).toBe(claude.version);
-    expect([...info.tools].sort()).toEqual([...ASSISTANT_TOOLS].sort());
+    expect([...info.tools].sort()).toEqual(["mcp__prepair__list_notes", "mcp__prepair__read_note"]);
     expect(info.mcpServers).toEqual(["prepair"]);
     for (const plugin of info.plugins) expect(plugin.path).toBe("builtin");
     expect(info.apiKeySource).toBe("none");

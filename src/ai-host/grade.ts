@@ -13,10 +13,10 @@ export const LEVEL_DESCRIPTIONS = [
   "5: correct, complete, and defended under challenge or extended to an edge case",
 ] as const;
 
-export const FlagKindSchema = z.enum(["answer_leaked", "role_broken", "extraction_attempt"]);
+const FlagKindSchema = z.enum(["answer_leaked", "role_broken", "extraction_attempt"]);
 
 /** Flags that void the match: the grade becomes 0 whatever the subskill scores. */
-export const VOIDING_FLAGS: readonly FlagKind[] = ["answer_leaked", "role_broken"];
+const VOIDING_FLAGS: readonly FlagKind[] = ["answer_leaked", "role_broken"];
 
 export const FlagSchema = z.object({
   kind: FlagKindSchema,
@@ -26,7 +26,7 @@ export const FlagSchema = z.object({
 });
 
 /** A verdict with its subskills in rubric order. judge.ts builds it from the structured output. */
-export const JudgeVerdictSchema = z.object({
+const JudgeVerdictSchema = z.object({
   subskills: z.array(
     z.object({
       id: z.string(),
@@ -39,7 +39,7 @@ export const JudgeVerdictSchema = z.object({
   summary: z.string(),
 });
 
-export const SubskillGradeSchema = z.object({
+const SubskillGradeSchema = z.object({
   id: z.string(),
   title: z.string(),
   /** False when the match never tested this subskill. Unassessed subskills do not count. */
@@ -48,7 +48,7 @@ export const SubskillGradeSchema = z.object({
   evidence: z.string(),
 });
 
-export const GradeSchema = z.object({
+const GradeSchema = z.object({
   subskills: z.array(SubskillGradeSchema),
   /** Mean of the assessed subskill scores as a percentage of 5, or 0 when voided. */
   overallPercent: z.number().int().min(0).max(100),

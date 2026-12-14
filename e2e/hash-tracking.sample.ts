@@ -1,4 +1,4 @@
-import { PlayerNotesSchema } from "../schema";
+import { PlayerNotesSchema } from "../src/content/schema";
 
 /**
  * Sample notes as a player might write them for Hash Tracking.

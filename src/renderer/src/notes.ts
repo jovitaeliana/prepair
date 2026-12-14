@@ -1,7 +1,7 @@
 // The notes bundle as the renderer sees it: the tree, kept fresh on notesChanged; note paths and
 // links; and saves, which run one at a time per note and are flushed if the page unloads.
 import { useSyncExternalStore } from "react";
-import type { NoteEntry, NoteTree } from "../../shared/notes";
+import { type NoteEntry, type NoteTree, playerWords, splitFrontmatter } from "../../shared/notes";
 
 let tree: NoteTree | null = null;
 const listeners = new Set<() => void>();
@@ -109,12 +109,37 @@ export function markUnsaved(path: string, content: string): void {
   unsaved.set(path, content);
 }
 
+function replaceWords(entries: NoteEntry[], path: string, words: number): NoteEntry[] {
+  let changed = false;
+  const next = entries.map((entry) => {
+    if (entry.kind === "note") {
+      if (entry.path !== path || entry.words === words) return entry;
+      changed = true;
+      return { ...entry, words };
+    }
+    if (!path.startsWith(`${entry.path}/`)) return entry;
+    const children = replaceWords(entry.children, path, words);
+    if (children === entry.children) return entry;
+    changed = true;
+    return { ...entry, children };
+  });
+  return changed ? next : entries;
+}
+
 /** Writes a note after any earlier save of it. */
 export function saveNote(path: string, content: string): Promise<void> {
   unsaved.set(path, content);
   return enqueue(path, async () => {
     await window.prepair.writeNote(path, content);
     if (unsaved.get(path) === content) unsaved.delete(path);
+    if (tree) {
+      const words = playerWords(splitFrontmatter(content).body);
+      const children = replaceWords(tree.children, path, words);
+      if (children !== tree.children) {
+        tree = { ...tree, children };
+        for (const listener of listeners) listener();
+      }
+    }
   });
 }
 

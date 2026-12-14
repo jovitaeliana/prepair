@@ -29,21 +29,23 @@ export interface DrillHostOptions {
   python: PythonSources;
   /** The append-only attempt log, a JSON Lines file. */
   logPath: string;
-  /** A subconcept's parsed content, or null when it has none. */
-  content: (subconceptId: string) => Subconcept | null;
+  /** A subconcept's parsed content, or null when it has none. May be sync or async. */
+  content: (subconceptId: string) => Subconcept | null | Promise<Subconcept | null>;
   /** Marks free text and judged cells. Without one, those parts come back unmarked. */
   judge: AnswerJudge | null;
   /** How long the judge has before its parts come back unmarked. Default 60 s. */
   judgeTimeoutMs?: number;
   /** Interpreters running at once. Default 2. */
   size?: number;
-  /** Booted interpreters kept waiting. Default 1. */
+  /** Booted interpreters kept waiting. Default 2. */
   spares?: number;
+  /** Optional folder for caching the Pyodide memory snapshot across launches. */
+  snapshotCacheDir?: string | undefined;
 }
 
 export interface DrillHost {
   /** Every playable item of a subconcept, without answer keys. */
-  drills(subconceptId: string): SubconceptDrills;
+  drills(subconceptId: string): Promise<SubconceptDrills>;
   /** Marks an attempt, appends it to the log, and returns the result with the recorded answers. */
   submit(request: AttemptRequest): Promise<AttemptResult>;
   /**
@@ -55,6 +57,8 @@ export interface DrillHost {
   cancelScratch(): void;
   /** Which items of a subconcept the player has completed, from the log. */
   completion(subconceptId: string): Promise<SubconceptCompletion>;
+  /** Completion summaries for several subconcepts in one pass. */
+  completions(subconceptIds: string[]): Promise<Record<string, SubconceptCompletion>>;
   /** Runs the subconcept's trace and predict programs and lists recorded values that differ. */
   verify(subconceptId: string): Promise<Disagreement[]>;
   close(): Promise<void>;
@@ -65,24 +69,30 @@ export function createDrillHost(options: DrillHostOptions): DrillHost {
     workerPath: options.workerPath,
     python: options.python,
     size: options.size ?? 2,
-    spares: options.spares ?? 1,
+    spares: options.spares ?? 2,
+    snapshotCacheDir: options.snapshotCacheDir,
   });
   const log = new AttemptLog(options.logPath);
   const verdicts = new VerdictCache();
   let scratch: AbortController | null = null;
 
-  function subconcept(id: string): Subconcept {
-    const found = options.content(id);
+  async function subconcept(id: string): Promise<Subconcept> {
+    const found = await options.content(id);
     if (!found) throw new Error(`No content for subconcept ${id}`);
     return found;
   }
 
   return {
-    drills: (id) => subconceptDrills(subconcept(id)),
+    async drills(id) {
+      const s = await subconcept(id);
+      // Warm Python only when a DSA subconcept's drills are opened, not on completion queries.
+      if (s.track === "dsa") pool.warm();
+      return subconceptDrills(s);
+    },
 
     async submit(input) {
       const request = AttemptRequestSchema.parse(input);
-      const s = subconcept(request.subconceptId);
+      const s = await subconcept(request.subconceptId);
       const item = findItem(s, request.ref);
       if (!item) throw new Error(`No item ${request.ref.section}/${request.ref.id} in ${s.id}`);
       const started = performance.now();
@@ -138,7 +148,7 @@ export function createDrillHost(options: DrillHostOptions): DrillHost {
 
     async runScratch(input) {
       const request = ScratchRunRequestSchema.parse(input);
-      const s = subconcept(request.subconceptId);
+      const s = await subconcept(request.subconceptId);
       const item = findItem(s, request.ref);
       if (!item) throw new Error(`No item ${request.ref.section}/${request.ref.id} in ${s.id}`);
       // Running a trace or predict program would print its answers, so only after an attempt.
@@ -180,7 +190,7 @@ export function createDrillHost(options: DrillHostOptions): DrillHost {
     },
 
     async completion(id) {
-      const refs = contentItems(subconcept(id)).map((i) => i.ref);
+      const refs = contentItems(await subconcept(id)).map((i) => i.ref);
       const items = await log.completion(id, refs);
       return {
         subconceptId: id,
@@ -190,7 +200,31 @@ export function createDrillHost(options: DrillHostOptions): DrillHost {
       };
     },
 
-    verify: (id) => verifyContent(pool, subconcept(id)),
+    async completions(ids) {
+      const unique = [...new Set(ids)];
+      const entries = await Promise.all(
+        unique.map(async (id) => {
+          const found = await options.content(id);
+          if (!found) return null;
+          const refs = contentItems(found).map((i) => i.ref);
+          const items = await log.completion(id, refs);
+          const summary: SubconceptCompletion = {
+            subconceptId: id,
+            total: refs.length,
+            completed: items.filter((i) => i.completed).length,
+            items,
+          };
+          return [id, summary] as const;
+        }),
+      );
+      const out: Record<string, SubconceptCompletion> = {};
+      for (const entry of entries) {
+        if (entry) out[entry[0]] = entry[1];
+      }
+      return out;
+    },
+
+    verify: async (id) => verifyContent(pool, await subconcept(id)),
     close: () => pool.close(),
   };
 }

@@ -123,9 +123,20 @@ export interface NotesReader {
   read(path: string): Promise<string | null>;
 }
 
+/** One thing said in an assistant conversation. */
+export interface AssistantTurn {
+  role: "you" | "assistant";
+  text: string;
+}
+
 export interface AssistantInput {
   /** Fixed for the session. A new phase needs a new session. */
   phase: AssistantPhase;
+  /**
+   * What was said in this conversation before, oldest first, when the session replaces one
+   * that was closed. Sent to the model with the first question, so it keeps its memory.
+   */
+  earlier?: readonly AssistantTurn[];
   notes: NotesReader;
   onEvent: (event: AssistantEvent) => void;
 }

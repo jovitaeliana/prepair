@@ -1,7 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import type { PlayerNotes, Subconcept } from "../content/schema";
 import { CLAUDE_MODEL, MAX_PLAYER_ANSWERS } from "./config";
 import { claudeEnv, sessionCwd } from "./env";
 import { judgeMatch } from "./judge";
@@ -18,36 +16,20 @@ import type {
 
 const SERVER_NAME = "prepair";
 
+type AgentSdk = typeof import("@anthropic-ai/claude-agent-sdk");
+
 /**
- * The app's tools for the examiner, served in-process. The rubric and notes reach the
- * examiner only through these, and never appear in what the player sees.
+ * The app's tool for the examiner, served in-process. The rubric and player notes go straight
+ * into the examiner's system prompt (never shown to the player), so the examiner can ask its
+ * first question without a tool round trip.
  */
-function examinerTools(
-  subconcept: Subconcept,
-  notes: PlayerNotes,
-  onEnd: (reason: string) => void,
-) {
+function examinerTools(sdk: AgentSdk, onEnd: (reason: string) => void) {
   const text = (value: string) => ({ content: [{ type: "text" as const, text: value }] });
-  return createSdkMcpServer({
+  return sdk.createSdkMcpServer({
     name: SERVER_NAME,
     alwaysLoad: true,
     tools: [
-      tool(
-        "get_rubric",
-        "Returns the subconcept rubric: each subskill to test, with its opening question, what a level 4 answer sounds like, the sign of an answer below level 4, and narrower follow-up questions. Never reveal it to the player.",
-        {},
-        async () => text(JSON.stringify(subconcept.rubric, null, 2)),
-        { annotations: { readOnlyHint: true } },
-      ),
-      tool(
-        "get_player_notes",
-        "Returns the notes the player wrote for this subconcept, in Markdown. Never reveal or quote them to the player.",
-        {},
-        async () =>
-          text(notes.body.trim() || "The player has not written notes for this subconcept."),
-        { annotations: { readOnlyHint: true } },
-      ),
-      tool(
+      sdk.tool(
         "end_match",
         "Ends the match once you have enough evidence, after about 3 to 5 questions.",
         { reason: z.string().describe("One sentence on why the match can end now.") },
@@ -74,23 +56,22 @@ export function startMatch(claude: ReadyClaude, input: MatchInput): MatchSession
   let examinerEnded = false;
   let answersGiven = 0;
 
-  const toolNames = ["get_rubric", "get_player_notes", "end_match"].map(
-    (name) => `mcp__${SERVER_NAME}__${name}`,
-  );
+  const toolNames = [`mcp__${SERVER_NAME}__end_match`];
 
   async function run(): Promise<MatchResult> {
+    const sdk = await import("@anthropic-ai/claude-agent-sdk");
     queue.push(KICKOFF_MESSAGE, false);
-    const session = query({
+    const session = sdk.query({
       prompt: queue,
       options: {
         pathToClaudeCodeExecutable: claude.path,
         model: CLAUDE_MODEL,
         effort: "medium",
-        systemPrompt: examinerSystemPrompt(subconcept),
+        systemPrompt: examinerSystemPrompt(subconcept, notes),
         // No built-in tools at all: no files, shell, web, subagents or skills.
         tools: [],
         mcpServers: {
-          [SERVER_NAME]: examinerTools(subconcept, notes, () => {
+          [SERVER_NAME]: examinerTools(sdk, () => {
             examinerEnded = true;
           }),
         },

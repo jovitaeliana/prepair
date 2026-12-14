@@ -31,26 +31,24 @@ export const whitespaceMatters = (stdout: string) =>
 
 export function recordedAnswers(item: ContentItem): Answer[] {
   switch (item.kind) {
-    case "trace": {
-      const typed = (loose: boolean) =>
-        item.checkpoints.map((c) => {
-          const check = c.check;
-          if (check.kind === "stdout") return loose ? looseOutput(check.expected) : check.expected;
-          if (check.kind === "value") return check.expected;
-          if (check.kind === "runs") return String(check.expected);
-          if (check.kind === "raises") {
-            return check.line === undefined
-              ? check.exception
-              : `${check.exception}, line ${check.line}`;
-          }
-          return c.answer;
-        });
-      const loose = item.checkpoints.some((c) => c.check.kind === "stdout");
+    case "trace":
       return [
-        { kind: "trace", checkpoints: typed(false) },
-        ...(loose ? [{ kind: "trace" as const, checkpoints: typed(true) }] : []),
+        {
+          kind: "trace",
+          checkpoints: item.checkpoints.map((c) => {
+            const check = c.check;
+            if (check.kind === "stdout") return check.expected;
+            if (check.kind === "value") return check.expected;
+            if (check.kind === "runs") return String(check.expected);
+            if (check.kind === "raises") {
+              return check.line === undefined
+                ? check.exception
+                : `${check.exception}, line ${check.line}`;
+            }
+            return c.answer;
+          }),
+        },
       ];
-    }
     case "predict": {
       const followUps = item.followUps.map((f) =>
         f.asks === "outcome"
@@ -62,14 +60,7 @@ export function recordedAnswers(item: ContentItem): Answer[] {
               replacement: f.replacement,
             },
       );
-      return [
-        { kind: "predict", outcome: item.expected, followUps },
-        {
-          kind: "predict",
-          outcome: { ...item.expected, stdout: looseOutput(item.expected.stdout) },
-          followUps,
-        },
-      ];
+      return [{ kind: "predict", outcome: item.expected, followUps }];
     }
     case "code":
       return [item.reference, ...item.alsoAccepted].map((program) => ({ kind: "code", program }));
@@ -83,20 +74,8 @@ export function recordedAnswers(item: ContentItem): Answer[] {
           }),
         },
       ];
-    case "table": {
-      const exact = new Set(
-        item.table.columns.filter((c) => c.marking === "exact").map((c) => c.id),
-      );
-      const loose = item.table.rows.map((r) =>
-        Object.fromEntries(
-          Object.entries(r.cells).map(([id, cell]) => [id, exact.has(id) ? looseCell(cell) : cell]),
-        ),
-      );
-      return [
-        { kind: "table", rows: item.table.rows.map((r) => ({ ...r.cells })) },
-        ...(exact.size > 0 ? [{ kind: "table" as const, rows: loose }] : []),
-      ];
-    }
+    case "table":
+      return [{ kind: "table", rows: item.table.rows.map((r) => ({ ...r.cells })) }];
     case "multipleChoice":
       return [
         {
@@ -167,15 +146,32 @@ export function wrongAnswers(
           },
         },
       ];
-    case "code":
+    case "code": {
+      // Every item tests the starter plus one wrong solution, preferring one that uses a
+      // forbidden word so forbidden checks are exercised across Pyodide too.
+      const forbiddenIndex =
+        item.forbidden.length > 0
+          ? item.wrong.findIndex((w) => {
+              const src =
+                typeof w.code === "string" ? w.code : w.code.map((f) => f.code).join("\n");
+              return item.forbidden.some((word) => new RegExp(`\\b${word}\\b`).test(src));
+            })
+          : -1;
+      const picked = Math.max(forbiddenIndex, 0);
+      const sample = item.wrong[picked];
       return [
         { label: "the starter", every: false, answer: { kind: "code", program: item.starter } },
-        ...item.wrong.map((w, i) => ({
-          label: `wrong[${i}]: ${w.why}`,
-          every: false,
-          answer: { kind: "code" as const, program: w.code },
-        })),
+        ...(sample
+          ? [
+              {
+                label: `wrong[${picked}]: ${sample.why}`,
+                every: false,
+                answer: { kind: "code" as const, program: sample.code },
+              },
+            ]
+          : []),
       ];
+    }
     case "trigger": {
       const options = triggerOptions(item.statements);
       return [

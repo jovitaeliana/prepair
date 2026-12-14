@@ -1,11 +1,13 @@
 // Markdown for notes and assistant replies: GFM (tables, task lists), with links that never
 // navigate the window. A relative .md link opens that note in the sidebar; an https link opens
 // in the default browser; any other link is shown as plain text.
-import { type MouseEvent, type ReactNode, useMemo } from "react";
+import { type MouseEvent, memo, type ReactNode, useMemo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { baseName, findEntry, type NoteTarget, noteTarget, useNotesTree } from "../notes";
 import { Icon } from "./Icon";
+
+const REMARK_PLUGINS = [remarkGfm];
 
 /** The shape of a hast node that lineNumbers reads; a structural subset of hast's own types. */
 interface HastNode {
@@ -42,7 +44,13 @@ interface MarkdownProps {
   onOpenNote(target: NoteTarget): void;
 }
 
-export function Markdown({ text, base, lineOffset = 0, chips = false, onOpenNote }: MarkdownProps) {
+export const Markdown = memo(function Markdown({
+  text,
+  base,
+  lineOffset = 0,
+  chips = false,
+  onOpenNote,
+}: MarkdownProps) {
   const components = useMemo<Components>(
     () => ({
       a: ({ href, children }) => (
@@ -55,11 +63,11 @@ export function Markdown({ text, base, lineOffset = 0, chips = false, onOpenNote
   );
   const rehype = useMemo(() => [lineNumbers(lineOffset)], [lineOffset]);
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={rehype} components={components}>
+    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={rehype} components={components}>
       {text}
     </ReactMarkdown>
   );
-}
+});
 
 function Link({
   href,

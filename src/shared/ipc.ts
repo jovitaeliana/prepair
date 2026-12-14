@@ -7,6 +7,7 @@ import type {
   AssistantContext,
   AssistantEvent,
   AssistantPhase,
+  AssistantTurn,
   ClaudeStatus,
   MatchEvent,
 } from "../ai-host/types";
@@ -25,6 +26,7 @@ export type {
   AssistantContext,
   AssistantEvent,
   AssistantPhase,
+  AssistantTurn,
   ClaudeStatus,
   MatchEvent,
 } from "../ai-host/types";
@@ -45,10 +47,12 @@ export interface PrepairInvoke {
   abortMatch(matchId: string): Promise<void>;
   /**
    * Starts an assistant conversation for the phase of the given page. Fails for a Testing page
-   * and while a recall match runs.
+   * and while a recall match runs. `earlier` is the conversation so far when the session
+   * replaces one that main closed for being idle.
    */
   startAssistant(
     context: AssistantContext,
+    earlier?: AssistantTurn[],
   ): Promise<{ sessionId: string; phase: Exclude<AssistantPhase, "testing"> }>;
   /** Fails when the page is now in another phase than the session, or while a match runs. */
   askAssistant(sessionId: string, text: string, context: AssistantContext): Promise<void>;
@@ -86,6 +90,8 @@ export interface PrepairInvoke {
   cancelDrillRun(): Promise<void>;
   /** Attempts, best score and completion per item of a subconcept, from the attempt log. */
   getDrillCompletion(subconceptId: string): Promise<SubconceptCompletion>;
+  /** Completion summaries for several subconcepts in one call. */
+  getDrillCompletions(subconceptIds: string[]): Promise<Record<string, SubconceptCompletion>>;
 }
 
 export interface PrepairEvents {

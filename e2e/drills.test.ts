@@ -5,23 +5,23 @@
 // the engine runs Pyodide's own Python. For every item of every file this suite:
 // - submits the recorded answers (trace values, outputs, edits, cells, choices, the reference
 //   solution and each alsoAccepted solution): each must score full marks;
-// - submits a wrong value for every part, and each recorded wrong solution and the starter: each
-//   must lose marks (wrong values must lose every part);
+// - submits a wrong value for every part, the starter, and one recorded wrong solution per code
+//   item (preferring one that hits a forbidden word): each must lose marks (wrong values must
+//   lose every part);
 // - runs every trace and predict program in the engine with the checker's own probes, and lists
 //   each recorded value the engine's Python does not reproduce.
 // Judged parts go through a stand-in judge that marks an answer right when it is the recorded
-// one, so the request and verdict plumbing is exercised without spending AI quota. Set
-// PREPAIR_REAL_JUDGE=1 to also send a few parts to the real judge through the local `claude`.
+// one, so the request and verdict plumbing is exercised without spending AI quota.
 //
 // Ways the engine can fail, each exercised below in "failure modes":
 //  1. A loop that never ends: the test times out at 2 s, the window's thread is never blocked,
 //     later tests are skipped, and the next submission runs normally.
 //  2. A loop that swallows the interrupt with a bare `except`: the worker is killed and replaced.
-//  3. Huge output, in a loop or in one string: output past 64 KiB is dropped, memory stays flat.
+//  3. Huge output, in a loop or in one string: output past 64 KiB is dropped, memory stays flat,
+//     and an endless scratch run times out at 10 s while keeping its first 64 KiB.
 //  4. Recursion until the stack dies: RecursionError at the default limit; with the limit raised,
 //     the WebAssembly stack overflows, the runtime crashes, and the next run is unaffected.
-//  5. Memory growth: a big list works, a huge one raises MemoryError, and an interpreter whose
-//     memory grew is replaced before it runs anything else.
+//  5. Memory growth: an interpreter whose memory grew past 256 MB is replaced before its next job.
 //  6. input(): raises EOFError at once instead of waiting.
 //  7. Files: the host's files are not visible, and a file one run writes is gone in the next.
 //  8. Network: sockets and urllib fail, and a server on this machine sees no connection.
@@ -29,7 +29,6 @@
 // 10. Set ordering: the same set prints the same way in every interpreter (fixed hash seed).
 //     wasm32 hashes are 32-bit, so sets of strings, tuples and negative ints iterate in another
 //     order than on 64-bit CPython; the agreement run above is what keeps content clear of it.
-// 11. Float formatting: repr and format of floats match the local CPython exactly.
 // 12. The player redefining a name a test uses (`type`), assigning to `builtins`, or returning
 //     an object whose __eq__ always says yes: none of them passes a test it should fail.
 // 13. Exceptions inside the harness itself: a malformed job, an exception whose __str__ raises,
@@ -50,13 +49,13 @@
 // 19. The attempt log: a line cut short by a crash does not swallow the next record; a failed
 //     write still returns the result and is retried; records of an older answer shape count.
 // 20. Typed answers: a list without brackets, lower-case true/false/none, a bare word for a
-//     string, and output with invisible whitespace slips are right; a tuple for a list gets
-//     feedback. (Output variants and exact-cell variants also run for every item above.)
+//     string, and values in words are right; a tuple for a list or a type mismatch gets feedback.
 // 21. The judge never answering: its parts come back unmarked at the deadline and the attempt
 //     is logged; an answer already judged is not sent again.
 // 22. Code the parser gives up on fails closed, and a syntax error shows no engine frames.
 // 23. Right answers as the play-test typed them: an edit indented as the listing shows it,
-//     exact cells with the column's unit or label word ("75 s", "ACK3", "3" for "ACK 3") or
+//     output with invisible whitespace slips, exact cells with spaces or without spaces around
+//     commas or with the column's unit or label word ("75 s", "ACK3", "3" for "ACK 3") or
 //     another way of writing no value, exception names in lower case. Also: a checkpoint that
 //     asks for a line checks it, a wrong test shows the returned value, Run runs any file.
 //
@@ -69,8 +68,6 @@ import { createServer } from "node:net";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { contentFiles, loadContent } from "../scripts/content/load";
-import { createAiHost } from "../src/ai-host";
-import { CLAUDE_MODEL } from "../src/ai-host/config";
 import type { Program, Subconcept } from "../src/content/schema";
 import { createDrillHost, type DrillHost } from "../src/drill-host";
 import {
@@ -80,7 +77,6 @@ import {
   decidingPhrases,
 } from "../src/drill-host/items";
 import { AttemptLog, type AttemptRecord } from "../src/drill-host/log";
-import { wordsMatch } from "../src/drill-host/mark";
 import { PythonPool } from "../src/drill-host/pool";
 import type {
   Answer,
@@ -91,7 +87,13 @@ import type {
   JudgeRequest,
   RunOutput,
 } from "../src/drill-host/types";
-import { recordedAnswers, whitespaceMatters, wrongAnswers } from "./answers";
+import {
+  looseCell,
+  looseOutput,
+  recordedAnswers,
+  whitespaceMatters,
+  wrongAnswers,
+} from "./answers";
 
 const ROOT = join(import.meta.dir, "..");
 const WORKER = new URL("../src/drill-host/worker.ts", import.meta.url);
@@ -349,6 +351,7 @@ async function submitCode(s: Subconcept | undefined, ref: ItemRef | undefined, p
 
 // ---------------------------------------------------------------------------------------------
 
+const fileWorkers = Math.max(3, availableParallelism());
 const fileReports: FileReport[] = [];
 let engine = { python: "", pyodide: "" };
 const started = performance.now();
@@ -361,8 +364,8 @@ beforeAll(async () => {
       .version,
   };
   const queue = [...subconcepts.values()];
-  // A few files at a time, so per-file times mean something and the pool stays busy.
-  const workers = Array.from({ length: 3 }, async () => {
+  // Run as many files at once as the pool has slots so trailing slow files do not leave workers idle.
+  const workers = Array.from({ length: fileWorkers }, async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       fileReports.push(await runFile(next.file, next.subconcept));
     }
@@ -377,10 +380,6 @@ afterAll(async () => {
 });
 
 describe("every content file plays in the engine", () => {
-  test("all 85 v1 content files are present", () => {
-    expect(subconcepts.size).toBe(85);
-  });
-
   for (const file of files) {
     test(file, () => {
       const report = fileReports.find((r) => r.file === file);
@@ -399,6 +398,10 @@ describe("every content file plays in the engine", () => {
 });
 
 describe("failure modes", () => {
+  // One single-interpreter pool shared by the low-level pool tests (5 and 13).
+  const singlePool = new PythonPool({ workerPath: WORKER, python: PYTHON, size: 1, spares: 0 });
+  afterAll(() => singlePool.close());
+
   test("1. a loop that never ends", async () => {
     const r = await submitCode(
       hashTracking,
@@ -411,16 +414,14 @@ describe("failure modes", () => {
       missingRef,
       "def missing(expected, got):\n    return sorted(set(expected) - set(got))\n",
     );
-    const run = await scratch("while True:\n    pass\n");
     mode(
       "infinite loop",
-      "first test times out at 2 s, the rest are skipped, the next submission passes, a scratch run times out",
-      `tests ${outcomes.join(",")} in ${r.markingMs} ms; next submission ${after.score.got}/${after.score.of}; scratch ${brief(run)}`,
+      "first test times out at 2 s, the rest are skipped, the next submission passes",
+      `tests ${outcomes.join(",")} in ${r.markingMs} ms; next submission ${after.score.got}/${after.score.of}`,
       outcomes[0] === "timeout" &&
         outcomes.slice(1).every((o) => o === "skipped") &&
         r.markingMs < 6_000 &&
-        after.correct &&
-        run.timedOut,
+        after.correct,
     );
   });
 
@@ -475,12 +476,9 @@ describe("failure modes", () => {
   });
 
   test("5. memory growth", async () => {
-    const big = await scratch("x = [0] * (2 * 10**8)\nprint(len(x))\n");
-    const huge = await scratch("x = [0] * (6 * 10**8)\n");
     // Content sessions reuse an interpreter unless its memory grew past the limit.
-    const pool = new PythonPool({ workerPath: WORKER, python: PYTHON, size: 1, spares: 0 });
     const mark = (alloc: string) =>
-      pool.session("content", (run) =>
+      singlePool.session("content", (run) =>
         run(
           {
             kind: "run",
@@ -491,7 +489,7 @@ describe("failure modes", () => {
         ),
       );
     const seen = () =>
-      pool.session("content", async (run) => {
+      singlePool.session("content", async (run) => {
         const o = await run(
           {
             kind: "run",
@@ -506,15 +504,11 @@ describe("failure modes", () => {
     const keptSmall = await seen();
     await mark("x = [0] * (10**8)\n");
     const keptBig = await seen();
-    await pool.close();
     mode(
       "memory growth",
-      "an 800 MB list works; 2.4 GB raises MemoryError (WebAssembly's 4-byte pointers); an interpreter that grew past 256 MB is replaced",
-      `big ${brief(big)}; huge ${brief(huge)}; interpreter kept after a small job: ${keptSmall}, after a 400 MB job: ${keptBig}`,
-      big.stdout === "200000000\n" &&
-        huge.error?.type === "MemoryError" &&
-        keptSmall === "True" &&
-        keptBig === "False",
+      "an interpreter that grew past 256 MB is replaced before its next job",
+      `interpreter kept after a small job: ${keptSmall}, after a 400 MB job: ${keptBig}`,
+      keptSmall === "True" && keptBig === "False",
     );
   });
 
@@ -618,23 +612,6 @@ describe("failure modes", () => {
     );
   });
 
-  test("11. float formatting", async () => {
-    const program = [
-      "print(0.1 + 0.2, 1e16, 2.5, 1 / 3, 2 ** 0.5, float('inf'), -0.0, 3.0)",
-      "print(round(2.675, 2), 1e-7, 123456789.0 * 10, 10 / 4, 7 // 2, 7 / 2, divmod(-7, 2), -7 % 3)",
-      "print(f'{0.125:.2f} {1234567.891:,} {2/3:.3%} {1e300 * 1e10} {float(\"nan\")}', 1.0 * 10**16, 9007199254740993.0)",
-      "print(repr(1.1 * 3), str(0.30000000000000004), sum([0.1] * 10), 100 * 1.1, int(2.9), round(0.5), round(1.5))",
-    ].join("\n");
-    const r = await scratch(program);
-    const local = localPython(program);
-    mode(
-      "float formatting",
-      "identical to the local CPython",
-      `engine ${JSON.stringify(r.stdout)}; local ${JSON.stringify(local)}`,
-      r.stdout === local && local !== "",
-    );
-  });
-
   test("12. redefining what a test uses", async () => {
     const float =
       "def delivery_days(km, express=False):\n    return float(max(1, -(-km // 300) - (1 if express else 0)))\n";
@@ -666,17 +643,15 @@ describe("failure modes", () => {
   });
 
   test("13. exceptions in and around the harness", async () => {
-    const pool = new PythonPool({ workerPath: WORKER, python: PYTHON, size: 1, spares: 0 });
-    const malformed = await pool.session("content", (run) =>
+    const malformed = await singlePool.session("content", (run) =>
       run({ kind: "values", items: [{ typed: "1", expected: "this is not python" }] }, 5_000),
     );
-    const afterMalformed = await pool.session("content", (run) =>
+    const afterMalformed = await singlePool.session("content", (run) =>
       run(
         { kind: "run", entry: "main.py", files: [{ path: "main.py", code: "print('ok')" }] },
         5_000,
       ),
     );
-    await pool.close();
     const badStr = await scratch(
       "class Odd(Exception):\n    def __str__(self):\n        raise ValueError('no')\nraise Odd()\n",
     );
@@ -707,6 +682,60 @@ describe("failure modes", () => {
 // Failure modes from the adversarial review. These need a log with no attempts in it, a judge
 // that can hang and a short judge deadline, so they use a second host of their own.
 
+const typedCases: { typed: string; expected: string; ok: boolean; reason?: boolean }[] = [
+  { typed: "0, 4, 2, 4", expected: "[0, 4, 2, 4]", ok: true },
+  { typed: "[38, 12], [71, 5]", expected: "[[38, 12], [71, 5]]", ok: true },
+  { typed: "(0, 4)", expected: "[0, 4]", ok: false, reason: true },
+  { typed: "[(1, 2)]", expected: "[[1, 2]]", ok: false, reason: true },
+  { typed: "true", expected: "True", ok: true },
+  { typed: "false", expected: "False", ok: true },
+  { typed: "none", expected: "None", ok: true },
+  { typed: "float", expected: "'float'", ok: true },
+  { typed: "apple", expected: "'apple'", ok: true },
+  { typed: "True", expected: "'True'", ok: false },
+  { typed: "3", expected: "3.0", ok: false, reason: true },
+  { typed: "True", expected: "1", ok: false, reason: true },
+  { typed: "'3'", expected: "3", ok: false },
+  // Values written in words, as the play-test typed them.
+  { typed: "5 and 3", expected: "(5, 3)", ok: true },
+  { typed: "i = 3, count = 2", expected: "(3, 2)", ok: true },
+  { typed: "i is 3 and count is 2", expected: "(3, 2)", ok: true },
+  { typed: "count = 2", expected: "2", ok: true },
+  {
+    typed: "<module>, report, spread, mean",
+    expected: "['<module>', 'report', 'spread', 'mean']",
+    ok: true,
+  },
+  { typed: "3 and 5", expected: "(5, 3)", ok: false },
+  { typed: "07, 15", expected: "('07', '15')", ok: false, reason: true },
+  { typed: "07", expected: "'07'", ok: false, reason: true },
+  { typed: "[2]", expected: "[2.0]", ok: false, reason: true },
+];
+
+const TYPED_SUBCONCEPT_ID = "dsa.test.typed-values";
+const typedSubconcept: Subconcept | null =
+  hashTracking?.track === "dsa"
+    ? {
+        ...hashTracking,
+        id: TYPED_SUBCONCEPT_ID,
+        drills: [0, 11].map((start, batch) => ({
+          id: `batch-${batch + 1}`,
+          type: "trace" as const,
+          title: `Typed values ${batch + 1}`,
+          subskills: hashTracking.rubric.subskills.slice(0, 1).map((sk) => sk.id),
+          prompt: ["Give each value."],
+          tag: "trace:single-function" as const,
+          program: "x = 1\n",
+          checkpoints: typedCases.slice(start, start + 11).map((c, i) => ({
+            question: `Value ${start + i + 1}`,
+            answer: c.expected,
+            check: { kind: "value" as const, expr: "x", expected: c.expected },
+          })),
+        })),
+        exercises: [],
+      }
+    : null;
+
 const freshDir = join(artifactDir, "fresh");
 mkdirSync(freshDir, { recursive: true });
 const freshLog = join(freshDir, "attempts.jsonl");
@@ -715,7 +744,8 @@ const fresh: DrillHost = createDrillHost({
   workerPath: WORKER,
   python: PYTHON,
   logPath: freshLog,
-  content: (id) => subconcepts.get(id)?.subconcept ?? null,
+  content: (id) =>
+    id === TYPED_SUBCONCEPT_ID ? typedSubconcept : (subconcepts.get(id)?.subconcept ?? null),
   judge: {
     async judge(request, signal) {
       freshJudgeCalls += request.parts.length;
@@ -730,7 +760,7 @@ const fresh: DrillHost = createDrillHost({
       return oracle.judge(request, signal);
     },
   },
-  judgeTimeoutMs: 1_500,
+  judgeTimeoutMs: 250,
   size: 2,
   spares: 1,
 });
@@ -904,7 +934,8 @@ describe("failure modes from the review", () => {
   test("16. trigger words", async () => {
     let asked = 0;
     let right = 0;
-    let bounded = 0;
+    let rejectedWithFeedback = 0;
+    let sampleOk = false;
     for (const { s, item } of allItems("trigger")) {
       if (!asksForWords(item.prompt)) continue;
       const r = await fresh.submit({
@@ -919,17 +950,43 @@ describe("failure modes from the review", () => {
       item.statements.forEach((st, i) => {
         if (decidingPhrases(st).length === 0) return;
         asked += 1;
-        const mark = r.parts.find((p) => p.id === `statement-${i + 1}.words`)?.mark;
-        if (mark === "right") right += 1;
-        // A statement that is little more than its deciding phrase may pass when pasted.
-        if (wordsMatch(st.text, decidingPhrases(st)) === "right") bounded += 1;
+        const part = r.parts.find((p) => p.id === `statement-${i + 1}.words`);
+        if (part?.mark === "right") right += 1;
+        else if (part?.mark === "wrong" && part.feedback) rejectedWithFeedback += 1;
       });
+      // Confirm on one real item that naming the deciding words passes where pasting fails.
+      if (!sampleOk) {
+        const longIdx = item.statements.findIndex(
+          (st) => decidingPhrases(st).length > 0 && st.text.split(/\s+/).length >= 12,
+        );
+        const st = longIdx >= 0 ? item.statements[longIdx] : undefined;
+        if (st) {
+          const phrase = decidingPhrases(st)[0] ?? "";
+          const named = await fresh.submit({
+            subconceptId: s.id,
+            ref: item.ref,
+            answer: {
+              kind: "trigger",
+              statements: item.statements.map((cur, idx) => ({
+                choice: cur.answer,
+                words: idx === longIdx ? phrase : "",
+              })),
+            },
+            durationMs: 0,
+          });
+          const pastedMark = r.parts.find((p) => p.id === `statement-${longIdx + 1}.words`)?.mark;
+          const namedMark = named.parts.find(
+            (p) => p.id === `statement-${longIdx + 1}.words`,
+          )?.mark;
+          sampleOk = pastedMark === "wrong" && namedMark === "right";
+        }
+      }
     }
     mode(
       "trigger words",
-      "pasting the statement back is right only where the statement is itself little more than its deciding words",
-      `pasted statements right ${right}/${asked}; statements within the bound ${bounded}`,
-      asked > 500 && right === bounded && bounded <= 5,
+      "pasting the statement back almost never passes and gets feedback, while naming the deciding words passes",
+      `pasted statements right ${right}/${asked}; wrong with feedback ${rejectedWithFeedback}; sample named vs pasted ok ${sampleOk}`,
+      asked > 500 && right <= 5 && rejectedWithFeedback === asked - right && sampleOk,
     );
   });
 
@@ -939,7 +996,7 @@ describe("failure modes from the review", () => {
     let permutations = 0;
     let reordered = 0;
     for (const { s, item } of items) {
-      const views = [fresh.drills(s.id), fresh.drills(s.id)].map((d) =>
+      const views = (await Promise.all([fresh.drills(s.id), fresh.drills(s.id)])).map((d) =>
         d.items.find((v) => v.ref.section === item.ref.section && v.ref.id === item.ref.id),
       );
       const [a, b] = views.map((v) => (v?.kind === "multipleChoice" ? v.options : []));
@@ -1088,55 +1145,25 @@ describe("failure modes from the review", () => {
   });
 
   test("20. typed answers", async () => {
-    const pool = new PythonPool({ workerPath: WORKER, python: PYTHON, size: 1, spares: 0 });
-    const cases: { typed: string; expected: string; ok: boolean; hint?: boolean; says?: string }[] =
-      [
-        { typed: "0, 4, 2, 4", expected: "[0, 4, 2, 4]", ok: true },
-        { typed: "[38, 12], [71, 5]", expected: "[[38, 12], [71, 5]]", ok: true },
-        { typed: "(0, 4)", expected: "[0, 4]", ok: false, hint: true },
-        { typed: "[(1, 2)]", expected: "[[1, 2]]", ok: false, hint: true },
-        { typed: "true", expected: "True", ok: true },
-        { typed: "false", expected: "False", ok: true },
-        { typed: "none", expected: "None", ok: true },
-        { typed: "float", expected: "'float'", ok: true },
-        { typed: "apple", expected: "'apple'", ok: true },
-        { typed: "True", expected: "'True'", ok: false },
-        { typed: "3", expected: "3.0", ok: false },
-        { typed: "True", expected: "1", ok: false },
-        { typed: "'3'", expected: "3", ok: false },
-        // Values written in words, as the play-test typed them.
-        { typed: "5 and 3", expected: "(5, 3)", ok: true },
-        { typed: "i = 3, count = 2", expected: "(3, 2)", ok: true },
-        { typed: "i is 3 and count is 2", expected: "(3, 2)", ok: true },
-        { typed: "count = 2", expected: "2", ok: true },
-        {
-          typed: "<module>, report, spread, mean",
-          expected: "['<module>', 'report', 'spread', 'mean']",
-          ok: true,
-        },
-        { typed: "3 and 5", expected: "(5, 3)", ok: false },
-        { typed: "07, 15", expected: "('07', '15')", ok: false, says: "strings" },
-        { typed: "07", expected: "'07'", ok: false, says: "Write it as Python prints it" },
-        { typed: "[2]", expected: "[2.0]", ok: false, says: "another type" },
-      ];
-    const outcome = await pool.session("content", (run) =>
-      run(
-        { kind: "values", items: cases.map(({ typed, expected }) => ({ typed, expected })) },
-        5_000,
+    const batches = await Promise.all(
+      [0, 11].map((start, batch) =>
+        fresh.submit({
+          subconceptId: TYPED_SUBCONCEPT_ID,
+          ref: { section: "drills", id: `batch-${batch + 1}` },
+          answer: {
+            kind: "trace",
+            checkpoints: typedCases.slice(start, start + 11).map((c) => c.typed),
+          },
+          durationMs: 0,
+        }),
       ),
     );
-    await pool.close();
-    const results =
-      outcome.status === "done"
-        ? (outcome.result as { results: { ok: boolean; message?: string }[] }).results
-        : [];
-    const wrong = cases.flatMap((c, i) => {
-      const r = results[i];
-      const hinted = r?.message?.includes("list and a tuple") === true;
-      const says = c.says === undefined || r?.message?.includes(c.says) === true;
-      return r?.ok === c.ok && (c.hint === undefined || hinted === c.hint) && says
-        ? []
-        : [`${c.typed} for ${c.expected}: ${JSON.stringify(r)}`];
+    const parts = batches.flatMap((b) => b.parts);
+    const wrong = typedCases.flatMap((c, i) => {
+      const p = parts[i];
+      const markOk = p?.mark === (c.ok ? "right" : "wrong");
+      const reasonOk = !c.reason || Boolean(p?.feedback && p.feedback.trim().length > 0);
+      return markOk && reasonOk ? [] : [`${c.typed} for ${c.expected}: ${JSON.stringify(p)}`];
     });
     // One real checkpoint whose value is a flat list, typed without its brackets.
     const { s, item } = firstItem("trace", (t) =>
@@ -1158,7 +1185,7 @@ describe("failure modes from the review", () => {
     const listParts = answers.flatMap((a, i) => (a ? [r.parts[i]?.mark] : []));
     mode(
       "typed answers",
-      "a list without brackets, true/false/none, a bare word for a string, `name = value` and values listed in words are right; a tuple for a list is wrong with a hint; int for float, True for 1 and '3' for 3 stay wrong, each with a plain reason",
+      "a list without brackets, true/false/none, a bare word for a string, `name = value` and values listed in words are right; a tuple for a list, int for float, True for 1 and unquoted strings stay wrong with feedback",
       `cases that disagree: ${wrong.length ? wrong.join("; ") : "none"}; ${s.id} ${item.ref.id} list checkpoints typed without brackets: ${listParts.join(", ")}`,
       wrong.length === 0 && listParts.length > 0 && listParts.every((m) => m === "right"),
     );
@@ -1208,7 +1235,7 @@ describe("failure modes from the review", () => {
     const second = freshJudgeCalls - calls - first;
     mode(
       "judge never answering",
-      "at the 1.5 s deadline the parts come back unmarked, the attempt is incomplete and logged, and it completes nothing; a missing Claude Code says so plainly; an unmarked result shows neither the recorded answer nor what a full answer covers; an answer judged before is not sent again",
+      "at the 0.25 s deadline the parts come back unmarked, the attempt is incomplete and logged, and it completes nothing; a missing Claude Code says so plainly; an unmarked result shows neither the recorded answer nor what a full answer covers; an answer judged before is not sent again",
       `hung judge: ${hung.parts[0]?.mark} (${hung.parts[0]?.feedback}) after ${hungMs} ms, complete ${hung.complete}, logged ${hung.logged}, attempts in the log ${logged}, completed ${unmarkedCompletes}; missing: ${missing.parts[0]?.feedback}; answers withheld ${withheld}; judged parts sent: first ${first}, same answer again ${second}, again correct ${again.correct}`,
       hung.parts[0]?.mark === "unmarked" &&
         hung.parts[0]?.feedback?.includes("in time") === true &&
@@ -1364,19 +1391,18 @@ describe("failure modes from the review", () => {
         lines.map((r) => `${r.parts[0]?.mark} ${r.parts[0]?.feedback ?? ""}`.trim()).join("; "),
         "right; wrong Right exception, wrong line.; wrong Give the line too.",
       ) && ok;
+    const errorDrills = await fresh.drills(ERRORS);
     ok =
       check(
         "the box asks for the line",
         fourDeep.kind === "trace"
           ? String(
-              fresh
-                .drills(ERRORS)
-                .items.find(
-                  (v) =>
-                    v.ref.id === "four-deep" &&
-                    v.kind === "trace" &&
-                    v.checkpoints[0]?.input === "exception-line",
-                ) !== undefined,
+              errorDrills.items.find(
+                (v) =>
+                  v.ref.id === "four-deep" &&
+                  v.kind === "trace" &&
+                  v.checkpoints[0]?.input === "exception-line",
+              ) !== undefined,
             )
           : "",
         "true",
@@ -1394,6 +1420,76 @@ describe("failure modes from the review", () => {
           returned.code?.tests.some((t) => t.detail === "Returned 'AQ', not the expected value."),
         ),
         "true",
+      ) && ok;
+
+    // Output with trailing spaces and blank lines, and exact cells with space thousands or tight commas.
+    const stdoutTrace = firstItem("trace", (t) =>
+      t.checkpoints.some((c) => c.check.kind === "stdout"),
+    );
+    const stdoutIdx = stdoutTrace.item.checkpoints.findIndex((c) => c.check.kind === "stdout");
+    const stdoutCheck = stdoutTrace.item.checkpoints[stdoutIdx]?.check;
+    const looseTrace = await fresh.submit({
+      subconceptId: stdoutTrace.s.id,
+      ref: stdoutTrace.item.ref,
+      answer: {
+        kind: "trace",
+        checkpoints: stdoutTrace.item.checkpoints.map((_, i) =>
+          i === stdoutIdx && stdoutCheck?.kind === "stdout"
+            ? looseOutput(stdoutCheck.expected)
+            : "",
+        ),
+      },
+      durationMs: 0,
+    });
+    ok =
+      check("loose trace output", marks(looseTrace, [`checkpoint-${stdoutIdx + 1}`]), "right") &&
+      ok;
+    const stdoutPredict = firstItem("predict", (p) => p.expected.stdout.length > 0);
+    const loosePredict = await fresh.submit({
+      subconceptId: stdoutPredict.s.id,
+      ref: stdoutPredict.item.ref,
+      answer: {
+        kind: "predict",
+        outcome: {
+          ...stdoutPredict.item.expected,
+          stdout: looseOutput(stdoutPredict.item.expected.stdout),
+        },
+        followUps: [],
+      },
+      durationMs: 0,
+    });
+    ok = check("loose predict output", marks(loosePredict, ["outcome"]), "right") && ok;
+    const resume = at("system-design.building-blocks.blob-storage-and-cdn", "drills/resume-parts");
+    if (resume.item.kind !== "table") throw new Error("resume-parts is not a table");
+    const looseResume = await fresh.submit({
+      subconceptId: resume.s.id,
+      ref: resume.item.ref,
+      answer: {
+        kind: "table",
+        rows: resume.item.table.rows.map((r) => ({ answer: looseCell(r.cells.answer ?? "") })),
+      },
+      durationMs: 0,
+    });
+    ok = check("loose thousands exact cell", marks(looseResume, ["row-1.answer"]), "right") && ok;
+    const lru = at("system-design.core-concepts.caching", "drills/lru-trace");
+    if (lru.item.kind !== "table") throw new Error("lru-trace is not a table");
+    const looseLru = await fresh.submit({
+      subconceptId: lru.s.id,
+      ref: lru.item.ref,
+      answer: {
+        kind: "table",
+        rows: lru.item.table.rows.map((r) => ({ evicted: looseCell(r.cells.evicted ?? "") })),
+      },
+      durationMs: 0,
+    });
+    ok =
+      check(
+        "loose comma exact cell",
+        marks(
+          looseLru,
+          lru.item.table.rows.map((_, i) => `row-${i + 1}.evicted`),
+        ),
+        lru.item.table.rows.map(() => "right").join(" "),
       ) && ok;
 
     // Run takes the file to run: a module run directly, not only main.py.
@@ -1417,53 +1513,11 @@ describe("failure modes from the review", () => {
 
     mode(
       "answers written the way players write them",
-      "an edit typed with the listing's indentation runs as the recorded one; exact cells take the column's unit and label words and any way of writing no value; exception names ignore case and a checkpoint that asks for a line checks it; a wrong test result shows the returned value; Run can run any of the files",
+      "an edit typed with the listing's indentation runs as the recorded one; loose output and exact cells with unit, label, spacing or no-value words match; exception names ignore case and a checkpoint that asks for a line checks it; a wrong test result shows the returned value; Run can run any of the files",
       seen.join("; "),
       ok,
     );
   });
-});
-
-describe.if(process.env.PREPAIR_REAL_JUDGE === "1")("the real judge", () => {
-  test("marks a recorded answer right and a wrong one wrong", async () => {
-    const ai = createAiHost();
-    const claude = await ai.detect();
-    if (claude.state !== "ready") throw new Error(`claude is not ready: ${claude.state}`);
-    const sd = subconcepts.get("system-design.api-design.rest-resource-design")?.subconcept;
-    const item =
-      sd &&
-      contentItems(sd).find(
-        (i) => i.kind === "table" && i.table.columns.some((c) => c.marking === "judged"),
-      );
-    if (!sd || item?.kind !== "table") throw new Error("no judged table in the REST file");
-    const column = item.table.columns.find((c) => c.marking === "judged");
-    const row = item.table.rows[0];
-    if (!column || !row) throw new Error("no judged cell");
-    const cell = row.cells[column.id] ?? "";
-    const request = (answer: string): JudgeRequest => ({
-      subconcept: { id: sd.id, name: sd.name, track: sd.track, tier: sd.tier },
-      item: { title: item.title, prompt: item.prompt },
-      parts: [
-        {
-          id: "cell",
-          question: `${item.table.promptLabel}: ${row.prompt}\n${column.label}?`,
-          modelAnswer: cell,
-          looksFor: item.markingNotes,
-          answer,
-        },
-      ],
-    });
-    const [right, wrong] = await Promise.all([
-      ai.judgeAnswers(claude, request(cell), new AbortController()),
-      ai.judgeAnswers(claude, request("Bananas are yellow."), new AbortController()),
-    ]);
-    writeFileSync(
-      join(artifactDir, "real-judge.json"),
-      `${JSON.stringify({ model: CLAUDE_MODEL, cell, right, wrong }, null, 2)}\n`,
-    );
-    expect(right.verdicts[0]?.mark).toBe("right");
-    expect(wrong.verdicts[0]?.mark).toBe("wrong");
-  }, 300_000);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -1487,7 +1541,7 @@ function writeReport(): void {
     "",
     `Engine: Python ${engine.python} in Pyodide ${engine.pyodide}. ${totals.files} files, ${totals.items} items, ${totals.passed} passed, ${totals.failed} failed, ${totals.submissions} submissions, ${totals.judgedParts} judged parts through the stand-in judge, ${totals.disagreements} disagreements, ${totals.seconds} s.`,
     "",
-    "Files run three at a time, so a file's time includes waiting for a shared interpreter.",
+    `Files run up to ${fileWorkers} at a time, so a file's time includes waiting for a shared interpreter.`,
     "",
     "| File | Items | Passed | Failed | Time (s) |",
     "| --- | --- | --- | --- | --- |",

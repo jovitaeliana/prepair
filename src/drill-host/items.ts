@@ -77,7 +77,7 @@ export type ContentItem =
  * What is printed now?" asks for an outcome, "Change one line so that it prints `3`." for an edit.
  * A question that asks "what ...?" or asks to "give the output" wants an outcome.
  */
-export function followUpAsks(question: string): FollowUpView["asks"] {
+function followUpAsks(question: string): FollowUpView["asks"] {
   return /\bwhat\b[^?]*\?|\bgive the (new )?output\b/i.test(question) ? "outcome" : "edit";
 }
 
@@ -212,7 +212,7 @@ function checkpointInput(c: Checkpoint): CheckpointInput {
 }
 
 /** True when some part of the item goes to the judge (see mark.ts). */
-export function isJudged(item: ContentItem): boolean {
+function isJudged(item: ContentItem): boolean {
   switch (item.kind) {
     case "trace":
       return item.checkpoints.some((c) => c.check.kind === "judged");
@@ -252,7 +252,7 @@ export function triggerOptions(statements: readonly { answer: string }[]): strin
 }
 
 /** What the renderer may see of an item: no recorded answers, tests or explanations. */
-export function publicView(item: ContentItem): ItemView {
+function publicView(item: ContentItem): ItemView {
   const base = { ref: item.ref, title: item.title, prompt: item.prompt, judged: isJudged(item) };
   switch (item.kind) {
     case "trace":

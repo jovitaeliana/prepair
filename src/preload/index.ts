@@ -21,7 +21,7 @@ const api = {
   startMatch: (subconceptId) => invoke("startMatch", subconceptId),
   submitAnswer: (matchId, text) => invoke("submitAnswer", matchId, text),
   abortMatch: (matchId) => invoke("abortMatch", matchId),
-  startAssistant: (context) => invoke("startAssistant", context),
+  startAssistant: (context, earlier) => invoke("startAssistant", context, earlier),
   askAssistant: (sessionId, text, context) => invoke("askAssistant", sessionId, text, context),
   closeAssistant: (sessionId) => invoke("closeAssistant", sessionId),
   listNotes: () => invoke("listNotes"),
@@ -35,6 +35,7 @@ const api = {
   runDrillCode: (request) => invoke("runDrillCode", request),
   cancelDrillRun: () => invoke("cancelDrillRun"),
   getDrillCompletion: (subconceptId) => invoke("getDrillCompletion", subconceptId),
+  getDrillCompletions: (subconceptIds) => invoke("getDrillCompletions", subconceptIds),
   saveNoteNow(path, content) {
     ipcRenderer.sendSync(SAVE_NOTE_NOW, path, content);
   },

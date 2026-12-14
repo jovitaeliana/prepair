@@ -3,7 +3,7 @@
 // answer of the same kind, submits it, and shows the result inline: each part's mark, feedback
 // and recorded answer beside the part it marks, then what the content records (explanation,
 // reference solution). The attempt in progress lives in ../drill.ts.
-import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect } from "react";
 import { replaceLine } from "../../../drill-host/edit";
 import type {
   Answer,
@@ -898,30 +898,8 @@ function Trigger({ view, draft, set, locked, result }: KindProps<"trigger">) {
   );
 }
 
-/** Width an answer column needs beside the row prompts before the table stacks its rows. */
-const COLUMN_PX = 150;
-const PROMPT_PX = 160;
-
-/** True while the element is narrower than `px`. */
-function useNarrower(px: number): [boolean, (el: HTMLElement | null) => void] {
-  const [narrow, setNarrow] = useState(false);
-  const ref = useCallback(
-    (el: HTMLElement | null) => {
-      if (!el) return;
-      const observer = new ResizeObserver(([entry]) => {
-        if (entry) setNarrow(entry.contentRect.width < px);
-      });
-      observer.observe(el);
-      return () => observer.disconnect();
-    },
-    [px],
-  );
-  return [narrow, ref];
-}
-
 function Table({ view, draft, set, locked, result }: KindProps<"table">) {
   const reveal = result?.reveal.kind === "table" ? result.reveal : null;
-  const [stacked, measure] = useNarrower(PROMPT_PX + COLUMN_PX * view.columns.length);
   const put = (r: number, column: string, value: string) =>
     set({
       ...draft,
@@ -929,60 +907,62 @@ function Table({ view, draft, set, locked, result }: KindProps<"table">) {
     });
   return (
     <>
-      <div className="atable" ref={measure} data-stacked={stacked ? "" : undefined}>
-        <table>
-          <thead>
-            <tr>
-              <th>{view.promptLabel}</th>
-              {view.columns.map((column) => (
-                <th key={column.id}>{column.label}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {view.rows.map((prompt, r) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
-              <tr key={r}>
-                <td>
-                  <Prose text={prompt} />
-                </td>
-                {view.columns.map((column) => {
-                  const id = `row-${r + 1}.${column.id}`;
-                  const part = partOf(result, id);
-                  const value = draft.rows[r]?.[column.id] ?? "";
-                  const label = `Row ${r + 1}: ${column.label}`;
-                  return (
-                    <td key={column.id} data-part={id} data-mark={part?.mark}>
-                      <span className="clabel">{column.label}</span>
-                      {column.marking === "choice" ? (
-                        <select
-                          aria-label={label}
-                          value={value}
-                          disabled={locked}
-                          onChange={(e) => put(r, column.id, e.target.value)}
-                        >
-                          <option value="">Choose</option>
-                          {column.options.map((option) => (
-                            <option key={option}>{option}</option>
-                          ))}
-                        </select>
-                      ) : (
-                        <TextIn
-                          label={label}
-                          value={value}
-                          disabled={locked}
-                          lines={column.marking === "judged" ? 2 : 1}
-                          onChange={(v) => put(r, column.id, v)}
-                        />
-                      )}
-                      {part && part.mark !== "right" && <PartMark part={part} />}
-                    </td>
-                  );
-                })}
+      <div className="atable" data-cols={view.columns.length}>
+        <div className="atable-body">
+          <table>
+            <thead>
+              <tr>
+                <th>{view.promptLabel}</th>
+                {view.columns.map((column) => (
+                  <th key={column.id}>{column.label}</th>
+                ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {view.rows.map((prompt, r) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
+                <tr key={r}>
+                  <td>
+                    <Prose text={prompt} />
+                  </td>
+                  {view.columns.map((column) => {
+                    const id = `row-${r + 1}.${column.id}`;
+                    const part = partOf(result, id);
+                    const value = draft.rows[r]?.[column.id] ?? "";
+                    const label = `Row ${r + 1}: ${column.label}`;
+                    return (
+                      <td key={column.id} data-part={id} data-mark={part?.mark}>
+                        <span className="clabel">{column.label}</span>
+                        {column.marking === "choice" ? (
+                          <select
+                            aria-label={label}
+                            value={value}
+                            disabled={locked}
+                            onChange={(e) => put(r, column.id, e.target.value)}
+                          >
+                            <option value="">Choose</option>
+                            {column.options.map((option) => (
+                              <option key={option}>{option}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <TextIn
+                            label={label}
+                            value={value}
+                            disabled={locked}
+                            lines={column.marking === "judged" ? 2 : 1}
+                            onChange={(v) => put(r, column.id, v)}
+                          />
+                        )}
+                        {part && part.mark !== "right" && <PartMark part={part} />}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
       {reveal && reveal.markingNotes.length > 0 && (
         <ul className="why">
@@ -1265,7 +1245,7 @@ function Play({ subconceptId, view }: { subconceptId: string; view: ItemView }) 
             )}
           </>
         )}
-        {marking && <span data-testid="marking">Marking</span>}
+        {marking && <span>Marking</span>}
         {error && (
           <span className="minus" role="alert">
             {error}

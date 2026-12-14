@@ -85,7 +85,11 @@ export async function detectClaude(): Promise<ClaudeStatus> {
   }
   if (!path) return { state: "missing", searched };
 
-  const versionOut = await run(path, ["--version"]);
+  // Run version and auth checks together so detection finishes in one round trip.
+  const [versionOut, authOut] = await Promise.all([
+    run(path, ["--version"]),
+    run(path, ["auth", "status", "--json"]),
+  ]);
   const version = /^(\d+\.\d+\.\d+)/.exec(versionOut.stdout.trim())?.[1];
   if (!version) {
     return {
@@ -99,7 +103,6 @@ export async function detectClaude(): Promise<ClaudeStatus> {
   }
 
   // `claude auth status` prints JSON whether or not the user is logged in.
-  const authOut = await run(path, ["auth", "status", "--json"]);
   let auth: z.infer<typeof AuthStatusSchema>;
   try {
     auth = AuthStatusSchema.parse(JSON.parse(authOut.stdout));

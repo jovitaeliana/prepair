@@ -113,13 +113,20 @@ async function verifyPredict(pool: PythonPool, item: Extract<ContentItem, { kind
   const out: Disagreement[] = [];
   const program = files(item.program, "main.py");
   await pool.session("content", async (run) => {
+    // Edit follow-ups are already executed in Pyodide when marking their recorded answers.
     const runs = [
       { field: "expected", program, expected: item.expected },
-      ...item.followUps.map((f, i) => ({
-        field: `followUps[${i}].expected`,
-        program: applyEdit(program, f),
-        expected: f.expected,
-      })),
+      ...item.followUps.flatMap((f, i) =>
+        f.asks === "outcome"
+          ? [
+              {
+                field: `followUps[${i}].expected`,
+                program: applyEdit(program, f),
+                expected: f.expected,
+              },
+            ]
+          : [],
+      ),
     ];
     for (const r of runs) {
       if (!r.program) {

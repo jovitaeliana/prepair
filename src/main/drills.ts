@@ -8,20 +8,26 @@ import { join } from "node:path";
 import { app } from "electron";
 import { z } from "zod";
 import pyrun from "../../scripts/content/pyrun.py?raw";
-import { createAiHost } from "../ai-host";
 import { createDrillHost, type DrillHost } from "../drill-host";
 import harness from "../drill-host/harness.py?raw";
 import { AttemptRequestSchema, ScratchRunRequestSchema } from "../drill-host/types";
 import workerPath from "../drill-host/worker?modulePath";
 import { subconceptContent } from "../shared/content";
 import type { IpcHandlers } from "../shared/ipc";
+import type { MainClaude } from "./ai";
 
 type DrillHandlers = Pick<
   IpcHandlers,
-  "getDrills" | "submitDrillAttempt" | "runDrillCode" | "cancelDrillRun" | "getDrillCompletion"
+  | "getDrills"
+  | "submitDrillAttempt"
+  | "runDrillCode"
+  | "cancelDrillRun"
+  | "getDrillCompletion"
+  | "getDrillCompletions"
 >;
 
 const SubconceptId = z.string().min(1).max(200);
+const SubconceptIds = z.array(SubconceptId).max(200);
 
 /** Why the judge cannot mark, as the player reads it beside an unmarked part. */
 const NOT_READY = {
@@ -36,29 +42,43 @@ export function drillLogPath(): string {
   return join(app.getPath("userData"), "drill-attempts.jsonl");
 }
 
+/** The folder holding Pyodide's cached memory snapshot across launches. */
+export function pyodideCacheDir(): string {
+  return join(app.getPath("userData"), "pyodide-cache");
+}
+
 /**
- * The drill channels. The engine starts on first use, when a page first asks for drills, so the
- * Python runtime boots while the player reads and not at app launch.
+ * The drill channels. The host is created on first use, and its Python pool boots only when a DSA
+ * subconcept's drills are opened or Python code runs, never for getDrillCompletion alone.
  */
-export function drillHandlers(): DrillHandlers {
+export function drillHandlers(claude: MainClaude): DrillHandlers {
   let host: DrillHost | null = null;
   const engine = (): DrillHost => {
     if (host) return host;
-    const ai = createAiHost();
     host = createDrillHost({
       workerPath,
       python: { pyrun, harness },
       logPath: drillLogPath(),
+      snapshotCacheDir: pyodideCacheDir(),
       content: subconceptContent,
       // Judged parts go to the player's Claude Code; when it is not ready, or does not answer
       // before the engine's deadline (which aborts the session), they come back unmarked.
       judge: {
         async judge(request, signal) {
-          const claude = await ai.detect();
-          if (claude.state !== "ready") throw new Error(NOT_READY[claude.state]);
+          const status = await claude.detect();
+          if (status.state !== "ready") throw new Error(NOT_READY[status.state]);
           const controller = new AbortController();
           signal.addEventListener("abort", () => controller.abort(), { once: true });
-          return (await ai.judgeAnswers(claude, request, controller)).verdicts;
+          try {
+            return (await claude.judgeAnswers(status, request, controller)).verdicts;
+          } catch (error) {
+            if (!signal.aborted) {
+              // Drop any cached ready state and re-check so sign-out or removal surfaces cleanly.
+              const fresh = await claude.recheck();
+              if (fresh.state !== "ready") throw new Error(NOT_READY[fresh.state]);
+            }
+            throw error;
+          }
         },
       },
     });
@@ -71,5 +91,7 @@ export function drillHandlers(): DrillHandlers {
     runDrillCode: (request) => engine().runScratch(ScratchRunRequestSchema.parse(request)),
     cancelDrillRun: () => host?.cancelScratch(),
     getDrillCompletion: (subconceptId) => engine().completion(SubconceptId.parse(subconceptId)),
+    getDrillCompletions: (subconceptIds) =>
+      engine().completions(SubconceptIds.parse(subconceptIds)),
   };
 }

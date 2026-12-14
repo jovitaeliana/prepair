@@ -3,7 +3,6 @@
 // conversation. Same isolation as the examiner: no built-in tools, none of the user's
 // settings. Its only tools read the player's notes; it has no way to write one.
 import { randomUUID } from "node:crypto";
-import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { CLAUDE_MODEL } from "./config";
 import { claudeEnv, sessionCwd } from "./env";
@@ -22,25 +21,25 @@ import type {
 const SERVER_NAME = "prepair";
 
 /** The assistant's tool names as the session sees them. */
-export const ASSISTANT_TOOLS = ["list_notes", "read_note"].map(
-  (name) => `mcp__${SERVER_NAME}__${name}`,
-);
+const ASSISTANT_TOOLS = ["list_notes", "read_note"].map((name) => `mcp__${SERVER_NAME}__${name}`);
+
+type AgentSdk = typeof import("@anthropic-ai/claude-agent-sdk");
 
 /** Read-only tools over the notes bundle, served in-process. */
-function notesTools(notes: NotesReader) {
+function notesTools(sdk: AgentSdk, notes: NotesReader) {
   const text = (value: string) => ({ content: [{ type: "text" as const, text: value }] });
-  return createSdkMcpServer({
+  return sdk.createSdkMcpServer({
     name: SERVER_NAME,
     alwaysLoad: true,
     tools: [
-      tool(
+      sdk.tool(
         "list_notes",
         "Lists every note in the player's notes folder, one path per line, relative to the folder root.",
         {},
         async () => text((await notes.list()).join("\n") || "The notes folder is empty."),
         { annotations: { readOnlyHint: true } },
       ),
-      tool(
+      sdk.tool(
         "read_note",
         "Returns one of the player's notes with numbered lines (line number, a tab, the line). Lines 1 onward include the YAML frontmatter.",
         {
@@ -80,6 +79,8 @@ export function startAssistant(claude: ReadyClaude, input: AssistantInput): Assi
   const queue = new MessageQueue();
   let busy = false;
   let closed = false;
+  let lastPrimer: string | null = null;
+  let earlier = input.earlier ?? [];
   let resolveInfo: (info: SessionInfo) => void = () => {};
   let rejectInfo: (error: Error) => void = () => {};
   const info = new Promise<SessionInfo>((resolve, reject) => {
@@ -90,7 +91,8 @@ export function startAssistant(claude: ReadyClaude, input: AssistantInput): Assi
   info.catch(() => {});
 
   async function run(): Promise<void> {
-    const session = query({
+    const sdk = await import("@anthropic-ai/claude-agent-sdk");
+    const session = sdk.query({
       prompt: queue,
       options: {
         pathToClaudeCodeExecutable: claude.path,
@@ -99,7 +101,7 @@ export function startAssistant(claude: ReadyClaude, input: AssistantInput): Assi
         systemPrompt: assistantSystemPrompt(phase === "learn" ? "learn" : "practice"),
         // No built-in tools: no files, shell, web, subagents or skills. Only the notes tools.
         tools: [],
-        mcpServers: { [SERVER_NAME]: notesTools(notes) },
+        mcpServers: { [SERVER_NAME]: notesTools(sdk, notes) },
         strictMcpConfig: true,
         allowedTools: ASSISTANT_TOOLS,
         permissionMode: "dontAsk",
@@ -170,7 +172,11 @@ export function startAssistant(claude: ReadyClaude, input: AssistantInput): Assi
       const question = text.trim();
       if (!question) throw new Error("The question is empty");
       busy = true;
-      queue.push(assistantMessage(question, context), true);
+      const primer = context.subconcept?.primer ?? null;
+      const includePrimer = primer !== null && primer !== lastPrimer;
+      if (primer !== null) lastPrimer = primer;
+      queue.push(assistantMessage(question, context, includePrimer, earlier), true);
+      earlier = [];
     },
     close() {
       closed = true;

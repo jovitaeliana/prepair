@@ -277,20 +277,42 @@ export function finishedSections(
   return new Set(sections.filter((s) => s.items.every((item) => item.done)).map((s) => s.id));
 }
 
+/** Non-mastered subconcepts with progress; mastered ones need neither page nor completion. */
+export function inProgressIds(state: SampleState): string[] {
+  return Object.entries(state.progress)
+    .filter(([, progress]) => !SECTION_IDS.every((section) => progress.sections.includes(section)))
+    .map(([id]) => id);
+}
+
 /**
- * The step a subconcept is on: the loop step of its first unfinished section. Until its page has
- * loaded, the first section sample progress has not finished.
+ * The step a subconcept is on: the loop step of its first unfinished section. When its page has
+ * not loaded yet (for example on the Ladder), attempt-log completion still decides the drill and
+ * practice sections.
  */
 export function currentStep(state: SampleState, id: string, pages: Pages): LoopStep | "mastered" {
   const progress = state.progress[id];
   if (!progress) return "primer";
   if (SECTION_IDS.every((section) => progress.sections.includes(section))) return "mastered";
   const page = pages.pages[id];
-  const open = page
-    ? sectionsOf(state, page, pages.completions[id]).find((section) =>
-        section.items.some((item) => !item.done),
-      )?.id
-    : SECTION_IDS.find((section) => !progress.sections.includes(section));
+  if (page) {
+    const open = sectionsOf(state, page, pages.completions[id]).find((section) =>
+      section.items.some((item) => !item.done),
+    )?.id;
+    return open ? SECTION_STEP[open] : "mastered";
+  }
+  const completion = pages.completions[id];
+  const open = SECTION_IDS.find((section) => {
+    if (section === "drills" && completion) {
+      return !completion.items
+        .filter((item) => item.ref.section === "drills")
+        .every((item) => item.completed);
+    }
+    if (section === "practice" && completion) {
+      const practiceItems = completion.items.filter((item) => item.ref.section !== "drills");
+      if (practiceItems.length > 0 && !practiceItems.every((item) => item.completed)) return true;
+    }
+    return !progress.sections.includes(section);
+  });
   return open ? SECTION_STEP[open] : "mastered";
 }
 

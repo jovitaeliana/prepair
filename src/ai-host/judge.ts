@@ -1,4 +1,3 @@
-import { query } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import type { Rubric, Subconcept } from "../content/schema";
 import { CLAUDE_MODEL } from "./config";
@@ -51,6 +50,7 @@ export async function judgeMatch(
   transcript: readonly TranscriptTurn[],
   abortController: AbortController,
 ): Promise<{ grade: Grade; costUsd: number }> {
+  const { query } = await import("@anthropic-ai/claude-agent-sdk");
   const schema = z.toJSONSchema(rubricVerdictSchema(subconcept.rubric), { target: "draft-7" });
   const session = query({
     prompt: judgePrompt(subconcept, transcript),

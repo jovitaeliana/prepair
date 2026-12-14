@@ -345,8 +345,8 @@ export function subconceptPage(s: Subconcept): SubconceptPage {
 
 export function pageHandlers(): Pick<IpcHandlers, "getSubconceptPage"> {
   return {
-    getSubconceptPage: (id) => {
-      const s = subconceptContent(z.string().min(1).max(200).parse(id));
+    getSubconceptPage: async (id) => {
+      const s = await subconceptContent(z.string().min(1).max(200).parse(id));
       return s ? subconceptPage(s) : null;
     },
   };

@@ -25,7 +25,7 @@ import type {
 } from "./types";
 
 /** Each hidden test's time limit, as in the checker (pyrun.TEST_SECONDS). */
-export const TEST_MS = 2_000;
+const TEST_MS = 2_000;
 /**
  * A submission's hidden tests stop once this much time is used, or at the first timeout, which is
  * nearly always a loop that never ends; the rest are reported as skipped.
@@ -162,7 +162,7 @@ interface RunReply {
 }
 
 /** A RunOutput from a run job's outcome. */
-export function runOutput(outcome: JobOutcome): RunOutput {
+function runOutput(outcome: JobOutcome): RunOutput {
   const durationMs = outcome.ms;
   const empty = { stdout: "", stdoutTruncated: false, stderr: "", error: null, durationMs };
   if (outcome.status === "timeout") {
@@ -618,14 +618,16 @@ function builtinsDefinedBy(pool: PythonPool, reference: Program): Promise<string
  * the expected values in a content interpreter, so nothing the solution does can see or change
  * an expected value or the verdict.
  */
-export async function runTests(
+async function runTests(
   pool: PythonPool,
   item: ItemOf<"code">,
   program: Program,
 ): Promise<{ tests: MarkedTest[]; forbidden: string[]; syntaxError: PlayerError | null }> {
   const single = typeof item.reference === "string";
   const solution = files(program, "solution.py");
-  const keep = await builtinsDefinedBy(pool, item.reference);
+  // Resolve shadowed builtin names alongside booting/checking the player interpreter.
+  const keepPromise = builtinsDefinedBy(pool, item.reference);
+  keepPromise.catch(() => {});
   const returned: { index: number; value: unknown; expected: string }[] = [];
   const ran = await pool.session("player", async (run) => {
     const checked = await run(
@@ -649,6 +651,7 @@ export async function runTests(
           line: null,
           traceback: "",
         };
+    const keep = unreadable ? [] : await keepPromise;
     const tests: MarkedTest[] = [];
     let used = 0;
     for (const [index, test] of item.tests.entries()) {
@@ -781,7 +784,7 @@ const EXTRA_WORDS = 3;
  * at most EXTRA_WORDS words that are in no deciding phrase. Pasting the statement back holds
  * every phrase too, so it is "too long" rather than right.
  */
-export function wordsMatch(words: string, phrases: readonly string[]): "right" | "wrong" | "long" {
+function wordsMatch(words: string, phrases: readonly string[]): "right" | "wrong" | "long" {
   const typed = tokens(words);
   const have = new Set(typed);
   const named = phrases.some((p) => {
@@ -907,7 +910,7 @@ async function markTable(
  * An exact cell as the engine compares it: the checker's normaliseExact, and also spacing
  * around commas ("Q,T,P" for "Q, T, P") and spaces as thousands separators ("1 460").
  */
-export function exactKey(answer: string): string {
+function exactKey(answer: string): string {
   return normaliseExact(answer.replace(/\s*,\s*/g, ",")).replace(/(\d) (?=\d{3}(?!\d))/g, "$1");
 }
 
@@ -937,7 +940,7 @@ function cellWords(answer: string): string[] {
  * "ACK 3" in "ACK sent"), letters and digits written together or apart, and any way of writing
  * "no value" (`-`, `nothing`, `no ACK`) where the recorded cell is `None` or another of them.
  */
-export function exactMatch(typed: string, accepted: readonly string[], label: string): boolean {
+function exactMatch(typed: string, accepted: readonly string[], label: string): boolean {
   const labelWords = new Set(cellWords(label.replace(/[()]/g, " ")));
   const bare = (s: string) =>
     cellWords(s)

@@ -1336,9 +1336,10 @@ button.cl {
   border-top: 1px solid var(--line);
 }
 /* Answer tables fit the pane: fixed columns that wrap their text, and when the pane is too
-   narrow to give each answer column room (Table sets data-stacked), each row becomes a block
-   with its cells labelled. */
+   narrow to give each answer column room (160 + 150 * columns), CSS container rules stack each
+   row into a labelled block without a ResizeObserver. */
 .drill .atable {
+  container-type: inline-size;
   overflow-x: visible;
 }
 .drill .atable table {
@@ -1360,30 +1361,62 @@ button.cl {
   font-size: var(--t13);
   font-weight: 600;
 }
-.drill .atable[data-stacked] :is(table, tbody, tr, td) {
-  display: block;
+@container (width < 310px) {
+  .drill .atable[data-cols="1"] > .atable-body {
+    --stacked: 1;
+  }
 }
-.drill .atable[data-stacked] thead {
-  display: none;
+@container (width < 460px) {
+  .drill .atable[data-cols="2"] > .atable-body {
+    --stacked: 1;
+  }
 }
-.drill .atable[data-stacked] tr {
-  display: grid;
-  gap: var(--s8);
-  padding: var(--s10) 0;
-  border-top: 1px solid var(--line);
+@container (width < 610px) {
+  .drill .atable[data-cols="3"] > .atable-body {
+    --stacked: 1;
+  }
 }
-.drill .atable[data-stacked] td {
-  border: 0;
-  padding: 0 0 0 var(--s10);
-  background: none;
+@container (width < 760px) {
+  .drill .atable[data-cols="4"] > .atable-body {
+    --stacked: 1;
+  }
 }
-.drill .atable[data-stacked] td:first-child {
-  padding-left: 0;
-  font-weight: 600;
+@container (width < 910px) {
+  .drill .atable[data-cols="5"] > .atable-body {
+    --stacked: 1;
+  }
 }
-.drill .atable[data-stacked] .clabel {
-  display: block;
-  margin-bottom: var(--s4);
+@container (width < 1060px) {
+  .drill .atable[data-cols="6"] > .atable-body {
+    --stacked: 1;
+  }
+}
+@container style(--stacked: 1) {
+  .drill .atable :is(table, tbody, tr, td) {
+    display: block;
+  }
+  .drill .atable thead {
+    display: none;
+  }
+  .drill .atable tr {
+    display: grid;
+    gap: var(--s8);
+    padding: var(--s10) 0;
+    border-top: 1px solid var(--line);
+  }
+  .drill .atable td {
+    border: 0;
+    padding: 0 0 0 var(--s10);
+    background: none;
+  }
+  .drill .atable td:first-child {
+    padding-left: 0;
+    font-weight: 600;
+  }
+  .drill .atable .clabel {
+    display: block;
+    margin-bottom: var(--s4);
+  }
 }
 .drill .atable td .pmark {
   margin-top: var(--s4);

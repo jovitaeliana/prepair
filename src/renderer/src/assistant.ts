@@ -4,16 +4,11 @@
 // (see sidebar.ts), and a thread never sends or shows under another phase.
 import { useMemo, useSyncExternalStore } from "react";
 import { assistantPhase } from "../../ai-host/phase";
-import type { AssistantContext, AssistantPhase } from "../../shared/ipc";
+import type { AssistantContext, AssistantPhase, AssistantTurn } from "../../shared/ipc";
 import { notePathFor } from "../../shared/notes";
 import { useDrills, useSubconcept } from "./data";
 import type { Route } from "./routes";
 import { assistantStep, findItem } from "./steps";
-
-export interface AssistantTurn {
-  role: "you" | "assistant";
-  text: string;
-}
 
 /** idle before the first question, thinking while a reply streams, ready after it. */
 export type AssistantState = "idle" | "thinking" | "ready" | "failed";
@@ -78,11 +73,15 @@ export function useAssistantContext(route: Route): AssistantContext {
 }
 
 const threads = new Map<string, Thread>();
-/** The live session of each thread that has asked something. */
+/** The live session of each thread that has started or warmed. */
 const sessions = new Map<string, { id: string; phase: AssistantPhase }>();
+/** In-flight startAssistant calls, so prepareThread and ask share one startup. */
+const starting = new Map<string, Promise<{ id: string; phase: AssistantPhase } | null>>();
 const listeners = new Set<() => void>();
 let nextId = 0;
 let listening = false;
+/** Bumped by clearThreads so a pre-start in flight during a match start is dropped. */
+let generation = 0;
 
 function emit(): void {
   for (const listener of listeners) listener();
@@ -118,10 +117,15 @@ function listen(): void {
       case "assistant_ready":
         update(id, () => ({ state: "ready" }));
         break;
-      case "assistant_failed":
-        update(id, () => ({ state: "failed", error: event.message }));
+      case "assistant_failed": {
+        const thread = threads.get(id);
         sessions.delete(id);
+        // Ignore a silent failure from a pre-started session before the player has asked anything.
+        if (thread?.state === "thinking") {
+          update(id, () => ({ state: "failed", error: event.message }));
+        }
         break;
+      }
     }
   });
 }
@@ -154,10 +158,56 @@ export function closeThread(id: string): void {
  * and the book stays closed: nothing said before the match is shown after it.
  */
 export function clearThreads(): void {
+  generation += 1;
   for (const id of threads.keys()) {
     sessions.delete(id);
     update(id, () => ({ turns: [], streaming: "", state: "idle", error: null }));
   }
+}
+
+function ensureSession(
+  id: string,
+  context: AssistantContext,
+): Promise<{ id: string; phase: AssistantPhase } | null> {
+  const existing = sessions.get(id);
+  if (existing) return Promise.resolve(existing);
+  const pending = starting.get(id);
+  if (pending) return pending;
+  const gen = generation;
+  // A thread that already has turns is getting a session to replace one main closed for being
+  // idle. The new session is given the conversation so far, without the question being asked.
+  const turns = threads.get(id)?.turns ?? [];
+  const earlier = turns.at(-1)?.role === "you" ? turns.slice(0, -1) : turns;
+  const run = window.prepair.startAssistant(context, earlier).then((started) => {
+    const current = threads.get(id);
+    // The tab closed, changed phase, or a recall match began while starting: drop the session.
+    if (gen !== generation || !current || current.phase !== started.phase) {
+      void window.prepair.closeAssistant(started.sessionId).catch(() => undefined);
+      return null;
+    }
+    const session = { id: started.sessionId, phase: started.phase };
+    sessions.set(id, session);
+    return session;
+  });
+  starting.set(id, run);
+  void run
+    .catch(() => undefined)
+    .finally(() => {
+      if (starting.get(id) === run) starting.delete(id);
+    });
+  return run;
+}
+
+/**
+ * Starts the thread's assistant session ahead of the first Send so CLI startup overlaps with
+ * typing. Sends no model request; failures are ignored until the player actually asks.
+ */
+export function prepareThread(id: string, context: AssistantContext): void {
+  const thread = threads.get(id);
+  const phase = assistantPhase(context);
+  if (!thread || phase === "testing" || phase !== thread.phase) return;
+  if (sessions.has(id) || starting.has(id)) return;
+  void ensureSession(id, context).catch(() => undefined);
 }
 
 const TITLE_LENGTH = 40;
@@ -184,18 +234,19 @@ export function ask(id: string, text: string, context: AssistantContext): void {
   }));
   void (async () => {
     try {
-      let session = sessions.get(id);
-      if (!session) {
-        const started = await window.prepair.startAssistant(context);
-        // The tab closed while the session started: drop it.
-        if (!threads.has(id)) {
-          void window.prepair.closeAssistant(started.sessionId).catch(() => undefined);
-          return;
-        }
-        session = { id: started.sessionId, phase: started.phase };
-        sessions.set(id, session);
+      const session = await ensureSession(id, context);
+      if (!session) return;
+      try {
+        await window.prepair.askAssistant(session.id, question, context);
+      } catch (e) {
+        // Main closes idle assistant sessions after a timeout or past its cap. Start a new one,
+        // which is given the conversation so far.
+        if (!message(e).includes("No assistant session")) throw e;
+        sessions.delete(id);
+        const fresh = await ensureSession(id, context);
+        if (!fresh) return;
+        await window.prepair.askAssistant(fresh.id, question, context);
       }
-      await window.prepair.askAssistant(session.id, question, context);
     } catch (e) {
       update(id, () => ({ state: "failed", error: message(e) }));
     }

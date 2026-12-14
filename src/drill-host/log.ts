@@ -9,7 +9,7 @@ import { z } from "zod";
 import { AnswerSchema, type ItemCompletion, type ItemRef, ItemRefSchema } from "./types";
 
 /** What every record holds, as written today. */
-export const AttemptRecordSchema = z.object({
+const AttemptRecordSchema = z.object({
   v: z.literal(1),
   id: z.string(),
   /** ISO 8601, UTC. */

@@ -52,19 +52,31 @@ export function clampWidth(width: number): number {
   return Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width)));
 }
 
+export interface SidebarLayout {
+  open: boolean;
+  width: number;
+}
+
 let state: SidebarState = {
   open: localStorage.getItem(OPEN_KEY) === "true",
   width: clampWidth(Number(localStorage.getItem(WIDTH_KEY)) || DEFAULT_WIDTH),
   pages: {},
 };
+let layout: SidebarLayout = { open: state.open, width: state.width };
 const listeners = new Set<() => void>();
+const layoutListeners = new Set<() => void>();
 let nextTab = 0;
 
 function set(next: SidebarState): void {
+  const layoutChanged = next.open !== state.open || next.width !== state.width;
   if (next.open !== state.open) localStorage.setItem(OPEN_KEY, String(next.open));
   if (next.width !== state.width) localStorage.setItem(WIDTH_KEY, String(next.width));
   state = next;
+  if (layoutChanged) layout = { open: next.open, width: next.width };
   for (const listener of listeners) listener();
+  if (layoutChanged) {
+    for (const listener of layoutListeners) listener();
+  }
 }
 
 function setPage(key: string, page: PageTabs | null): void {
@@ -84,6 +96,17 @@ export function useSidebar(): SidebarState {
       return () => listeners.delete(listener);
     },
     () => state,
+  );
+}
+
+/** Subscribes only to open/width changes so tab switches do not re-render the outer app shell. */
+export function useSidebarLayout(): SidebarLayout {
+  return useSyncExternalStore(
+    (listener) => {
+      layoutListeners.add(listener);
+      return () => layoutListeners.delete(listener);
+    },
+    () => layout,
   );
 }
 

@@ -3,7 +3,7 @@
 // note it cites shows as a chip that opens the note in a tab at the cited line.
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import type { AssistantContext, AssistantPhase } from "../../../shared/ipc";
-import { ask, useThread } from "../assistant";
+import { ask, prepareThread, useThread } from "../assistant";
 import { baseName, type NoteTarget } from "../notes";
 import type { ThreadTab } from "../sidebar";
 import { Icon } from "./Icon";
@@ -14,6 +14,61 @@ export const PHASE_LABEL: Record<AssistantPhase, string> = {
   practice: "Practice: hints only",
   testing: "Testing: locked",
 };
+
+/** Kept separate from ThreadView so typing never re-renders the Markdown transcript above it. */
+function AssistantComposer({
+  threadId,
+  context,
+  locked,
+  readyToSend,
+}: {
+  threadId: string;
+  context: AssistantContext;
+  locked: boolean;
+  readyToSend: boolean;
+}) {
+  const [draft, setDraft] = useState("");
+  const box = useRef<HTMLTextAreaElement>(null);
+  const canSend = readyToSend && draft.trim() !== "";
+
+  // A thread that opens takes focus, unless the player is working in the page.
+  useEffect(() => {
+    if (!document.activeElement?.closest("main")) box.current?.focus();
+  }, []);
+
+  function send(event?: FormEvent) {
+    event?.preventDefault();
+    if (!canSend) return;
+    ask(threadId, draft, context);
+    setDraft("");
+  }
+
+  function onKeyDown(event: KeyboardEvent) {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) send();
+  }
+
+  return (
+    <form className="composer" onSubmit={send}>
+      <textarea
+        ref={box}
+        aria-label="Ask the assistant"
+        value={draft}
+        disabled={locked}
+        onFocus={() => {
+          if (!locked) prepareThread(threadId, context);
+        }}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={onKeyDown}
+      />
+      <div className="foot">
+        <span className="sub">{locked ? "" : "⌘ Enter sends"}</span>
+        <button type="submit" className="btn primary" disabled={!canSend}>
+          Send
+        </button>
+      </div>
+    </form>
+  );
+}
 
 export function ThreadView({
   tab,
@@ -32,33 +87,21 @@ export function ThreadView({
 }) {
   const stored = useThread(tab.threadId);
   const thread = stored?.phase === phase ? stored : undefined;
-  const [draft, setDraft] = useState("");
   const end = useRef<HTMLDivElement>(null);
-  const box = useRef<HTMLTextAreaElement>(null);
   const locked = phase === "testing";
   const state = thread?.state ?? "idle";
-  const canSend = !locked && thread !== undefined && state !== "thinking" && draft.trim() !== "";
+  const readyToSend = !locked && thread !== undefined && state !== "thinking";
+  const hasThread = thread !== undefined;
+
+  // Warm the assistant session as soon as a thread tab is shown, without sending a request.
+  useEffect(() => {
+    if (!locked && hasThread) prepareThread(tab.threadId, context);
+  }, [locked, hasThread, tab.threadId, context]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: scrolls when the conversation grows
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [thread?.turns.length, thread?.streaming]);
-
-  // A thread that opens takes focus, unless the player is working in the page.
-  useEffect(() => {
-    if (!document.activeElement?.closest("main")) box.current?.focus();
-  }, []);
-
-  function send(event?: FormEvent) {
-    event?.preventDefault();
-    if (!canSend) return;
-    ask(tab.threadId, draft, context);
-    setDraft("");
-  }
-
-  function onKeyDown(event: KeyboardEvent) {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) send();
-  }
 
   return (
     <>
@@ -112,22 +155,12 @@ export function ThreadView({
         )}
         <div ref={end} />
       </div>
-      <form className="composer" onSubmit={send}>
-        <textarea
-          ref={box}
-          aria-label="Ask the assistant"
-          value={draft}
-          disabled={locked}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={onKeyDown}
-        />
-        <div className="foot">
-          <span className="sub">{locked ? "" : "⌘ Enter sends"}</span>
-          <button type="submit" className="btn primary" disabled={!canSend}>
-            Send
-          </button>
-        </div>
-      </form>
+      <AssistantComposer
+        threadId={tab.threadId}
+        context={context}
+        locked={locked}
+        readyToSend={readyToSend}
+      />
     </>
   );
 }

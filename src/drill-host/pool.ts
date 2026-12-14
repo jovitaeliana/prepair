@@ -2,15 +2,21 @@
 // Work runs in sessions: a sequence of jobs on one interpreter, such as every hidden test of one
 // submission. A session that runs player code gets a fresh interpreter and discards it after, so
 // nothing one submission does to Python can reach the next. That stays cheap because the pool
-// boots Pyodide once, takes a memory snapshot with the harness loaded, and starts every
-// interpreter from it (about 50 ms instead of about a second), with a few kept booted as spares.
+// boots Pyodide once, takes a memory snapshot with the harness loaded (optionally cached on disk
+// under snapshotCacheDir), and starts every interpreter from it (about 50 to 120 ms instead of
+// about a second), with a few kept booted as spares. The pool starts lazily on first warm() or
+// session() call so reading the attempt log never boots Python.
 // Every job has a deadline: the pool interrupts Python at the deadline and kills the thread if the
 // interrupt does not end the job (a bare `except:` can swallow it). An interpreter that was
 // interrupted, crashed or grew its memory past MEMORY_LIMIT is replaced. Sessions run in lanes:
 // "graded" (marking) has `size` slots and "scratch" (the player's Run button) has its own one,
 // so a run never waits behind marking or makes marking wait. A session can be cancelled, which
 // kills its interpreter.
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { Worker } from "node:worker_threads";
+import pyodidePkg from "pyodide/package.json";
 import type { HarnessJob, PythonSources, WorkerInit, WorkerReply } from "./protocol";
 
 /** How long an interrupted job has to stop before its thread is killed. */
@@ -31,6 +37,11 @@ const INTERRUPT_REPEAT_MS = 100;
 /** SIGINT, as Pyodide's interrupt buffer expects it. */
 const SIGINT = 2;
 const HASH_SEED = "1";
+const SNAPSHOT_MAGIC = Buffer.from("PRSNAP01", "ascii");
+const SNAPSHOT_DIGEST_BYTES = 32;
+const SNAPSHOT_HEADER_BYTES = SNAPSHOT_MAGIC.length + SNAPSHOT_DIGEST_BYTES;
+const SNAPSHOT_PREFIX = "pyodide-snapshot-";
+const SNAPSHOT_SUFFIX = ".bin";
 
 /** What one job came to. `timeout` means the deadline passed, whether or not Python stopped. */
 export type JobOutcome = (
@@ -66,6 +77,13 @@ export interface PoolOptions {
   size: number;
   /** Booted interpreters kept waiting, so a session rarely waits for a boot. */
   spares: number;
+  /** Optional folder for caching the Pyodide memory snapshot across launches. */
+  snapshotCacheDir?: string | undefined;
+}
+
+interface LoadedSnapshot {
+  buffer: SharedArrayBuffer | null;
+  fromCache: boolean;
 }
 
 type Reply = WorkerReply | { type: "exit" };
@@ -109,6 +127,87 @@ function startWorker(
   return { worker, first };
 }
 
+/** Computes the cache filename for the current Pyodide, V8, harness and hash seed. */
+function snapshotCachePath(cacheDir: string, python: PythonSources): string {
+  const key = createHash("sha256")
+    .update(pyodidePkg.version)
+    .update("\0")
+    .update(process.versions.v8 ?? "")
+    .update("\0")
+    .update(process.platform)
+    .update("\0")
+    .update(process.arch)
+    .update("\0")
+    .update(HASH_SEED)
+    .update("\0")
+    .update(python.pyrun)
+    .update("\0")
+    .update(python.harness)
+    .digest("hex")
+    .slice(0, 16);
+  return join(cacheDir, `${SNAPSHOT_PREFIX}${key}${SNAPSHOT_SUFFIX}`);
+}
+
+/** Reads and checksum-verifies a cached snapshot, removing corrupt or truncated files. */
+async function readCachedSnapshot(cachePath: string): Promise<SharedArrayBuffer | null> {
+  let raw: Buffer;
+  try {
+    raw = await readFile(cachePath);
+  } catch {
+    return null;
+  }
+  if (raw.byteLength <= SNAPSHOT_HEADER_BYTES) {
+    await rm(cachePath, { force: true }).catch(() => {});
+    return null;
+  }
+  if (!raw.subarray(0, SNAPSHOT_MAGIC.length).equals(SNAPSHOT_MAGIC)) {
+    await rm(cachePath, { force: true }).catch(() => {});
+    return null;
+  }
+  const expected = raw.subarray(SNAPSHOT_MAGIC.length, SNAPSHOT_HEADER_BYTES);
+  const payload = raw.subarray(SNAPSHOT_HEADER_BYTES);
+  const actual = createHash("sha256").update(payload).digest();
+  if (!actual.equals(expected)) {
+    await rm(cachePath, { force: true }).catch(() => {});
+    return null;
+  }
+  const shared = new SharedArrayBuffer(payload.byteLength);
+  new Uint8Array(shared).set(payload);
+  return shared;
+}
+
+/** Atomically writes the snapshot with its checksum and drops older cache files. */
+async function writeCachedSnapshot(
+  cacheDir: string,
+  cachePath: string,
+  shared: SharedArrayBuffer,
+): Promise<void> {
+  try {
+    await mkdir(cacheDir, { recursive: true });
+    const payload = Buffer.from(shared);
+    const digest = createHash("sha256").update(payload).digest();
+    const temp = join(cacheDir, `.${basename(cachePath)}.${randomUUID()}.tmp`);
+    try {
+      await writeFile(temp, [SNAPSHOT_MAGIC, digest, payload]);
+      await rename(temp, cachePath);
+    } finally {
+      await rm(temp, { force: true }).catch(() => {});
+    }
+    const current = basename(cachePath);
+    const entries = await readdir(cacheDir);
+    await Promise.all(
+      entries
+        .filter(
+          (name) =>
+            name.startsWith(SNAPSHOT_PREFIX) && name.endsWith(SNAPSHOT_SUFFIX) && name !== current,
+        )
+        .map((name) => rm(join(cacheDir, name), { force: true }).catch(() => {})),
+    );
+  } catch {
+    // Caching is best-effort; a failed cache write must not break execution.
+  }
+}
+
 /** Boots Pyodide once with the harness loaded and returns its memory, shared, or null. */
 async function makeSnapshot(options: PoolOptions): Promise<SharedArrayBuffer | null> {
   const init: WorkerInit = {
@@ -130,6 +229,21 @@ async function makeSnapshot(options: PoolOptions): Promise<SharedArrayBuffer | n
   }
 }
 
+/** Loads the snapshot from disk if cached and valid, else builds and caches it. */
+async function loadOrMakeSnapshot(options: PoolOptions): Promise<LoadedSnapshot> {
+  const cacheDir = options.snapshotCacheDir;
+  const cachePath = cacheDir ? snapshotCachePath(cacheDir, options.python) : null;
+  if (cachePath) {
+    const cached = await readCachedSnapshot(cachePath);
+    if (cached) return { buffer: cached, fromCache: true };
+  }
+  const fresh = await makeSnapshot(options);
+  if (fresh && cacheDir && cachePath) {
+    void writeCachedSnapshot(cacheDir, cachePath, fresh);
+  }
+  return { buffer: fresh, fromCache: false };
+}
+
 class Interpreter {
   readonly interrupt = new SharedArrayBuffer(1);
   readonly ready: Promise<void>;
@@ -139,12 +253,33 @@ class Interpreter {
   private nextId = 0;
   private pending: ((reply: Reply) => void) | null = null;
 
-  constructor(options: PoolOptions, snapshot: Promise<SharedArrayBuffer | null>) {
-    this.ready = snapshot.then((shared) => this.start(options, shared));
+  constructor(
+    options: PoolOptions,
+    snapshot: Promise<LoadedSnapshot>,
+    onCacheRejected: () => Promise<LoadedSnapshot>,
+  ) {
+    this.ready = snapshot.then((loaded) =>
+      this.startWithFallback(options, loaded, onCacheRejected),
+    );
     // Rejections reach whoever awaits `ready`; this only stops Node reporting them twice.
     this.ready.catch(() => {
       this.usable = false;
     });
+  }
+
+  private async startWithFallback(
+    options: PoolOptions,
+    loaded: LoadedSnapshot,
+    onCacheRejected: () => Promise<LoadedSnapshot>,
+  ): Promise<void> {
+    try {
+      await this.start(options, loaded.buffer);
+    } catch (error) {
+      if (!loaded.fromCache || !this.usable) throw error;
+      // The cached snapshot did not load cleanly in this runtime: rebuild once and retry.
+      const rebuilt = await onCacheRejected();
+      await this.start(options, rebuilt.buffer);
+    }
   }
 
   private async start(options: PoolOptions, snapshot: SharedArrayBuffer | null): Promise<void> {
@@ -238,27 +373,58 @@ class Interpreter {
 }
 
 export class PythonPool {
-  private readonly snapshot: Promise<SharedArrayBuffer | null>;
+  private snapshot: Promise<LoadedSnapshot> | null = null;
+  private rebuilt: Promise<LoadedSnapshot> | null = null;
   /** Booted and never used. */
   private readonly idle: Interpreter[] = [];
   /** Used by content sessions only, so still clean enough for another content session. */
-  private readonly warm: Interpreter[] = [];
+  private readonly warmInterpreters: Interpreter[] = [];
   private readonly lanes: Record<Lane, { limit: number; active: number; waiting: (() => void)[] }>;
   private closed = false;
 
   constructor(private readonly options: PoolOptions) {
-    this.snapshot = makeSnapshot(options);
     this.lanes = {
       graded: { limit: options.size, active: 0, waiting: [] },
       scratch: { limit: 1, active: 0, waiting: [] },
     };
+  }
+
+  private ensureSnapshot(): Promise<LoadedSnapshot> {
+    this.snapshot ??= loadOrMakeSnapshot(this.options);
+    return this.snapshot;
+  }
+
+  /** Drops an unusable disk snapshot and rebuilds it once for all waiting interpreters. */
+  private rebuildSnapshot(): Promise<LoadedSnapshot> {
+    if (!this.rebuilt) {
+      const cacheDir = this.options.snapshotCacheDir;
+      const cachePath = cacheDir ? snapshotCachePath(cacheDir, this.options.python) : null;
+      this.rebuilt = (async (): Promise<LoadedSnapshot> => {
+        if (cachePath) await rm(cachePath, { force: true }).catch(() => {});
+        const fresh = await makeSnapshot(this.options);
+        if (fresh && cacheDir && cachePath) {
+          void writeCachedSnapshot(cacheDir, cachePath, fresh);
+        }
+        return { buffer: fresh, fromCache: false };
+      })();
+      this.snapshot = this.rebuilt;
+    }
+    return this.rebuilt;
+  }
+
+  /** Starts loading the snapshot and spare interpreters ahead of the first Python run. */
+  warm(): void {
+    if (this.closed) return;
+    this.ensureSnapshot();
     this.topUp();
   }
 
   /** Keeps `spares` booted interpreters waiting. */
   private topUp(): void {
     while (!this.closed && this.idle.length < this.options.spares) {
-      const fresh = new Interpreter(this.options, this.snapshot);
+      const fresh = new Interpreter(this.options, this.ensureSnapshot(), () =>
+        this.rebuildSnapshot(),
+      );
       this.idle.push(fresh);
       fresh.ready.catch(() => {
         const at = this.idle.indexOf(fresh);
@@ -269,9 +435,9 @@ export class PythonPool {
 
   private take(trust: "player" | "content"): Interpreter {
     const found =
-      (trust === "content" ? this.warm.shift() : undefined) ??
+      (trust === "content" ? this.warmInterpreters.shift() : undefined) ??
       this.idle.shift() ??
-      new Interpreter(this.options, this.snapshot);
+      new Interpreter(this.options, this.ensureSnapshot(), () => this.rebuildSnapshot());
     this.topUp();
     return found;
   }
@@ -327,14 +493,17 @@ export class PythonPool {
       });
     } finally {
       signal?.removeEventListener("abort", cancel);
-      if (trust === "player" || !current.usable || this.closed) void current.kill();
-      else this.warm.push(current);
+      if (trust === "player" || !current.usable || this.closed || this.warmInterpreters.length >= 1)
+        void current.kill();
+      else this.warmInterpreters.push(current);
       this.release(lane);
     }
   }
 
   async close(): Promise<void> {
     this.closed = true;
-    await Promise.all([...this.idle.splice(0), ...this.warm.splice(0)].map((i) => i.kill()));
+    await Promise.all(
+      [...this.idle.splice(0), ...this.warmInterpreters.splice(0)].map((i) => i.kill()),
+    );
   }
 }

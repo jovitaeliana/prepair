@@ -1,3 +1,4 @@
+import type { FSWatcher } from "node:fs";
 import { join } from "node:path";
 import { app, BrowserWindow, Menu, type MenuItemConstructorOptions, shell } from "electron";
 import { aiHandlers } from "./ai";
@@ -61,23 +62,37 @@ function createWindow(): void {
 }
 
 void app.whenReady().then(async () => {
-  // The notes bundle is generated before the first window, so the sidebar finds it complete.
+  // Missing starter notes are generated in the background so the window opens immediately; notes
+  // IPC calls wait for notes.ready, and the file watcher starts once seeding finishes.
   const root = notesRoot();
   const notes = await openNotesBundle(root);
-  watchNotes(root);
+  const ai = aiHandlers(notes);
   registerIpcHandlers({
     getAppInfo: () => ({
       name: app.getName(),
       version: app.getVersion(),
       electronVersion: process.versions.electron,
     }),
-    ...aiHandlers(notes),
+    ...ai.handlers,
     ...notesHandlers(notes),
     ...pageHandlers(),
-    ...drillHandlers(),
+    ...drillHandlers(ai.claude),
   });
   Menu.setApplicationMenu(appMenu());
   createWindow();
+  let watcher: FSWatcher | null = null;
+  let quitting = false;
+  app.on("will-quit", () => {
+    quitting = true;
+    watcher?.close();
+    watcher = null;
+  });
+  void notes.ready.then(
+    () => {
+      if (!quitting) watcher = watchNotes(root, notes);
+    },
+    (error: unknown) => console.error("Notes bundle generation failed:", error),
+  );
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

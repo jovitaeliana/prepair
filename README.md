@@ -16,18 +16,20 @@ bun run build      # bundle main, preload and renderer into out/
 bun run start      # build, then launch the built app
 bun run typecheck
 bun run lint       # Biome lint and format check; `bun run format` fixes
-bun run test:e2e   # the end-to-end tests below; spends subscription quota
-bun run test:e2e:drills # the drill engine over every content item, plus its failure modes (about 4 min)
+bun run test:e2e   # runs drills and host in parallel, then app; spends subscription quota
+bun run test:e2e:drills # the drill engine over every content item, plus its failure modes (about 1.5 to 2 min)
 bun run test:e2e:host   # two recall matches and one assistant question straight through the AI host
 bun run test:e2e:app    # builds, then drives the app window: setup, every screen, the sidebar, drills, one match
 ```
 
 The app keeps the player's notes as Markdown files in `~/Documents/prepair`, or in `PREPAIR_NOTES_DIR` when that is set.
-On start it writes any missing curriculum note and index, and never changes a file that exists.
+On start it checks in the background that every curriculum note and index exists, which needs only the curriculum map.
+Only when one is missing does it load the content and write the missing files; it never rewrites an existing file.
+Every notes IPC call waits for that to finish.
 
 Recall matches need [Claude Code](https://code.claude.com) installed and signed in with a Claude account.
 The AI host test writes transcripts and grades to `artifacts/e2e/<timestamp>/`.
-The app test uses a temporary notes folder and a fresh attempt log, plays an item of every drill kind right and wrong (free-text parts go to the real judge), and writes a screenshot of each screen and sidebar state, the match transcript and the assistant transcript to `artifacts/e2e-app/<timestamp>/`.
+The app test uses a temporary notes folder and a fresh attempt log, plays an item of every drill kind (free-text parts go to the real judge), checks the sidebar notes and assistant, and writes a screenshot of each distinct screen and state, the match transcript and the assistant transcript to `artifacts/e2e-app/<timestamp>/`.
 It runs under Node's test runner because Playwright's Electron launch hangs under Bun.
 
 ## Drill engine
@@ -35,7 +37,8 @@ It runs under Node's test runner because Playwright's Electron launch hangs unde
 `src/drill-host` makes every drill, exercise and question of a content file playable.
 It runs in the main process with no Electron imports; `src/main/drills.ts` exposes it over IPC.
 Python runs in Pyodide (Python 3.14) in worker threads, so player code never blocks the window.
-Every graded submission gets a fresh interpreter, started from a memory snapshot in about 50 ms.
+The Python pool boots only when a DSA subconcept's drills are opened or Python code runs, never on launch or for `getDrillCompletion` / `getDrillCompletions`.
+Every graded submission gets a fresh interpreter, started from a memory snapshot in about 50 to 120 ms, with two spares kept waiting so a first submit or a Run followed by Submit rarely waits on a restore; the snapshot is cached on disk under `userData` with a checksum and rebuilt automatically if Pyodide, the harness, the hash seed or the runtime changes, or if the file is missing or corrupt.
 Each hidden test has 2 s; a scratch run or a changed program has 10 s; output past 64 KiB is dropped.
 
 Answer keys stay in main.
@@ -51,7 +54,7 @@ All types come from `src/shared/ipc.ts`, which re-exports `src/drill-host/types.
 2. Show the item by its `kind`, collect an `Answer` of the same kind, and call `submitDrillAttempt({ subconceptId, ref, answer, durationMs })`.
    `durationMs` is the time the player spent, measured by the page.
 3. Show the `AttemptResult`: `score`, one `PartResult` per checkpoint, test, statement, cell or field (`right`, `partial`, `wrong` or `unmarked`, with `feedback` and the `recorded` answer), then `reveal`.
-4. `getDrillCompletion(subconceptId)` gives attempts, best score and completion per item, from the attempt log.
+4. `getDrillCompletion(subconceptId)` (or `getDrillCompletions(subconceptIds)` for a batch) gives attempts, best score and completion per item, from the attempt log.
 
 The drill pane (`src/renderer/src/components/Drill.tsx`, with the attempt in progress in `src/renderer/src/drill.ts`) is this client.
 A drill, exercise or question row is complete once some attempt at it scored every part right (`completed`); an attempt with an unmarked part never completes it.
@@ -102,7 +105,7 @@ Known differences from desktop CPython: Pyodide runs about 2x slower, and its 32
 - `src/preload`: exposes the typed `window.prepair` bridge.
 - `src/shared/ipc.ts`: the IPC contract shared by main, preload and renderer.
 - `src/renderer`: React UI. Screens read view models (`src/shared/view-models.ts`) from `src/renderer/src/data`, which combines the page content main serves, the attempt log, and sample data until the backend exists.
-  Content files never reach the renderer: `src/main/page.ts` projects a subconcept's page (lessons, the drawing, links, rows, subskill titles) in main, and the drill engine serves drills, exercises and questions.
+  Content files never reach the renderer: main loads each content file lazily on demand, validates it with the schema on first use, projects the subconcept's page (`src/main/page.ts`), and serves drills, exercises and questions through the drill engine.
 - `src/ai-host`: runs recall matches (examiner and judge) and the study assistant through the local Claude Code via the Agent SDK. No Electron imports.
 - `src/drill-host`: the drill engine (see above). No Electron imports.
 - `src/content`: curriculum schemas and content files.

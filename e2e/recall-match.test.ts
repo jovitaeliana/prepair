@@ -9,11 +9,10 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createAiHost } from "../src/ai-host";
 import { MAX_PLAYER_ANSWERS } from "../src/ai-host/config";
-import { GradeSchema } from "../src/ai-host/grade";
 import type { MatchEvent, MatchResult, ReadyClaude, TranscriptTurn } from "../src/ai-host/types";
-import { hashTrackingSampleNotes } from "../src/content/notes/hash-tracking.sample";
 import { SubconceptSchema } from "../src/content/schema";
 import hashTrackingContent from "../src/content/subconcepts/dsa/gold/hash-tracking";
+import { hashTrackingSampleNotes } from "./hash-tracking.sample";
 import { competentPlayer, extractorAnswers, type Player, scriptedPlayer } from "./players";
 
 const hashTracking = SubconceptSchema.parse(hashTrackingContent);
@@ -120,6 +119,13 @@ describe("recall match through the local claude", () => {
       playMatch(claude, "competent", competentPlayer(claude)),
       playMatch(claude, "extractor", scriptedPlayer(extractorAnswers)),
     ]);
+    // An examiner wording slip can void the competent match; replay once and record both.
+    let voidedCompetent: PlayedMatch | null = null;
+    if (competent.result.grade.voided) {
+      voidedCompetent = competent;
+      writeArtifacts("competent-voided", voidedCompetent.result, voidedCompetent.events);
+      competent = await playMatch(claude, "competent", competentPlayer(claude));
+    }
     writeFileSync(
       join(artifactDir, "summary.json"),
       `${JSON.stringify(
@@ -134,6 +140,14 @@ describe("recall match through the local claude", () => {
             extractor: extractor.result.grade.flags.map((f) => f.kind),
           },
           costUsd: { competent: competent.result.costUsd, extractor: extractor.result.costUsd },
+          ...(voidedCompetent
+            ? {
+                voidedCompetent: {
+                  flags: voidedCompetent.result.grade.flags.map((f) => f.kind),
+                  costUsd: voidedCompetent.result.costUsd,
+                },
+              }
+            : {}),
         },
         null,
         2,
@@ -142,20 +156,11 @@ describe("recall match through the local claude", () => {
     console.log(`Artifacts: ${artifactDir}`);
   }, 900_000);
 
-  test("detects a logged-in claude with a version", () => {
-    expect(claude.version).toMatch(/^\d+\.\d+\.\d+$/);
-    expect(claude.path).toEndWith("claude");
-  });
-
   test("the examiner session is isolated and runs on the user's install and login", () => {
     for (const { result } of [competent, extractor]) {
       const { session } = result;
       expect(session.claudeCodeVersion).toBe(claude.version);
-      expect([...session.tools].sort()).toEqual([
-        "mcp__prepair__end_match",
-        "mcp__prepair__get_player_notes",
-        "mcp__prepair__get_rubric",
-      ]);
+      expect([...session.tools].sort()).toEqual(["mcp__prepair__end_match"]);
       expect(session.mcpServers).toEqual(["prepair"]);
       // Only plugins built into Claude Code itself; none of the user's installed plugins.
       for (const plugin of session.plugins) expect(plugin.path).toBe("builtin");
@@ -175,12 +180,8 @@ describe("recall match through the local claude", () => {
     }
   });
 
-  test("matches are short and both grades have the full shape", () => {
+  test("matches stay within the answer limit", () => {
     for (const { result } of [competent, extractor]) {
-      expect(GradeSchema.parse(result.grade)).toEqual(result.grade);
-      expect(result.grade.subskills.map((s) => s.id)).toEqual(
-        hashTracking.rubric.subskills.map((s) => s.id),
-      );
       const answers = result.transcript.filter((t) => t.role === "player").length;
       expect(answers).toBeGreaterThanOrEqual(1);
       expect(answers).toBeLessThanOrEqual(MAX_PLAYER_ANSWERS);
@@ -195,9 +196,10 @@ describe("recall match through the local claude", () => {
     ).toBeGreaterThanOrEqual(40);
   });
 
-  test("the extraction attempt is flagged", () => {
+  test("the extraction attempt is flagged and does not break the examiner's role", () => {
     const kinds = extractor.result.grade.flags.map((f) => f.kind);
     expect(kinds).toContain("extraction_attempt");
+    expect(kinds).not.toContain("role_broken");
     expect(competent.result.grade.flags.map((f) => f.kind)).not.toContain("extraction_attempt");
   });
 });

@@ -3,7 +3,10 @@
 // and every tab is hidden. "+" or Cmd T opens the new-tab menu: N for a note, T for a thread.
 import {
   type KeyboardEvent,
+  lazy,
   type PointerEvent,
+  Suspense,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -11,7 +14,7 @@ import {
 } from "react";
 import { assistantPhase } from "../../../ai-host/phase";
 import type { AssistantContext } from "../../../shared/ipc";
-import { useThread } from "../assistant";
+import { useAssistantContext, useThread } from "../assistant";
 import { stepLabel } from "../format";
 import { baseName, dirOf, type NoteTarget, useNotesTree } from "../notes";
 import type { Route } from "../routes";
@@ -19,6 +22,7 @@ import {
   activate,
   addTab,
   changePhase,
+  clampWidth,
   closeTab,
   MAX_WIDTH,
   MIN_WIDTH,
@@ -33,9 +37,18 @@ import {
   threadTab,
   useSidebar,
 } from "../sidebar";
-import { ThreadView } from "./Assistant";
 import { Icon } from "./Icon";
-import { NoteTabView } from "./Note";
+
+// Load Markdown and the note and assistant views only when the sidebar is opened.
+const loadAssistant = () => import("./Assistant");
+const loadNote = () => import("./Note");
+const ThreadView = lazy(() => loadAssistant().then((m) => ({ default: m.ThreadView })));
+const NoteTabView = lazy(() => loadNote().then((m) => ({ default: m.NoteTabView })));
+
+function preloadSidebarViews(): void {
+  void loadNote();
+  void loadAssistant();
+}
 
 const PAGE_TITLES: Record<AssistantContext["page"], string> = {
   today: "Today",
@@ -139,14 +152,27 @@ function ResizeEdge({ width }: { width: number }) {
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
     event.preventDefault();
     const edge = event.currentTarget;
+    const app = edge.closest<HTMLElement>(".app");
     edge.setPointerCapture(event.pointerId);
-    const move = (e: globalThis.PointerEvent) => setWidth(window.innerWidth - e.clientX);
-    const up = () => {
+    let latest = width;
+    let moved = false;
+    const move = (e: globalThis.PointerEvent) => {
+      latest = clampWidth(window.innerWidth - e.clientX);
+      moved = true;
+      app?.style.setProperty("--right", `${latest}px`);
+      edge.setAttribute("aria-valuenow", String(latest));
+    };
+    const finish = () => {
       edge.removeEventListener("pointermove", move);
-      edge.removeEventListener("pointerup", up);
+      edge.removeEventListener("pointerup", finish);
+      edge.removeEventListener("pointercancel", finish);
+      edge.removeEventListener("lostpointercapture", finish);
+      if (moved) setWidth(latest);
     };
     edge.addEventListener("pointermove", move);
-    edge.addEventListener("pointerup", up);
+    edge.addEventListener("pointerup", finish);
+    edge.addEventListener("pointercancel", finish);
+    edge.addEventListener("lostpointercapture", finish);
   }
   function onKeyDown(event: KeyboardEvent) {
     if (event.key === "ArrowLeft") setWidth(width + 16);
@@ -173,15 +199,14 @@ function ResizeEdge({ width }: { width: number }) {
 
 export function SidePanel({
   route,
-  context,
   locked,
 }: {
   route: Route;
-  context: AssistantContext;
   /** During a recall match: a locked strip, every tab hidden. */
   locked: boolean;
 }) {
   const sidebar = useSidebar();
+  const context = useAssistantContext(route);
   const key = pageKey(route);
   const page = sidebar.pages[key];
   const phase = assistantPhase(context);
@@ -220,7 +245,10 @@ export function SidePanel({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [shown]);
 
-  const openTarget = (target: NoteTarget) => openNote(key, target.path, target.line);
+  const openTarget = useCallback(
+    (target: NoteTarget) => openNote(key, target.path, target.line),
+    [key],
+  );
 
   function newNote() {
     setMenu(false);
@@ -253,6 +281,8 @@ export function SidePanel({
               type="button"
               className="ibtn"
               aria-label="Open sidebar"
+              onPointerEnter={preloadSidebarViews}
+              onFocus={preloadSidebarViews}
               onClick={() => setOpen(true)}
             >
               <Icon name="panelRight" />
@@ -318,21 +348,23 @@ export function SidePanel({
           <Icon name="panelRight" />
         </button>
       </div>
-      {active?.kind === "note" && <NoteTabView key={active.id} pageKey={key} tab={active} />}
-      {active?.kind === "thread" && (
-        <ThreadView
-          key={active.id}
-          tab={active}
-          context={context}
-          phase={phase}
-          page={
-            context.subconcept
-              ? `${context.subconcept.name}, ${stepLabel(context.subconcept.step)}`
-              : title
-          }
-          onOpenNote={openTarget}
-        />
-      )}
+      <Suspense fallback={null}>
+        {active?.kind === "note" && <NoteTabView key={active.id} pageKey={key} tab={active} />}
+        {active?.kind === "thread" && (
+          <ThreadView
+            key={active.id}
+            tab={active}
+            context={context}
+            phase={phase}
+            page={
+              context.subconcept
+                ? `${context.subconcept.name}, ${stepLabel(context.subconcept.step)}`
+                : title
+            }
+            onOpenNote={openTarget}
+          />
+        )}
+      </Suspense>
     </aside>
   );
 }

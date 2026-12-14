@@ -10,13 +10,7 @@ import { z } from "zod";
  * Where an item lives in its content file. DSA files have drills and exercises; system design
  * files have drills and the question set's multiple-choice, structured and design questions.
  */
-export const SectionSchema = z.enum([
-  "drills",
-  "exercises",
-  "multipleChoice",
-  "structured",
-  "design",
-]);
+const SectionSchema = z.enum(["drills", "exercises", "multipleChoice", "structured", "design"]);
 export const ItemRefSchema = z.strictObject({
   section: SectionSchema,
   id: z.string().min(1).max(200),
@@ -137,13 +131,13 @@ const ProgramAnswerSchema = z.union([
     .max(10),
 ]);
 
-export const OutcomeAnswerSchema = z.discriminatedUnion("kind", [
+const OutcomeAnswerSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("prints"), stdout: text(100_000) }),
   z.strictObject({ kind: z.literal("raises"), exception: text(200), stdout: text(100_000) }),
 ]);
 
 /** A follow-up's answer: an outcome for an "outcome" follow-up, an edit for an "edit" one. */
-export const FollowUpAnswerSchema = z.discriminatedUnion("kind", [
+const FollowUpAnswerSchema = z.discriminatedUnion("kind", [
   ...OutcomeAnswerSchema.options,
   z.strictObject({
     kind: z.literal("edit"),

@@ -58,7 +58,7 @@ function message(e: unknown): string {
 /** Loads not yet answered, so each is asked for once. */
 const loading = new Set<string>();
 
-/** Loads what is missing of a subconcept's page and attempt-log completion. */
+/** Loads what is missing of a subconcept's page and attempt-log completion in parallel. */
 function ensureSubconcept(id: string): void {
   if (!id) return;
   if (!(id in store.pages) && !loading.has(`page:${id}`)) {
@@ -72,11 +72,34 @@ function ensureSubconcept(id: string): void {
       .then((page) => {
         loading.delete(`page:${id}`);
         set({ ...store, pages: { ...store.pages, [id]: page } });
-        if (page) refreshCompletion(id);
       });
-  } else if (store.pages[id] && !(id in store.completions)) {
-    refreshCompletion(id);
   }
+  ensureCompletions([id]);
+}
+
+/** Loads attempt-log completions for any missing subconcepts in a single IPC call. */
+function ensureCompletions(ids: readonly string[]): void {
+  const missing = [
+    ...new Set(
+      ids.filter((id) => id && !(id in store.completions) && !loading.has(`completion:${id}`)),
+    ),
+  ];
+  if (missing.length === 0) return;
+  for (const id of missing) loading.add(`completion:${id}`);
+  void window.prepair
+    .getDrillCompletions(missing)
+    .catch((e: unknown) => {
+      console.error(`The attempt log did not load: ${message(e)}`);
+      return Object.fromEntries(
+        missing.map((id) => [id, { subconceptId: id, total: 0, completed: 0, items: [] }]),
+      );
+    })
+    .then((loaded) => {
+      for (const id of missing) loading.delete(`completion:${id}`);
+      if (Object.keys(loaded).length > 0) {
+        set({ ...store, completions: { ...store.completions, ...loaded } });
+      }
+    });
 }
 
 /** Reads a subconcept's completion from the attempt log again. */
@@ -101,6 +124,14 @@ function useEnsure(ids: readonly string[]): void {
   const key = ids.join(" ");
   useEffect(() => {
     for (const id of key.split(" ")) ensureSubconcept(id);
+  }, [key]);
+}
+
+/** Loads only attempt-log completions for the subconcepts given, in one batched call. */
+function useEnsureCompletions(ids: readonly string[]): void {
+  const key = ids.join(" ");
+  useEffect(() => {
+    ensureCompletions(key ? key.split(" ") : []);
   }, [key]);
 }
 
@@ -139,8 +170,8 @@ export function useToday(): TodayView {
 
 export function useLadder(track: Track): LadderView {
   const { me, data } = useMe();
-  // Subconcepts in progress need their page and completion for the step they are on.
-  useEnsure(Object.keys(data.sample.progress));
+  // Only non-mastered in-progress subconcepts need completion data to determine their current step.
+  useEnsureCompletions(sample.inProgressIds(data.sample));
   return useMemo(() => sample.ladder(data.sample, data, me, track), [data, me, track]);
 }
 

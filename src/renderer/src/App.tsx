@@ -1,24 +1,39 @@
 // The app shell: first-run setup gate, the left sidebar (full or rail), the main pane with page
 // history, and the right sidebar of notes and assistant threads. A running recall match covers
 // the main pane and locks both sidebars and history until it ends.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { Grade } from "../../ai-host/grade";
-import { clearThreads, useAssistantContext } from "./assistant";
+import { clearThreads } from "./assistant";
 import { recheckClaude } from "./claude";
 import { Sidebar } from "./components/Sidebar";
 import { SidePanel } from "./components/SidePanel";
 import { recordRecallMatch } from "./data";
 import { useProfile } from "./profile";
 import { type Route, sameRoute, sidebarEntry } from "./routes";
-import { Ladder } from "./screens/Ladder";
-import { MatchResult, type MatchResultView, MatchView } from "./screens/Match";
-import { Pair } from "./screens/Pair";
-import { Profile } from "./screens/Profile";
+import type { MatchResultView } from "./screens/Match";
 import { Setup } from "./screens/Setup";
-import { Subconcept } from "./screens/Subconcept";
 import { Today } from "./screens/Today";
 import { type AppShell, AppShellContext } from "./shell";
-import { setOpen, useSidebar } from "./sidebar";
+import { setOpen, useSidebarLayout } from "./sidebar";
+
+// Keep the two initial screens (Setup and Today) eager; load secondary screens on navigation.
+const Ladder = lazy(() => import("./screens/Ladder").then((m) => ({ default: m.Ladder })));
+const MatchView = lazy(() => import("./screens/Match").then((m) => ({ default: m.MatchView })));
+const MatchResult = lazy(() => import("./screens/Match").then((m) => ({ default: m.MatchResult })));
+const Pair = lazy(() => import("./screens/Pair").then((m) => ({ default: m.Pair })));
+const Profile = lazy(() => import("./screens/Profile").then((m) => ({ default: m.Profile })));
+const Subconcept = lazy(() =>
+  import("./screens/Subconcept").then((m) => ({ default: m.Subconcept })),
+);
 
 interface Entry {
   route: Route;
@@ -49,13 +64,12 @@ export function App() {
     moves: 0,
   });
   const [railed, setRailed] = useState(false);
-  const sidePanel = useSidebar();
+  const sidePanel = useSidebarLayout();
   const [running, setRunning] = useState<RunningMatch | null>(null);
   const [result, setResult] = useState<MatchResultView | null>(null);
   const matches = useRef(0);
   const mainRef = useRef<HTMLElement>(null);
   const route = history.entries[history.index]?.route ?? { screen: "today" };
-  const assistantContext = useAssistantContext(route);
 
   useEffect(recheckClaude, []);
 
@@ -176,18 +190,20 @@ export function App() {
           />
         )}
         <main ref={mainRef}>
-          {running ? (
-            <MatchView
-              key={running.key}
-              subconceptId={running.subconceptId}
-              onGraded={onGraded}
-              onClose={endMatch}
-            />
-          ) : (
-            <Screen route={shown} result={result} />
-          )}
+          <Suspense fallback={null}>
+            {running ? (
+              <MatchView
+                key={running.key}
+                subconceptId={running.subconceptId}
+                onGraded={onGraded}
+                onClose={endMatch}
+              />
+            ) : (
+              <Screen route={shown} result={result} />
+            )}
+          </Suspense>
         </main>
-        {entry && <SidePanel route={shown} context={assistantContext} locked={running !== null} />}
+        {entry && <SidePanel route={shown} locked={running !== null} />}
       </div>
     </AppShellContext.Provider>
   );
