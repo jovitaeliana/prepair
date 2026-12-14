@@ -1,27 +1,34 @@
-// Sample data for every screen that has no backend yet: ranks, RR, the ladder, due work, the
-// pair, activity, notes, drills, the LeetCode set and placement.
-// The only state is in memory, so a recall match result shows up across screens until the app
-// restarts. data/index.ts is the only importer; swap this module for Convex queries there.
+// Sample data for every screen that has no backend yet: ranks, RR, lessons read and recall
+// matches passed, placeholder RR per row and notes nudges, the ladder, due work, the pair,
+// activity, the partner's notes, subskill levels and placement. A subconcept's rows come from
+// main (SubconceptPage); drills, exercises and questions are complete when the drill engine's
+// attempt log says so (SubconceptCompletion), not by sample data.
+// The sample state is in memory, so a recall match result or a lesson marked read shows up across
+// screens until the app restarts. data/index.ts is the only importer; swap this module for Convex queries there.
 import type { Grade } from "../../../ai-host/grade";
-import type {
-  ActivityItem,
-  DueItem,
-  LadderPattern,
-  LadderTier,
-  LadderView,
-  LeetCodeProblem,
-  LoopStep,
-  NextStep,
-  PlacementView,
-  PlayerIdentity,
-  PlayerStanding,
-  ProfileView,
-  RecallOutcome,
-  SubconceptProgress,
-  SubconceptView,
-  Tier,
-  Track,
-  TrackRank,
+import { CURRICULUM_MAP } from "../../../content/map";
+import type { ItemRef, SubconceptCompletion } from "../../../shared/ipc";
+import {
+  type ActivityItem,
+  type DueItem,
+  type ItemContent,
+  type LadderTier,
+  type LadderView,
+  type LoopStep,
+  type NextStep,
+  type PlacementView,
+  type PlayerIdentity,
+  type PlayerStanding,
+  type ProfileView,
+  type RecallOutcome,
+  SECTION_IDS,
+  type SectionId,
+  type SubconceptPage,
+  type SubconceptProgress,
+  type SubconceptView,
+  type Tier,
+  type Track,
+  type TrackRank,
 } from "../../../shared/view-models";
 import { addRr } from "../rank";
 
@@ -30,18 +37,66 @@ const loadedAt = Date.now();
 
 export const HASH_TRACKING_ID = "dsa.arrays.hash-tracking";
 
-/** The parts of sample data that a finished recall match changes. */
+/** Sample rules for a recall match until RR is computed on the server. */
+const RECALL_RR = 10;
+const RECALL_PASS_PERCENT = 60;
+
+/** Placeholder RR for each kind of row until RR is computed on the server. */
+const ITEM_RR: Record<ItemContent["kind"], number> = {
+  lesson: 1,
+  visual: 1,
+  reading: 1,
+  drill: 2,
+  match: RECALL_RR,
+  problem: 4,
+  exercise: 4,
+  question: 4,
+  review: 3,
+};
+
+/**
+ * What a player has finished in one subconcept: whole sections, and single rows by key. Drill,
+ * exercise and question rows ignore it: their completion comes from the attempt log.
+ */
+interface SampleProgress {
+  sections: readonly SectionId[];
+  items: readonly string[];
+}
+
+/**
+ * Subconcepts the local player has mastered: their sections count as finished, except drills,
+ * exercises and questions, which only the attempt log finishes. The rest are new unless they
+ * have progress.
+ */
+const MASTERED_IDS = [
+  "dsa.efficiency.big-o-from-code-structure",
+  "dsa.searching-and-sorting.binary-search-basics",
+  "dsa.searching-and-sorting.elementary-sorting",
+  "system-design.networking-fundamentals.request-lifecycle",
+];
+
+/** The parts of sample data that the player's actions change. */
 export interface SampleState {
-  meDsa: TrackRank;
-  meDsaToday: number;
-  hashTrackingStep: LoopStep | "mastered";
+  ranks: Record<Track, TrackRank>;
+  rrToday: Record<Track, number>;
+  progress: Record<string, SampleProgress>;
+  /** The section each subconcept's notes nudge is for, until the player acts on it. */
+  nudges: Record<string, SectionId>;
   myActivity: ActivityItem[];
 }
 
 export const initialState: SampleState = {
-  meDsa: { tier: "gold", subtier: 2, rr: 64 },
-  meDsaToday: 18,
-  hashTrackingStep: "recall",
+  ranks: {
+    dsa: { tier: "gold", subtier: 2, rr: 64 },
+    "system-design": { tier: "gold", subtier: 1, rr: 22 },
+  },
+  rrToday: { dsa: 18, "system-design": 0 },
+  // Hash Tracking has its lessons read, and its drills are next.
+  progress: {
+    ...Object.fromEntries(MASTERED_IDS.map((id) => [id, { sections: SECTION_IDS, items: [] }])),
+    [HASH_TRACKING_ID]: { sections: ["learn"], items: [] },
+  },
+  nudges: {},
   myActivity: [
     {
       id: "me-1",
@@ -57,16 +112,21 @@ export function myStanding(state: SampleState, identity: PlayerIdentity): Player
   return {
     ...identity,
     tracks: {
-      dsa: { state: "ranked", rank: state.meDsa, rrToday: state.meDsaToday, defenceInDays: null },
+      dsa: {
+        state: "ranked",
+        rank: state.ranks.dsa,
+        rrToday: state.rrToday.dsa,
+        defenceInDays: null,
+      },
       "system-design": {
         state: "ranked",
-        rank: { tier: "gold", subtier: 1, rr: 22 },
-        rrToday: 0,
+        rank: state.ranks["system-design"],
+        rrToday: state.rrToday["system-design"],
         defenceInDays: 2,
       },
     },
     overall: {
-      rank: { tier: state.meDsa.tier, subtier: state.meDsa.subtier },
+      rank: { tier: state.ranks.dsa.tier, subtier: state.ranks.dsa.subtier },
       cap: { tier: "platinum", by: "system-design" },
     },
     subconceptsMastered: 23,
@@ -96,14 +156,14 @@ export const partnerActivity: ActivityItem[] = [
     id: "p-1",
     actor: "partner",
     at: loadedAt - 2 * HOUR,
-    event: { kind: "mastered", subconcept: "Inheritance and Overriding", rr: 24 },
+    event: { kind: "mastered", subconcept: "Inheritance and Polymorphism", rr: 24 },
   },
   { id: "p-2", actor: "partner", at: loadedAt - 9 * HOUR, event: { kind: "review-passed" } },
   { id: "p-3", actor: "partner", at: loadedAt - 26 * HOUR, event: { kind: "streak", days: 6 } },
 ];
 
 export const partnerLatestNotes = {
-  subconcept: "Inheritance and Overriding",
+  subconcept: "Inheritance and Polymorphism",
   body: `Method lookup goes instance, then class, then parents in MRO order.
 
 super().__init__() runs the parent's init on the same object.
@@ -117,248 +177,250 @@ export const due: DueItem[] = [
   { id: "due-3", kind: "review", fromTier: "silver", rrOnFail: 6 },
 ];
 
-export function nextStep(state: SampleState): NextStep | null {
-  if (state.hashTrackingStep === "mastered") return null;
+/** The next step of Hash Tracking, the subconcept in progress. */
+export function nextStep(state: SampleState, pages: Pages): NextStep | null {
+  const step = currentStep(state, HASH_TRACKING_ID, pages);
+  if (step === "mastered") return null;
   return {
     subconceptId: HASH_TRACKING_ID,
     subconcept: "Hash Tracking",
     pattern: "Arrays",
-    step: state.hashTrackingStep,
-    rrUpTo: state.hashTrackingStep === "recall" ? 25 : 12,
+    step,
+    rrUpTo: step === "recall" ? RECALL_RR : 12,
   };
 }
 
-const mastered: SubconceptProgress = { state: "mastered" };
-const fresh: SubconceptProgress = { state: "new" };
+/** The loop step each section stands for on the ladder and Today. */
+const SECTION_STEP: Record<SectionId, LoopStep> = {
+  learn: "primer",
+  drills: "drills",
+  recall: "recall",
+  practice: "leetcode",
+  review: "reimplement",
+};
 
-function subconcepts(
-  pattern: string,
-  items: [name: string, progress: SubconceptProgress, id?: string][],
-): LadderPattern {
-  return {
-    name: pattern,
-    subconcepts: items.map(([name, progress, id]) => ({
-      id: id ?? name.toLowerCase().replace(/\W+/g, "-"),
-      name,
-      progress,
-      open: id !== undefined,
-    })),
+/**
+ * Served pages and attempt-log completion by subconcept id, as far as they have loaded. A page is
+ * null when the subconcept has no content file.
+ */
+export interface Pages {
+  pages: Readonly<Record<string, SubconceptPage | null>>;
+  completions: Readonly<Record<string, SubconceptCompletion>>;
+}
+
+const refKey = (ref: ItemRef) => `${ref.section}/${ref.id}`;
+
+/**
+ * The page's sections with the player's progress, locks and notes nudge. A drill, exercise or
+ * question row is done when the attempt log has an attempt with every part right; every other
+ * row is done by sample progress. A section is done when all its rows are, and a section opens
+ * when the one before it is done, or once it is done itself.
+ */
+function sectionsOf(
+  state: SampleState,
+  page: SubconceptPage,
+  completion: SubconceptCompletion | undefined,
+): SubconceptView["sections"] {
+  const progress = state.progress[page.id] ?? { sections: [], items: [] };
+  const logged = new Map(completion?.items.map((item) => [refKey(item.ref), item]));
+  const practiceTitle = page.sections.find((section) => section.id === "practice")?.title ?? "";
+  const after =
+    practiceTitle === "Question set" || practiceTitle === "Exercises"
+      ? `the ${practiceTitle.toLowerCase()}`
+      : practiceTitle;
+  const opens: Record<SectionId, { needs: SectionId; text: string } | null> = {
+    learn: null,
+    drills: null,
+    recall: { needs: "drills", text: "opens when drills are done" },
+    practice: { needs: "recall", text: "opens after the recall match" },
+    review: { needs: "practice", text: `opens after ${after}` },
   };
+  const withProgress = page.sections.map((section) => ({
+    ...section,
+    items: section.items.map((item) => {
+      const rr = ITEM_RR[item.kind];
+      if (item.kind === "drill" || item.kind === "exercise" || item.kind === "question") {
+        const log = logged.get(refKey(item.ref));
+        return {
+          ...item,
+          rr,
+          done: log?.completed ?? false,
+          score: log && log.attempts > 0 ? `${Math.round(log.best * 100)}%` : null,
+        };
+      }
+      const done = progress.sections.includes(section.id) || progress.items.includes(item.key);
+      return { ...item, rr, done, score: null };
+    }),
+  }));
+  const done = new Set(
+    withProgress.filter((s) => s.items.every((item) => item.done)).map((s) => s.id),
+  );
+  return withProgress.map((section) => {
+    const gate = opens[section.id];
+    return {
+      ...section,
+      locked: gate && !done.has(gate.needs) && !done.has(section.id) ? gate.text : null,
+      notesNudge: done.has(section.id) && state.nudges[page.id] === section.id,
+    };
+  });
 }
 
-function progressOf(step: LoopStep | "mastered"): SubconceptProgress {
-  return step === "mastered" ? mastered : { state: "in-progress", step };
+/** The sections of a subconcept that are done, or null before its page has loaded. */
+export function finishedSections(
+  state: SampleState,
+  id: string,
+  pages: Pages,
+): Set<SectionId> | null {
+  const page = pages.pages[id];
+  if (!page) return null;
+  const sections = sectionsOf(state, page, pages.completions[id]);
+  return new Set(sections.filter((s) => s.items.every((item) => item.done)).map((s) => s.id));
 }
 
-interface TierSpec {
-  tier: Tier;
-  blurb: string;
-  count: number;
+/**
+ * The step a subconcept is on: the loop step of its first unfinished section. Until its page has
+ * loaded, the first section sample progress has not finished.
+ */
+export function currentStep(state: SampleState, id: string, pages: Pages): LoopStep | "mastered" {
+  const progress = state.progress[id];
+  if (!progress) return "primer";
+  if (SECTION_IDS.every((section) => progress.sections.includes(section))) return "mastered";
+  const page = pages.pages[id];
+  const open = page
+    ? sectionsOf(state, page, pages.completions[id]).find((section) =>
+        section.items.some((item) => !item.done),
+      )?.id
+    : SECTION_IDS.find((section) => !progress.sections.includes(section));
+  return open ? SECTION_STEP[open] : "mastered";
 }
 
-const DSA_TIERS: TierSpec[] = [
-  { tier: "bronze", blurb: "Python syntax, simple tracing", count: 9 },
-  { tier: "silver", blurb: "OOP, tracing across classes", count: 11 },
-  { tier: "gold", blurb: "Beginner algorithms, linked lists, tracing across files", count: 13 },
-  { tier: "platinum", blurb: "Recursion, trees, harder easies", count: 12 },
-  { tier: "diamond", blurb: "Simple mediums", count: 14 },
-  { tier: "master", blurb: "Most mediums", count: 18 },
-  { tier: "challenger", blurb: "Hards, and anything at speed", count: 10 },
-];
-
-const SYSTEM_DESIGN_TIERS: TierSpec[] = [
-  { tier: "gold", blurb: "REST APIs, threads vs processes", count: 10 },
-  { tier: "platinum", blurb: "Concurrency, multithreading, load balancing", count: 9 },
-  { tier: "diamond", blurb: "Building blocks combined into small designs", count: 13 },
-  { tier: "master", blurb: "Full standard design questions", count: 13 },
-  { tier: "challenger", blurb: "Senior-level design", count: 8 },
-];
-
-function dsaGoldPatterns(state: SampleState): LadderPattern[] {
-  return [
-    subconcepts("Searching and Sorting", [
-      ["Linear Scan and Running Best", mastered],
-      ["Binary Search Basics", mastered],
-      ["Elementary Sorting", mastered],
-    ]),
-    subconcepts("Arrays", [
-      ["Hash Tracking", progressOf(state.hashTrackingStep), HASH_TRACKING_ID],
-      ["Frequency Counting", fresh],
-      ["Complement and Index Lookup", fresh],
-    ]),
-    subconcepts("Two Pointers", [
-      ["Converging Pointers", fresh],
-      ["Read and Write Pointers", fresh],
-    ]),
-    subconcepts("Linked Lists", [
-      ["Traversal and Deletion", fresh],
-      ["Reversal and Rewiring", fresh],
-      ["Fast and Slow Pointers", fresh],
-    ]),
-    subconcepts("Stacks", [["Stack Matching", fresh]]),
-    subconcepts("Program Structure", [["Modules and Imports", fresh]]),
-  ];
+function progressOf(state: SampleState, id: string, pages: Pages): SubconceptProgress {
+  const progress = state.progress[id];
+  if (!progress || (progress.sections.length === 0 && progress.items.length === 0)) {
+    return { state: "new" };
+  }
+  const step = currentStep(state, id, pages);
+  return step === "mastered" ? { state: "mastered" } : { state: "in-progress", step };
 }
 
-const SYSTEM_DESIGN_GOLD_PATTERNS: LadderPattern[] = [
-  subconcepts("Networking Fundamentals", [
-    ["Request Lifecycle", mastered],
-    ["TCP versus UDP", fresh],
-    ["HTTP Semantics", fresh],
-  ]),
-  subconcepts("API Design", [
-    ["REST Resource Design", fresh],
-    ["API Patterns", fresh],
-    ["API Security Basics", fresh],
-  ]),
-  subconcepts("Processes and Threads", [
-    ["Processes versus Threads", fresh],
-    ["Race Conditions and Mutual Exclusion", fresh],
-  ]),
-  subconcepts("Relational Data", [
-    ["Relational Modelling and SQL", fresh],
-    ["Transactions and ACID", fresh],
-  ]),
-];
+const TIER_BLURBS: Record<Track, Partial<Record<Tier, string>>> = {
+  dsa: {
+    bronze: "Python syntax, simple tracing",
+    silver: "OOP, tracing across classes",
+    gold: "Beginner algorithms, linked lists, tracing across files",
+    platinum: "Recursion, trees, harder easies",
+    diamond: "Simple mediums",
+    master: "Most mediums",
+    challenger: "Hards, and anything at speed",
+  },
+  "system-design": {
+    gold: "REST APIs, threads vs processes",
+    platinum: "Concurrency, multithreading, load balancing",
+    diamond: "Building blocks combined into small designs",
+    master: "Full standard design questions",
+    challenger: "Senior-level design",
+  },
+};
 
-export function ladder(state: SampleState, me: PlayerStanding, track: Track): LadderView {
-  const specs = track === "dsa" ? DSA_TIERS : SYSTEM_DESIGN_TIERS;
+export function ladder(
+  state: SampleState,
+  pages: Pages,
+  me: PlayerStanding,
+  track: Track,
+): LadderView {
+  const map = CURRICULUM_MAP[track];
   const own = me.tracks[track];
   const currentTier: Tier | null = own.state === "ranked" ? own.rank.tier : null;
-  const currentIndex = specs.findIndex((s) => s.tier === currentTier);
-  const tiers = specs.map(({ tier, blurb, count }, i): LadderTier => {
+  const currentIndex = map.findIndex((t) => t.tier === currentTier);
+  const tiers = map.map(({ tier, patterns }, i): LadderTier => {
     const players = [me, partner].flatMap((player) => {
       const standing = player.tracks[track];
       return standing.state === "ranked" && standing.rank.tier === tier
         ? [{ name: player.name, character: player.character, rank: standing.rank }]
         : [];
     });
-    const isCurrent = i === currentIndex;
     return {
       tier,
-      blurb,
-      subconceptCount: count,
+      blurb: TIER_BLURBS[track][tier] ?? "",
+      subconceptCount: patterns.reduce((n, pattern) => n + pattern.subconcepts.length, 0),
       // The local player was placed straight into Gold in both tracks.
-      state: isCurrent ? "current" : i < currentIndex ? "placed" : "locked",
+      state: i === currentIndex ? "current" : i < currentIndex ? "placed" : "locked",
       players,
-      patterns: isCurrent
-        ? track === "dsa"
-          ? dsaGoldPatterns(state)
-          : SYSTEM_DESIGN_GOLD_PATTERNS
-        : [],
+      patterns:
+        i <= currentIndex
+          ? patterns.map((pattern) => ({
+              name: pattern.name,
+              subconcepts: pattern.subconcepts.map(({ id, name }) => ({
+                id,
+                name,
+                progress: progressOf(state, id, pages),
+              })),
+            }))
+          : [],
     };
   });
   return { track, tiers, promotion: { minutes: 45, passPercent: 80 } };
 }
 
-/** A free LeetCode problem, linked by the slug LeetCode derives from its title. */
-function leetcode(
-  number: number,
-  title: string,
-  difficulty: LeetCodeProblem["difficulty"],
-): LeetCodeProblem {
-  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-  return { number, title, url: `https://leetcode.com/problems/${slug}/`, difficulty };
+/** Sample subskill levels by subskill id. Unlisted subskills are at 4 once mastered, else 0. */
+const SAMPLE_LEVELS: Record<string, number> = {
+  trigger: 3,
+  "membership-cost": 2,
+  "check-before-add": 3,
+  "two-collections": 2,
+  alternatives: 1,
+  "set-limits": 1,
+};
+
+/** The subconcept page: rows from main, completion from the attempt log and sample data. */
+export function subconceptView(
+  state: SampleState,
+  page: SubconceptPage,
+  pages: Pages,
+): SubconceptView {
+  const mastered = currentStep(state, page.id, pages) === "mastered";
+  const { sections: _rows, subskills, easyProblems: _easy, ...place } = page;
+  return {
+    ...place,
+    sections: sectionsOf(state, page, pages.completions[page.id]),
+    subskills: subskills.map((subskill) => ({
+      title: subskill.title,
+      level: mastered ? 4 : page.id === HASH_TRACKING_ID ? (SAMPLE_LEVELS[subskill.id] ?? 0) : 0,
+    })),
+  };
 }
 
-const HASH_TRACKING_CODE = [
-  "def contains_duplicate(nums):",
-  "    seen = set()",
-  "    for x in nums:",
-  "        if x in seen:",
-  "            return True",
-  "        seen.add(x)",
-  "    return False",
-];
+/**
+ * Nudges the player to update their notes for the last section that `before` did not have done
+ * and the state now does. Called after anything that can finish a section.
+ */
+export function nudgeFinished(
+  state: SampleState,
+  id: string,
+  before: Set<SectionId> | null,
+  pages: Pages,
+): SampleState {
+  const now = finishedSections(state, id, pages);
+  if (!before || !now) return state;
+  const finished = SECTION_IDS.filter((section) => now.has(section) && !before.has(section)).at(-1);
+  return finished ? { ...state, nudges: { ...state.nudges, [id]: finished } } : state;
+}
 
-export function hashTracking(state: SampleState): SubconceptView {
-  return {
-    id: HASH_TRACKING_ID,
-    name: "Hash Tracking",
-    track: "dsa",
-    tier: "gold",
-    pattern: "Arrays",
-    current: state.hashTrackingStep,
-    primer: {
-      text: 'A set answers "is x in here" without looking at the other values, so `x in seen` is O(1) on average where a list is O(n). Walk the input once: check, then add.',
-      viz: {
-        code: HASH_TRACKING_CODE,
-        arrayLabel: "nums",
-        setLabel: "seen",
-        array: [3, 1, 4, 1],
-        frames: [
-          { line: 1, caption: "Called with [3, 1, 4, 1].", pointer: null, set: [], hit: null },
-          { line: 2, caption: "Start with an empty set.", pointer: null, set: [], hit: null },
-          { line: 3, caption: "x is 3.", pointer: 0, set: [], hit: null },
-          { line: 4, caption: "3 is not in the set.", pointer: 0, set: [], hit: null },
-          { line: 6, caption: "Add 3.", pointer: 0, set: [3], hit: null },
-          { line: 4, caption: "x is 1. It is not in the set.", pointer: 1, set: [3], hit: null },
-          { line: 6, caption: "Add 1.", pointer: 1, set: [3, 1], hit: null },
-          { line: 4, caption: "x is 4. It is not in the set.", pointer: 2, set: [3, 1], hit: null },
-          { line: 6, caption: "Add 4.", pointer: 2, set: [3, 1, 4], hit: null },
-          { line: 3, caption: "x is 1 again.", pointer: 3, set: [3, 1, 4], hit: null },
-          { line: 4, caption: "1 is already in the set.", pointer: 3, set: [3, 1, 4], hit: 1 },
-          {
-            line: 5,
-            caption: "Return True at the first repeat.",
-            pointer: 3,
-            set: [3, 1, 4],
-            hit: 1,
-          },
-        ],
-      },
-    },
-    drills: [
-      {
-        id: "d1",
-        prompt: "first_repeat on [4, 7, 1, 7, 4]",
-        kind: "trace",
-        score: { got: 4, of: 4 },
-      },
-      { id: "d2", prompt: "has_dup with the add first", kind: "predict", score: { got: 2, of: 2 } },
-      {
-        id: "d3",
-        prompt: "common(a, b)",
-        kind: "implement",
-        score: { got: 3, of: 3, unit: "tests" },
-      },
-      { id: "d4", prompt: "A set of lists", kind: "predict", score: { got: 2, of: 2 } },
-      {
-        id: "d5",
-        prompt: "Seven unlabelled statements",
-        kind: "trigger",
-        score: { got: 6, of: 7 },
-      },
-    ],
-    notes: {
-      mine: `Trigger: "have I seen this before?" means a set. "How many times?" means a dict or Counter.
-
-Loop: check, then add. Adding first makes every element its own duplicate.
-
-Two lists: build a set from the shorter one, walk the other.
-
-Cost: O(n) time on average, O(n) space. No extra memory: sort and compare neighbours.`,
-      partner: { state: "not-reached", tier: "gold" },
-    },
-    recall: {
-      rrUpTo: 25,
-      passPercent: 60,
-      subskills: [
-        { title: "Trigger", level: 3 },
-        { title: "Why O(1)", level: 2 },
-        { title: "Check before add", level: 3 },
-        { title: "Two collections", level: 2 },
-        { title: "Alternatives", level: 1 },
-        { title: "Limits of a set", level: 1 },
-      ],
-    },
-    leetcode: [
-      leetcode(217, "Contains Duplicate", "easy"),
-      leetcode(349, "Intersection of Two Arrays", "easy"),
-      leetcode(350, "Intersection of Two Arrays II", "easy"),
-      leetcode(128, "Longest Consecutive Sequence", "medium"),
-    ],
+/** Marks a Learn row read. Finishing Learn this way nudges the player to update their notes. */
+export function markRead(state: SampleState, id: string, key: string, pages: Pages): SampleState {
+  const progress = state.progress[id] ?? { sections: [], items: [] };
+  if (progress.items.includes(key)) return state;
+  const next: SampleState = {
+    ...state,
+    progress: { ...state.progress, [id]: { ...progress, items: [...progress.items, key] } },
   };
+  return nudgeFinished(next, id, finishedSections(state, id, pages), pages);
+}
+
+/** Drops a subconcept's notes nudge, once the player has written notes or put it off. */
+export function dismissNudge(state: SampleState, id: string): SampleState {
+  const { [id]: _dropped, ...nudges } = state.nudges;
+  return { ...state, nudges };
 }
 
 export const profileMeta: Omit<ProfileView, "partner"> = {
@@ -375,32 +437,37 @@ export const placement: PlacementView = {
 
 /**
  * Applies a graded recall match. Sample rule until RR is computed on the server: RR scales
- * with the score up to the step's maximum, a voided match pays nothing, and a pass moves the
- * subconcept on to its LeetCode set.
+ * with the score up to the match's maximum, a voided match pays nothing, and a pass opens the
+ * subconcept's LeetCode set or question set and nudges the player to update their notes.
  */
 export function applyRecall(
   state: SampleState,
+  s: SubconceptPage,
   grade: Grade,
 ): { state: SampleState; outcome: RecallOutcome } {
-  const view = hashTracking(state);
-  const rrGained = grade.voided ? 0 : Math.round((view.recall.rrUpTo * grade.overallPercent) / 100);
-  const passed = !grade.voided && grade.overallPercent >= view.recall.passPercent;
-  const after = addRr(state.meDsa, rrGained);
+  const rrGained = grade.voided ? 0 : Math.round((RECALL_RR * grade.overallPercent) / 100);
+  const passed = !grade.voided && grade.overallPercent >= RECALL_PASS_PERCENT;
+  const before = state.ranks[s.track];
+  const after = addRr(before, rrGained);
+  const progress = state.progress[s.id] ?? { sections: [], items: [] };
+  const newlyPassed = passed && !progress.sections.includes("recall");
   return {
     state: {
       ...state,
-      meDsa: after,
-      meDsaToday: state.meDsaToday + rrGained,
-      hashTrackingStep:
-        passed && state.hashTrackingStep === "recall" ? "leetcode" : state.hashTrackingStep,
+      ranks: { ...state.ranks, [s.track]: after },
+      rrToday: { ...state.rrToday, [s.track]: state.rrToday[s.track] + rrGained },
+      progress: newlyPassed
+        ? { ...state.progress, [s.id]: { ...progress, sections: [...progress.sections, "recall"] } }
+        : state.progress,
+      nudges: newlyPassed ? { ...state.nudges, [s.id]: "recall" } : state.nudges,
     },
     outcome: {
-      track: "dsa",
-      before: state.meDsa,
+      track: s.track,
+      before,
       after,
       rrGained,
       passed,
-      easyUnlocked: view.leetcode.filter((p) => p.difficulty === "easy").length,
+      easyUnlocked: s.easyProblems,
     },
   };
 }

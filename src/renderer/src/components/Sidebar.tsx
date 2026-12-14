@@ -45,16 +45,21 @@ function Standing({ player, collapsed }: { player: PlayerStanding; collapsed: bo
   );
 }
 
-/** The left sidebar. Collapsed, it is an icon rail; the toggle switches between the two. */
+/**
+ * The left sidebar. Collapsed, it is an icon rail; the toggle switches between the two.
+ * Locked during a recall match: nothing in it can be used.
+ */
 export function Sidebar({
   current,
   go,
   collapsed,
+  locked,
   onToggle,
 }: {
   current: SidebarScreen;
   go: Navigate;
   collapsed: boolean;
+  locked: boolean;
   onToggle: () => void;
 }) {
   const { me, partner, dueCount } = useShell();
@@ -72,6 +77,7 @@ export function Sidebar({
           aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           aria-expanded={!collapsed}
           title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          disabled={locked}
           onClick={onToggle}
         >
           <Icon name="panelLeft" />
@@ -84,7 +90,8 @@ export function Sidebar({
           className="nav-item"
           aria-current={screen === current ? "page" : undefined}
           aria-label={collapsed ? label : undefined}
-          title={collapsed ? label : undefined}
+          title={locked ? "Locked during the recall match" : collapsed ? label : undefined}
+          disabled={locked}
           onClick={() => go({ screen })}
         >
           <Icon name={screen} />

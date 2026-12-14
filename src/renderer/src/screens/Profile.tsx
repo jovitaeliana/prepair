@@ -90,7 +90,7 @@ function ProfileForm({ profile }: { profile: LocalProfile }) {
 }
 
 export function Profile() {
-  const { go, matchSubconceptId } = useAppShell();
+  const { go } = useAppShell();
   const profile = useProfile();
   const meta = useProfileMeta();
   if (!profile) return null;
@@ -116,13 +116,7 @@ export function Profile() {
             <span />
             <span className="muted">Content</span>
             <span className="num">{meta.contentVersion}</span>
-            <button
-              type="button"
-              className="btn xs"
-              disabled={matchSubconceptId !== null}
-              title={matchSubconceptId ? "Finish the recall match first" : undefined}
-              onClick={() => go({ screen: "setup" })}
-            >
+            <button type="button" className="btn xs" onClick={() => go({ screen: "setup" })}>
               Run setup again
             </button>
           </div>

@@ -1,0 +1,2112 @@
+// DSA-B1.3 Loops and Accumulators: the second Bronze subconcept.
+import { py, type SubconceptInput } from "../../../schema";
+
+export default {
+  id: "dsa.values-and-control-flow.loops-and-accumulators",
+  code: "DSA-B1.3",
+  track: "dsa",
+  tier: "bronze",
+  subtier: 1,
+  pattern: "Values and Control Flow",
+  name: "Loops and Accumulators",
+  summary:
+    "Repeat work with `for` and `while`, carry a running result in an accumulator, and say exactly how many times a loop body runs and where `break` and `continue` leave it.",
+  buildsOn: ["dsa.values-and-control-flow.values-types-and-operators"],
+  followedBy: [
+    "dsa.python-in-depth.comprehensions-and-iteration-tools",
+    "dsa.efficiency.big-o-from-code-structure",
+    "dsa.functions.functions-and-scope",
+    "dsa.sequences.lists-and-tuples",
+    "dsa.functions.reading-errors",
+    "dsa.searching-and-sorting.binary-search-basics",
+    "dsa.array-patterns.prefix-sums",
+    "dsa.array-patterns.single-pass-greedy",
+  ],
+
+  triggers: ["for each", "total", "count how many", "until", "every pair"],
+
+  primer: {
+    body: [
+      {
+        kind: "text",
+        text: "A `for` loop runs its body once for each item of a sequence, in order, and binds the loop variable to that item each time. Use it when the number of turns is known before the loop starts.",
+      },
+      {
+        kind: "text",
+        text: "`range(a, b, step)` starts at `a` and moves by `step` while it has not reached `b`, so `b` itself is never produced: `range(1, 9, 3)` is 1, 4 and 7. `range(n)` is 0 to n - 1. A negative step counts down. When the start is already past the stop, the range is empty.",
+      },
+      {
+        kind: "text",
+        text: "A `while` loop tests its condition before every turn and stops as soon as it is false. Use it when the number of turns depends on something that changes inside the loop. The body must change something the condition reads.",
+      },
+      {
+        kind: "text",
+        text: "Most loops carry an accumulator: a name set before the loop, updated inside it and used after it. Its start value is the answer for an empty input.",
+      },
+      {
+        kind: "code",
+        language: "python",
+        code: py`
+          weight = 0
+          for w in [2, 9, 6]:
+              weight += w
+          print(weight)
+        `,
+      },
+      {
+        kind: "text",
+        text: "`break` leaves the innermost loop at once. `continue` skips the rest of the current turn and moves on to the next item. A loop inside a loop runs in full on every turn of the outer loop.",
+      },
+    ],
+    links: [
+      {
+        title: "Python tutorial: More Control Flow Tools",
+        url: "https://docs.python.org/3/tutorial/controlflow.html",
+        note: "the sections on `for`, `range()`, and `break` and `continue`",
+      },
+    ],
+    references: [],
+  },
+
+  rubric: {
+    subskills: [
+      {
+        id: "for-or-while",
+        title: "for or while",
+        statement: "Choose `for` over `while` when the number of iterations is known, and say why.",
+        opening:
+          '"You must print a reminder for each of the 12 months, and in another program keep rolling a die until it shows a six. Which loop do you write for each, and why?"',
+        level4:
+          '"A `for` loop for the months, because the number of turns is fixed before the loop starts: twelve. `for` hands me each month in order and stops by itself, so there is no counter to update and no way to loop forever. A `while` loop for the die, because I only learn inside the loop when to stop: the number of rolls is not known in advance, and it could be one or twenty. Its body must roll again each turn, or the condition never changes and the loop never ends. The `for` loop runs exactly 12 times; the `while` loop runs once per roll, at least once."',
+        belowLevel4:
+          "The player walks a list with `while` and a hand-made index, or cannot say what makes a `while` loop stop.",
+        followUps: [
+          {
+            when: "The player writes `while i < len(prices)` with an index.",
+            ask: '"What happens if you forget to move `i` on? What does a `for` loop do for you instead?"',
+          },
+        ],
+      },
+      {
+        id: "range-values",
+        title: "range values",
+        statement: "List the exact values `range(a, b, step)` produces, including the empty case.",
+        opening:
+          '"Which values does `range(3, 20, 4)` produce, and which does `range(10, 2)` produce?"',
+        level4:
+          '"`range(3, 20, 4)` starts at 3 and adds 4 while it stays below 20, so 3, 7, 11, 15 and 19. The stop is never produced. `range(10, 2)` is empty, because the step is 1 and 10 is already past 2; to count down I need a negative step, and `range(10, 2, -3)` gives 10, 7 and 4. `range(n)` has exactly n values, 0 to n - 1, so a loop over `range(0)` runs no times. A range of 50 to 0 counting down by 5 has ten values, because 0 is left out."',
+        belowLevel4: "The player includes the stop value, or expects `range(10, 2)` to count down.",
+        followUps: [
+          {
+            when: "The player includes the stop value.",
+            ask: '"How many values does `range(1, 4)` give? List them."',
+          },
+        ],
+      },
+      {
+        id: "accumulator",
+        title: "Accumulator pattern",
+        statement:
+          "Write the accumulator pattern: initialise, update inside the loop, use after the loop.",
+        opening:
+          '"A list holds runners\' finishing times in minutes. Count how many beat 30 minutes. Say the three parts of the loop out loud."',
+        level4:
+          '"Before the loop I set `count = 0`, because with no runners the answer is 0. Inside the loop, for each time, if it is below 30 I add one. After the loop I return `count`. The start value is the answer for an empty input: 0 for a count or a sum, 1 for a product, an empty list for a list. A fastest time has no safe start, so I would start from the first time, not from 0, which no runner beats. If I set `count = 0` inside the loop it is reset every turn, and if I return inside the loop I stop after the first runner. It is one pass, so n turns for n runners."',
+        belowLevel4:
+          "The player initialises inside the loop, returns from inside the loop, or starts a largest value at 0.",
+        followUps: [
+          {
+            when: "The player sets the accumulator inside the loop.",
+            ask: '"Trace your loop on `[25, 28]`. What is the count after the first turn, and after the second?"',
+          },
+        ],
+      },
+      {
+        id: "nested-loops",
+        title: "Nested loops",
+        statement: "Trace nested loops and count how many times the inner body runs.",
+        opening:
+          '"An outer loop runs over `range(6)` and an inner loop over `range(2)`. How many times does the inner body run? And if the inner loop is `range(i)`?"',
+        level4:
+          '"6 times 2, so 12: the inner loop runs in full on every outer turn, and its variable starts again each time. With `range(i)` the inner loop runs 0, 1, 2, 3, 4 and 5 times, so 15 in total. Either way the count grows with the product of the two sizes, so doubling n roughly quadruples the work when both loops depend on n. If the outer loop is empty the inner body never runs. A `break` in the inner loop ends only the inner loop; the outer loop carries on."',
+        belowLevel4:
+          "The player adds the two counts instead of multiplying them, or thinks a `break` in the inner loop ends both loops.",
+        followUps: [
+          {
+            when: "The player adds the counts.",
+            ask: '"Write out the `(i, j)` pairs for `range(2)` and `range(3)`. How many are there?"',
+          },
+        ],
+      },
+      {
+        id: "break-and-continue",
+        title: "break and continue",
+        statement:
+          "Predict the effect of `break` and `continue` on the loop variable and the accumulator.",
+        opening:
+          '"A loop adds up `[6, 2, -3, 8, 1]`. What is the total if a negative number triggers `continue`, and what if it triggers `break`?"',
+        level4:
+          '"`continue` skips the rest of this turn only, so -3 is not added and 8 and 1 still are: the total is 17. `break` leaves the loop at once, so the total stays 8 and the rest is never read. After a `break` the loop variable keeps its value, here -3, which tells me where the loop stopped. If the loop never breaks, the loop variable ends on the last item. In nested loops `break` leaves only the innermost one. And the order inside the body matters: if the add comes before the `continue` test, the skipped value is still counted."',
+        belowLevel4:
+          "The player swaps the meanings of `break` and `continue`, or cannot say what the loop variable holds after a `break`.",
+        followUps: [
+          {
+            when: "The player says `break` skips only the current item.",
+            ask: '"After the `break` on -3, is the 1 at the end of the list ever read? How do you know?"',
+          },
+        ],
+      },
+    ],
+  },
+
+  drills: [
+    {
+      id: "running-total",
+      type: "trace",
+      title: "A running total with a branch",
+      subskills: ["accumulator"],
+      prompt: ["Trace the program by hand and answer each question."],
+      tag: "trace:single-function",
+      program: py`
+        prices = [4, 10, 3, 8]
+        total = 0
+        for p in prices:
+            if p > 5:
+                total = total + p * 2
+            else:
+                total = total + p
+        print(total)
+      `,
+      checkpoints: [
+        {
+          question: "What is `total` after each turn of the loop?",
+          answer: "4, 24, 27 and 43.",
+          check: {
+            kind: "value",
+            expr: "total",
+            expected: "[4, 24, 27, 43]",
+            at: { line: 3, when: "loop_index(3) >= 1", hit: "all" },
+          },
+        },
+        {
+          question: "Which branch runs for the price 3, and what does it do to `total`?",
+          answer: "The `else`: 3 is not above 5, so it adds 3, taking `total` from 24 to 27.",
+          check: {
+            kind: "value",
+            expr: "(p > 5, total)",
+            expected: "(False, 24)",
+            at: { line: 7, when: "p == 3" },
+          },
+        },
+        {
+          question: "What is `p` after the loop?",
+          answer: "`8`. The loop variable keeps the last item.",
+          check: { kind: "value", expr: "p", expected: "8" },
+        },
+        {
+          question: "What is printed?",
+          answer: "`43`",
+          check: { kind: "stdout", expected: "43\n" },
+        },
+        {
+          question:
+            "If `total = 0` were moved inside the loop, just above the `if`, what would be printed?",
+          answer:
+            "`16`. The total is reset on every turn, so only the last price counts: 8 doubled.",
+          check: { kind: "judged" },
+        },
+      ],
+    },
+    {
+      id: "halve-or-subtract",
+      type: "trace",
+      title: "A while loop that halves",
+      subskills: ["for-or-while"],
+      prompt: ["Trace the program by hand and answer each question."],
+      tag: "trace:single-function",
+      program: py`
+        n = 37
+        steps = 0
+        while n > 1:
+            if n % 2 == 0:
+                n = n // 2
+            else:
+                n = n - 1
+            steps += 1
+        print(n, steps)
+      `,
+      checkpoints: [
+        {
+          question: "What is printed?",
+          answer: "`1 7`",
+          check: { kind: "stdout", expected: "1 7\n" },
+        },
+        {
+          question: "What is `n` each time the condition on line 3 is tested?",
+          answer: "37, 36, 18, 9, 8, 4, 2 and 1: eight tests, and the last one is False.",
+          check: {
+            kind: "value",
+            expr: "n",
+            expected: "[37, 36, 18, 9, 8, 4, 2, 1]",
+            at: { line: 3, hit: "all" },
+          },
+        },
+        {
+          question: "Why is this a `while` loop and not a `for` loop?",
+          answer:
+            "The number of turns depends on how `n` changes inside the loop, so it is not known when the loop starts.",
+          check: { kind: "judged" },
+        },
+        {
+          question: "If line 7 were `n = n` instead, what would happen?",
+          answer:
+            "37 is odd, so `n` would never change, the condition would stay True, and the loop would never end.",
+          check: { kind: "judged" },
+        },
+      ],
+    },
+    {
+      id: "first-pair",
+      type: "trace",
+      title: "Pairs that add up to 9",
+      subskills: ["nested-loops", "break-and-continue"],
+      prompt: [
+        "`nums[i]` is the item of `nums` at position `i`, counting from 0, and `len(nums)` is how many items it holds.",
+        "Trace the program by hand and answer each question.",
+      ],
+      tag: "trace:single-function",
+      program: py`
+        nums = [2, 7, 4, 5]
+        found = None
+        checks = 0
+        for i in range(len(nums)):
+            for j in range(i + 1, len(nums)):
+                checks += 1
+                if nums[i] + nums[j] == 9:
+                    found = (i, j)
+                    break
+        print(found, checks)
+      `,
+      checkpoints: [
+        {
+          question: "Which pairs `(i, j)` are checked, in order?",
+          answer: "`(0, 1)`, `(1, 2)`, `(1, 3)` and `(2, 3)`.",
+          check: {
+            kind: "value",
+            expr: "(i, j)",
+            expected: "[(0, 1), (1, 2), (1, 3), (2, 3)]",
+            at: { line: 6, hit: "all" },
+          },
+        },
+        {
+          question: "What is `found` when the first `break` runs?",
+          answer: "`(0, 1)`: 2 + 7 is 9.",
+          check: { kind: "value", expr: "found", expected: "(0, 1)", at: { line: 9, hit: 1 } },
+        },
+        {
+          question: "Does the first `break` end the search?",
+          answer:
+            "No. It leaves only the inner loop, so the outer loop goes on with `i = 1`, and a later pair replaces `found`.",
+          check: { kind: "judged" },
+        },
+        {
+          question: "What is printed?",
+          answer: "`(2, 3) 4`",
+          check: { kind: "stdout", expected: "(2, 3) 4\n" },
+        },
+        {
+          question: "Without the `break`, how many checks would be made?",
+          answer: "6: 3 + 2 + 1 + 0, one for every pair.",
+          check: { kind: "judged" },
+        },
+      ],
+    },
+    {
+      id: "count-the-runs",
+      type: "predict",
+      title: "How many times does it run?",
+      subskills: ["nested-loops", "range-values"],
+      prompt: ["Give the output without running the code."],
+      program: py`
+        runs = 0
+        for i in range(3):
+            for j in range(5):
+                runs += 1
+        print(runs)
+        pairs = 0
+        for i in range(4):
+            for j in range(i + 1, 4):
+                pairs += 1
+        print(pairs, i, j)
+      `,
+      expected: { kind: "prints", stdout: "15\n6 3 3\n" },
+      explanation: [
+        "The first inner loop runs in full on each of 3 outer turns: 3 times 5 is 15.",
+        "The second inner loop runs 3, 2, 1 and 0 times, which is 6.",
+        "On the last outer turn `i` is 3 and `range(4, 4)` is empty, so `j` is never rebound and keeps 3 from the turn before.",
+      ],
+    },
+    {
+      id: "range-values",
+      type: "predict",
+      title: "What range produces",
+      subskills: ["range-values"],
+      prompt: [
+        "Give the output without running the code.",
+        "`list(range(...))` prints the values of a range in square brackets, separated by commas, and `len(range(...))` is how many values it has.",
+      ],
+      program: py`
+        print(list(range(5)))
+        print(list(range(2, 11, 3)))
+        print(list(range(5, 1)))
+        print(list(range(5, 1, -2)))
+        print(len(range(0, 100, 10)))
+      `,
+      expected: { kind: "prints", stdout: "[0, 1, 2, 3, 4]\n[2, 5, 8]\n[]\n[5, 3]\n10\n" },
+      explanation: [
+        "The stop is never produced, so `range(5)` ends at 4 and `range(2, 11, 3)` ends at 8.",
+        "`range(5, 1)` counts up from 5, which is already past 1, so it is empty.",
+        "With a step of -2, `range(5, 1, -2)` gives 5 and 3, and stops before reaching 1.",
+      ],
+      followUps: [
+        {
+          question: "Change line 3 so that it prints `[5, 4, 3, 2]`.",
+          line: 3,
+          replacement: "print(list(range(5, 1, -1)))",
+          expected: {
+            kind: "prints",
+            stdout: "[0, 1, 2, 3, 4]\n[2, 5, 8]\n[5, 4, 3, 2]\n[5, 3]\n10\n",
+          },
+        },
+      ],
+    },
+    {
+      id: "skip-or-stop",
+      type: "predict",
+      title: "continue and break in one loop",
+      subskills: ["break-and-continue"],
+      prompt: ["Give the output without running the code."],
+      program: py`
+        total = 0
+        for x in [3, -1, 4, 0, 5]:
+            if x < 0:
+                continue
+            if x == 0:
+                break
+            total += x
+        print(total, x)
+      `,
+      expected: { kind: "prints", stdout: "7 0\n" },
+      explanation: [
+        "`continue` skips -1 without adding it, and the loop goes on to 4.",
+        "`break` at 0 ends the loop, so 5 is never read, and `x` keeps the value 0.",
+      ],
+      followUps: [
+        {
+          question: "Line 4 becomes `break`. What is printed now?",
+          line: 4,
+          replacement: "break",
+          expected: { kind: "prints", stdout: "3 -1\n" },
+        },
+      ],
+    },
+    {
+      id: "count-between",
+      type: "implement",
+      title: "The body of count_between",
+      subskills: ["accumulator"],
+      prompt: [
+        "`count_between(nums, low, high)` returns how many values in `nums` are at least `low` and at most `high`.",
+        "The accumulator is set up and returned already. Write the body of the loop.",
+      ],
+      starter: py`
+        def count_between(nums, low, high):
+            count = 0
+            for x in nums:
+                pass
+            return count
+      `,
+      tests: [
+        { call: "count_between([5, 12, 7, 20, 7], 5, 10)", expected: "3" },
+        { call: "count_between([], 0, 10)", expected: "0" },
+        { call: "count_between([1, 2, 3], 4, 9)", expected: "0" },
+        { call: "count_between([4, 4, 4], 4, 4)", expected: "3" },
+        { call: "count_between([-3, 0, 3], -3, 0)", expected: "2" },
+      ],
+      reference: py`
+        def count_between(nums, low, high):
+            count = 0
+            for x in nums:
+                if low <= x <= high:
+                    count += 1
+            return count
+      `,
+      alsoAccepted: [
+        py`
+          def count_between(nums, low, high):
+              count = 0
+              for x in nums:
+                  if x >= low and x <= high:
+                      count = count + 1
+              return count
+        `,
+      ],
+      wrong: [
+        {
+          why: "Leaves out the ends of the band, so a value equal to `low` or `high` is not counted.",
+          code: py`
+            def count_between(nums, low, high):
+                count = 0
+                for x in nums:
+                    if low < x < high:
+                        count += 1
+                return count
+          `,
+        },
+        {
+          why: "Sets the count back to 0 inside the loop, so only the last value can be counted.",
+          code: py`
+            def count_between(nums, low, high):
+                count = 0
+                for x in nums:
+                    count = 0
+                    if low <= x <= high:
+                        count += 1
+                return count
+          `,
+        },
+        {
+          why: "Returns from inside the loop, so only the first value is ever looked at.",
+          code: py`
+            def count_between(nums, low, high):
+                count = 0
+                for x in nums:
+                    if low <= x <= high:
+                        count += 1
+                    return count
+                return count
+          `,
+        },
+      ],
+    },
+    {
+      id: "largest",
+      type: "implement",
+      title: "largest(nums) without max",
+      subskills: ["accumulator"],
+      prompt: [
+        "Write the body of `largest(nums)`, which returns the largest number in a list that has at least one number. Do not use `max`.",
+        "`nums[0]` is the first item of the list.",
+      ],
+      starter: py`
+        def largest(nums):
+            pass
+      `,
+      forbidden: ["max"],
+      tests: [
+        { call: "largest([3, 9, 2])", expected: "9" },
+        { call: "largest([-5, -2, -9])", expected: "-2" },
+        { call: "largest([7])", expected: "7" },
+        { call: "largest([5, 1])", expected: "5" },
+        { call: "largest([1, 2, 3])", expected: "3" },
+        { call: "largest([2, 8, 5])", expected: "8" },
+      ],
+      reference: py`
+        def largest(nums):
+            best = nums[0]
+            for x in nums:
+                if x > best:
+                    best = x
+            return best
+      `,
+      alsoAccepted: [
+        py`
+          def largest(nums):
+              best = nums[0]
+              for x in nums[1:]:
+                  if x > best:
+                      best = x
+              return best
+        `,
+      ],
+      wrong: [
+        {
+          why: "Starts the accumulator at 0, so a list of negative numbers gives 0.",
+          code: py`
+            def largest(nums):
+                best = 0
+                for x in nums:
+                    if x > best:
+                        best = x
+                return best
+          `,
+        },
+        {
+          why: "Replaces `best` on every turn without comparing, so it returns the last number.",
+          code: py`
+            def largest(nums):
+                best = nums[0]
+                for x in nums:
+                    best = x
+                return best
+          `,
+        },
+        {
+          why: "Calls `max`, which the task rules out: the point is to write the accumulator yourself.",
+          code: py`
+            def largest(nums):
+                return max(nums)
+          `,
+        },
+      ],
+    },
+    {
+      id: "which-loop",
+      type: "trigger",
+      title: "Nine unlabelled statements",
+      subskills: ["for-or-while", "nested-loops"],
+      prompt: [
+        "Each statement is shown without a label.",
+        "Say which loop it needs, or what it needs instead, and the words that decided it.",
+      ],
+      statements: [
+        {
+          text: "Print a name badge for each guest on a list.",
+          answer: "A `for` loop",
+          subconcept: "dsa.values-and-control-flow.loops-and-accumulators",
+          why: '"For each" guest on a list fixes the number of turns before the loop starts.',
+        },
+        {
+          text: "Keep asking a player for a guess until they find the secret number.",
+          answer: "A `while` loop",
+          subconcept: "dsa.values-and-control-flow.loops-and-accumulators",
+          why: '"Until" means the number of turns is not known in advance: it depends on what the player types.',
+        },
+        {
+          text: "A savings balance grows by 5 per cent a year. Keep adding a year until the balance has doubled, and say how many years that took.",
+          answer: "A `while` loop with a counter",
+          subconcept: "dsa.values-and-control-flow.loops-and-accumulators",
+          why: "The number of years is the answer, so it cannot be known before the loop. Loop while the balance is below double and count the turns.",
+        },
+        {
+          text: "Count how many of the 30 days in a month had no rain.",
+          answer: "A `for` loop with a counting accumulator",
+          subconcept: "dsa.values-and-control-flow.loops-and-accumulators",
+          why: '"Count how many" over a known list of days is a `for` loop and a count that starts at 0.',
+        },
+        {
+          text: "List every pair of teams in a league of 8 that must play each other once.",
+          answer: "Nested `for` loops",
+          subconcept: "dsa.values-and-control-flow.loops-and-accumulators",
+          why: '"Every pair" is a loop inside a loop, with the inner loop starting after the outer team so no pair comes twice.',
+        },
+        {
+          text: "A till adds the price of each scanned item to the bill and shows the total at the end.",
+          answer: "A `for` loop with a running total",
+          subconcept: "dsa.values-and-control-flow.loops-and-accumulators",
+          why: '"Total" built from each item is an accumulator that starts at 0.',
+        },
+        {
+          text: "A year is a leap year when dividing it by 4 leaves no remainder, with an exception for centuries. Say whether one given year is a leap year.",
+          answer: "Not a loop: operators and one condition (DSA-B1.1)",
+          subconcept: "dsa.values-and-control-flow.values-types-and-operators",
+          why: '"Remainder" for one value needs `%` with `and` and `or`, DSA-B1.1. Nothing repeats, so there is no loop.',
+        },
+        {
+          text: "Map each word in a list to the number of times it appears.",
+          answer: "Not a single accumulator: needs a dictionary (DSA-B4.1)",
+          subconcept: "dsa.lookup-structures.dictionaries-and-sets",
+          why: '"Map each word to its count" needs one count per word, a dictionary, DSA-B4.1. Accept "not this, needs one counter per word".',
+        },
+        {
+          text: "Make a new list that keeps only those numbers that are even, squared, in one line.",
+          answer: "Not a plain loop: needs a comprehension (DSA-S1.3)",
+          subconcept: "dsa.python-in-depth.comprehensions-and-iteration-tools",
+          why: '"Keep only those that" in one line is a comprehension, DSA-S1.3: the loop and the condition go inside the brackets. Accept "not this, needs a one-line way to build a list".',
+        },
+      ],
+    },
+  ],
+
+  visualisation: {
+    views: [
+      { id: "input", type: "sequence" },
+      { id: "frame", type: "frames" },
+    ],
+    programs: [
+      {
+        id: "count-passes",
+        code: py`
+          count = 0
+          for s in scores:
+              if s >= mark:
+                  count += 1
+          print(count)
+        `,
+        bind: [
+          {
+            type: "sequence",
+            arrays: [{ expr: "scores", pointers: [{ name: "s", expr: "loop_index(2)" }] }],
+          },
+          { type: "frames", names: ["mark", "s", "count"] },
+        ],
+      },
+      {
+        id: "total-until-negative",
+        code: py`
+          total = 0
+          i = 0
+          while i < len(nums) and nums[i] >= 0:
+              total += nums[i]
+              i += 1
+          print(total)
+        `,
+        bind: [
+          { type: "sequence", arrays: [{ expr: "nums", pointers: [{ name: "i", expr: "i" }] }] },
+          { type: "frames", names: ["i", "total"] },
+        ],
+      },
+    ],
+    presets: [
+      {
+        id: "A",
+        label: "scores = [72, 45, 50, 38], mark = 50",
+        program: "count-passes",
+        setup: "scores = [72, 45, 50, 38]\nmark = 50",
+        lines: "all",
+        steps: [
+          {
+            line: 1,
+            caption: "Start the count at 0, the answer when no score passes.",
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "scores",
+                    cells: [72, 45, 50, 38],
+                    pointers: [
+                      {
+                        name: "s",
+                        index: null,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "mark",
+                        value: 50,
+                      },
+                      {
+                        name: "count",
+                        value: 0,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 2,
+            caption: "Take 72.",
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "scores",
+                    cells: [72, 45, 50, 38],
+                    pointers: [
+                      {
+                        name: "s",
+                        index: 0,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "mark",
+                        value: 50,
+                      },
+                      {
+                        name: "s",
+                        value: 72,
+                      },
+                      {
+                        name: "count",
+                        value: 0,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 3,
+            caption: "72 is at least 50.",
+            result: {
+              expr: "s >= mark",
+              value: true,
+            },
+            ask: {
+              kind: "choice",
+              prompt: "Is `s >= mark` True or False?",
+              options: ["True", "False"],
+              answer: "True",
+              check: {
+                expr: "s >= mark",
+                expected: "True",
+              },
+            },
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "scores",
+                    cells: [72, 45, 50, 38],
+                    pointers: [
+                      {
+                        name: "s",
+                        index: 0,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "mark",
+                        value: 50,
+                      },
+                      {
+                        name: "s",
+                        value: 72,
+                      },
+                      {
+                        name: "count",
+                        value: 0,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 4,
+            caption: "Add one: `count` is 1.",
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "scores",
+                    cells: [72, 45, 50, 38],
+                    pointers: [
+                      {
+                        name: "s",
+                        index: 0,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "mark",
+                        value: 50,
+                      },
+                      {
+                        name: "s",
+                        value: 72,
+                      },
+                      {
+                        name: "count",
+                        value: 1,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 2,
+            caption: "Take 45.",
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "scores",
+                    cells: [72, 45, 50, 38],
+                    pointers: [
+                      {
+                        name: "s",
+                        index: 1,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "mark",
+                        value: 50,
+                      },
+                      {
+                        name: "s",
+                        value: 45,
+                      },
+                      {
+                        name: "count",
+                        value: 1,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 3,
+            caption: "45 is below 50, so skip the add.",
+            result: {
+              expr: "s >= mark",
+              value: false,
+            },
+            ask: {
+              kind: "choice",
+              prompt: "Which line runs next?",
+              options: ["2", "4"],
+              answer: "2",
+              check: {
+                expr: "next_line",
+                expected: "2",
+              },
+            },
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "scores",
+                    cells: [72, 45, 50, 38],
+                    pointers: [
+                      {
+                        name: "s",
+                        index: 1,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "mark",
+                        value: 50,
+                      },
+                      {
+                        name: "s",
+                        value: 45,
+                      },
+                      {
+                        name: "count",
+                        value: 1,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 2,
+            caption: "Take 50.",
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "scores",
+                    cells: [72, 45, 50, 38],
+                    pointers: [
+                      {
+                        name: "s",
+                        index: 2,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "mark",
+                        value: 50,
+                      },
+                      {
+                        name: "s",
+                        value: 50,
+                      },
+                      {
+                        name: "count",
+                        value: 1,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 3,
+            caption: "50 is at least 50: `>=` includes the mark itself.",
+            result: {
+              expr: "s >= mark",
+              value: true,
+            },
+            ask: {
+              kind: "choice",
+              prompt: "Is `s >= mark` True or False?",
+              options: ["True", "False"],
+              answer: "True",
+              check: {
+                expr: "s >= mark",
+                expected: "True",
+              },
+            },
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "scores",
+                    cells: [72, 45, 50, 38],
+                    pointers: [
+                      {
+                        name: "s",
+                        index: 2,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "mark",
+                        value: 50,
+                      },
+                      {
+                        name: "s",
+                        value: 50,
+                      },
+                      {
+                        name: "count",
+                        value: 1,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 4,
+            caption: "Add one: `count` is 2.",
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "scores",
+                    cells: [72, 45, 50, 38],
+                    pointers: [
+                      {
+                        name: "s",
+                        index: 2,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "mark",
+                        value: 50,
+                      },
+                      {
+                        name: "s",
+                        value: 50,
+                      },
+                      {
+                        name: "count",
+                        value: 2,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 2,
+            caption: "Take 38.",
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "scores",
+                    cells: [72, 45, 50, 38],
+                    pointers: [
+                      {
+                        name: "s",
+                        index: 3,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "mark",
+                        value: 50,
+                      },
+                      {
+                        name: "s",
+                        value: 38,
+                      },
+                      {
+                        name: "count",
+                        value: 2,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 3,
+            caption: "38 is below 50, so skip the add.",
+            result: {
+              expr: "s >= mark",
+              value: false,
+            },
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "scores",
+                    cells: [72, 45, 50, 38],
+                    pointers: [
+                      {
+                        name: "s",
+                        index: 3,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "mark",
+                        value: 50,
+                      },
+                      {
+                        name: "s",
+                        value: 38,
+                      },
+                      {
+                        name: "count",
+                        value: 2,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 2,
+            caption: "No scores are left, so the loop ends. `s` keeps its last value.",
+            ask: {
+              kind: "value",
+              prompt: "What is `s` now?",
+              answer: "38",
+              check: {
+                expr: "s",
+                expected: "38",
+              },
+            },
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "scores",
+                    cells: [72, 45, 50, 38],
+                    pointers: [
+                      {
+                        name: "s",
+                        index: null,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "mark",
+                        value: 50,
+                      },
+                      {
+                        name: "s",
+                        value: 38,
+                      },
+                      {
+                        name: "count",
+                        value: 2,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 5,
+            caption: "Use the accumulator after the loop: print 2.",
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "scores",
+                    cells: [72, 45, 50, 38],
+                    pointers: [
+                      {
+                        name: "s",
+                        index: null,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "mark",
+                        value: 50,
+                      },
+                      {
+                        name: "s",
+                        value: 38,
+                      },
+                      {
+                        name: "count",
+                        value: 2,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: "B",
+        label: "scores = [], mark = 50",
+        program: "count-passes",
+        setup: "scores = []\nmark = 50",
+        lines: "all",
+        steps: [
+          {
+            line: 1,
+            caption: "Start the count at 0.",
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "scores",
+                    cells: [],
+                    pointers: [
+                      {
+                        name: "s",
+                        index: null,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "mark",
+                        value: 50,
+                      },
+                      {
+                        name: "count",
+                        value: 0,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 2,
+            caption: "The list is empty, so the loop body never runs.",
+            ask: {
+              kind: "choice",
+              prompt: "Which line runs next?",
+              options: ["3", "5"],
+              answer: "5",
+              check: {
+                expr: "next_line",
+                expected: "5",
+              },
+            },
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "scores",
+                    cells: [],
+                    pointers: [
+                      {
+                        name: "s",
+                        index: null,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "mark",
+                        value: 50,
+                      },
+                      {
+                        name: "count",
+                        value: 0,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 5,
+            caption: "Print 0: the start value is the answer for an empty input.",
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "scores",
+                    cells: [],
+                    pointers: [
+                      {
+                        name: "s",
+                        index: null,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "mark",
+                        value: 50,
+                      },
+                      {
+                        name: "count",
+                        value: 0,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: "C",
+        label: "nums = [4, 2, -1, 5]",
+        program: "total-until-negative",
+        setup: "nums = [4, 2, -1, 5]",
+        lines: "all",
+        steps: [
+          {
+            line: 1,
+            caption: "Start the total at 0.",
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "nums",
+                    cells: [4, 2, -1, 5],
+                    pointers: [
+                      {
+                        name: "i",
+                        index: null,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "total",
+                        value: 0,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 2,
+            caption:
+              "Start the index at 0. `nums[i]` is the item at position `i`, counting from 0.",
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "nums",
+                    cells: [4, 2, -1, 5],
+                    pointers: [
+                      {
+                        name: "i",
+                        index: 0,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "i",
+                        value: 0,
+                      },
+                      {
+                        name: "total",
+                        value: 0,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 3,
+            caption: "`nums[0]` is 4, not negative, so enter the loop.",
+            result: {
+              expr: "i < len(nums) and nums[i] >= 0",
+              value: true,
+            },
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "nums",
+                    cells: [4, 2, -1, 5],
+                    pointers: [
+                      {
+                        name: "i",
+                        index: 0,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "i",
+                        value: 0,
+                      },
+                      {
+                        name: "total",
+                        value: 0,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 4,
+            caption: "Add 4: `total` is 4.",
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "nums",
+                    cells: [4, 2, -1, 5],
+                    pointers: [
+                      {
+                        name: "i",
+                        index: 0,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "i",
+                        value: 0,
+                      },
+                      {
+                        name: "total",
+                        value: 4,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 5,
+            caption: "Move the index on to 1. Without this line the loop would never end.",
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "nums",
+                    cells: [4, 2, -1, 5],
+                    pointers: [
+                      {
+                        name: "i",
+                        index: 1,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "i",
+                        value: 1,
+                      },
+                      {
+                        name: "total",
+                        value: 4,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 3,
+            caption: "`nums[1]` is 2, so go round again.",
+            result: {
+              expr: "i < len(nums) and nums[i] >= 0",
+              value: true,
+            },
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "nums",
+                    cells: [4, 2, -1, 5],
+                    pointers: [
+                      {
+                        name: "i",
+                        index: 1,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "i",
+                        value: 1,
+                      },
+                      {
+                        name: "total",
+                        value: 4,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 4,
+            caption: "Add 2: `total` is 6.",
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "nums",
+                    cells: [4, 2, -1, 5],
+                    pointers: [
+                      {
+                        name: "i",
+                        index: 1,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "i",
+                        value: 1,
+                      },
+                      {
+                        name: "total",
+                        value: 6,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 5,
+            caption: "Move the index on to 2.",
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "nums",
+                    cells: [4, 2, -1, 5],
+                    pointers: [
+                      {
+                        name: "i",
+                        index: 2,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "i",
+                        value: 2,
+                      },
+                      {
+                        name: "total",
+                        value: 6,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 3,
+            caption:
+              "`nums[2]` is -1, so the condition is False and the loop stops. The 5 is never read.",
+            result: {
+              expr: "i < len(nums) and nums[i] >= 0",
+              value: false,
+            },
+            ask: {
+              kind: "choice",
+              prompt: "Does the loop run again?",
+              options: ["Yes", "No"],
+              answer: "No",
+              check: {
+                expr: "nums[i] >= 0",
+                expected: "False",
+              },
+            },
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "nums",
+                    cells: [4, 2, -1, 5],
+                    pointers: [
+                      {
+                        name: "i",
+                        index: 2,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "i",
+                        value: 2,
+                      },
+                      {
+                        name: "total",
+                        value: 6,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+          {
+            line: 6,
+            caption: "Print the total of the readings before the first negative, 6.",
+            views: [
+              {
+                type: "sequence",
+                arrays: [
+                  {
+                    name: "nums",
+                    cells: [4, 2, -1, 5],
+                    pointers: [
+                      {
+                        name: "i",
+                        index: 2,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "frames",
+                frames: [
+                  {
+                    name: "global",
+                    vars: [
+                      {
+                        name: "i",
+                        value: 2,
+                      },
+                      {
+                        name: "total",
+                        value: 6,
+                      },
+                    ],
+                  },
+                ],
+                objects: [],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+
+  problems: [],
+
+  exercises: [
+    {
+      id: "count-evens",
+      kind: "code",
+      title: "count_evens(nums)",
+      subskills: ["accumulator"],
+      statement: [
+        "A raffle gives a prize to every even ticket number drawn.",
+        "Write the body of `count_evens(nums)`, which returns how many numbers in `nums` are even. Write the counting yourself: do not use `len` or `sum`.",
+      ],
+      starter: py`
+        def count_evens(nums):
+            pass
+      `,
+      forbidden: ["len", "sum"],
+      tests: [
+        { call: "count_evens([1, 2, 3, 4, 6])", expected: "3" },
+        { call: "count_evens([])", expected: "0" },
+        { call: "count_evens([1, 3, 5])", expected: "0" },
+        { call: "count_evens([-2, 0, 7])", expected: "2" },
+        { call: "count_evens([2, 4, 5])", expected: "2" },
+      ],
+      reference: py`
+        def count_evens(nums):
+            count = 0
+            for x in nums:
+                if x % 2 == 0:
+                    count += 1
+            return count
+      `,
+      alsoAccepted: [
+        py`
+          def count_evens(nums):
+              count = 0
+              for x in nums:
+                  if x % 2 == 1:
+                      continue
+                  count = count + 1
+              return count
+        `,
+      ],
+      wrong: [
+        {
+          why: "Uses `//` where it needs `%`, so it tests whether half the number is 0 instead of whether the remainder is 0.",
+          code: py`
+            def count_evens(nums):
+                count = 0
+                for x in nums:
+                    if x // 2 == 0:
+                        count += 1
+                return count
+          `,
+        },
+        {
+          why: "Sets the count back to 0 inside the loop, so the answer is at most 1.",
+          code: py`
+            def count_evens(nums):
+                for x in nums:
+                    count = 0
+                    if x % 2 == 0:
+                        count += 1
+                return count
+          `,
+        },
+        {
+          why: "Uses `len`, which the task rules out: the point is to write the counter yourself.",
+          code: py`
+            def count_evens(nums):
+                return len([x for x in nums if x % 2 == 0])
+          `,
+        },
+      ],
+    },
+    {
+      id: "first-negative",
+      kind: "code",
+      title: "first_negative(nums)",
+      subskills: ["break-and-continue", "for-or-while"],
+      statement: [
+        'A freezer logs its temperature as a list of readings. The first reading below 0 is the one that matters. After it, the sensor sometimes writes the text `"ERR"` instead of a number.',
+        "Write the body of `first_negative(nums)`, which returns the first negative reading, or `None` when there is none. Stop reading as soon as you find it: the readings after it may not be numbers. A `return` inside the loop ends the function at once.",
+      ],
+      starter: py`
+        def first_negative(nums):
+            pass
+      `,
+      tests: [
+        { call: "first_negative([4, 2, -3, 5, -8])", expected: "-3" },
+        { call: "first_negative([1, 2])", expected: "None" },
+        { call: "first_negative([])", expected: "None" },
+        { call: "first_negative([-1])", expected: "-1" },
+        { call: "first_negative([0, 3])", expected: "None" },
+        { call: 'first_negative([5, 0, -2, "ERR"])', expected: "-2" },
+      ],
+      reference: py`
+        def first_negative(nums):
+            for x in nums:
+                if x < 0:
+                    return x
+            return None
+      `,
+      alsoAccepted: [
+        py`
+          def first_negative(nums):
+              found = None
+              for x in nums:
+                  if x < 0:
+                      found = x
+                      break
+              return found
+        `,
+        py`
+          def first_negative(nums):
+              i = 0
+              while i < len(nums) and nums[i] >= 0:
+                  i += 1
+              if i < len(nums):
+                  return nums[i]
+              return None
+        `,
+      ],
+      wrong: [
+        {
+          why: "Keeps going after a match, so a later negative overwrites the first, and the loop reaches the text that follows.",
+          code: py`
+            def first_negative(nums):
+                found = None
+                for x in nums:
+                    if x < 0:
+                        found = x
+                return found
+          `,
+        },
+        {
+          why: "Writes `x <= 0`, so a reading of exactly 0 counts as negative.",
+          code: py`
+            def first_negative(nums):
+                for x in nums:
+                    if x <= 0:
+                        return x
+                return None
+          `,
+        },
+        {
+          why: "Returns `None` from an `else` inside the loop, so only the first reading is ever checked.",
+          code: py`
+            def first_negative(nums):
+                for x in nums:
+                    if x < 0:
+                        return x
+                    else:
+                        return None
+          `,
+        },
+      ],
+    },
+    {
+      id: "multiplication-table",
+      kind: "code",
+      title: "multiplication_table(n)",
+      subskills: ["nested-loops", "range-values"],
+      statement: [
+        "A times-table poster has one row for each number from 1 to n, and each row holds that number times 1, 2 and so on up to n.",
+        "Write the body of `multiplication_table(n)` with two nested loops. It returns a list of rows, each row a list of ints. For `n = 0` it returns an empty list.",
+        "Start a list as `[]` and add a value to its end with `row.append(value)`; the table is a list that you append each finished row to.",
+      ],
+      starter: py`
+        def multiplication_table(n):
+            pass
+      `,
+      tests: [
+        { call: "multiplication_table(3)", expected: "[[1, 2, 3], [2, 4, 6], [3, 6, 9]]" },
+        { call: "multiplication_table(1)", expected: "[[1]]" },
+        { call: "multiplication_table(0)", expected: "[]" },
+        { call: "multiplication_table(5)[4]", expected: "[5, 10, 15, 20, 25]" },
+      ],
+      reference: py`
+        def multiplication_table(n):
+            table = []
+            for i in range(1, n + 1):
+                row = []
+                for j in range(1, n + 1):
+                    row.append(i * j)
+                table.append(row)
+            return table
+      `,
+      wrong: [
+        {
+          why: "Uses `range(n)`, so the table starts at 0 and stops one row and one column short of n.",
+          code: py`
+            def multiplication_table(n):
+                table = []
+                for i in range(n):
+                    row = []
+                    for j in range(n):
+                        row.append(i * j)
+                    table.append(row)
+                return table
+          `,
+        },
+        {
+          why: "Creates `row` once, before the outer loop, so every row of the table is the same list, which keeps growing.",
+          code: py`
+            def multiplication_table(n):
+                table = []
+                row = []
+                for i in range(1, n + 1):
+                    for j in range(1, n + 1):
+                        row.append(i * j)
+                    table.append(row)
+                return table
+          `,
+        },
+        {
+          why: "Appends the row inside the inner loop, so each row is added n times.",
+          code: py`
+            def multiplication_table(n):
+                table = []
+                for i in range(1, n + 1):
+                    row = []
+                    for j in range(1, n + 1):
+                        row.append(i * j)
+                        table.append(row)
+                return table
+          `,
+        },
+      ],
+    },
+  ],
+
+  defence: [
+    '"Why a `for` loop here and not a `while` loop?"',
+    '"What does your function return for an empty list, and which line decides that?"',
+    '"How many times does the loop body run for a list of n items, and can it stop sooner?"',
+    '"Where would a `break` change your answer, and where would a `continue`?"',
+  ],
+} satisfies SubconceptInput;

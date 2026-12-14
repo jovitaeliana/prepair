@@ -12,8 +12,11 @@
     "typecheck": "tsc -p tsconfig.node.json --noEmit --composite false && tsc -p tsconfig.web.json --noEmit --composite false && tsc -p tsconfig.e2e.json --noEmit --composite false",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "test:e2e": "bun run test:e2e:match && bun run test:e2e:app",
-    "test:e2e:match": "bun test e2e/recall-match.test.ts --timeout 900000",
+    "content:check": "bun scripts/content/check.ts",
+    "content:steps": "bun scripts/content/steps.ts",
+    "test:e2e": "bun run test:e2e:drills && bun run test:e2e:host && bun run test:e2e:app",
+    "test:e2e:drills": "bun test e2e/drills.test.ts --timeout 1800000",
+    "test:e2e:host": "bun test e2e/recall-match.test.ts e2e/assistant.test.ts --timeout 900000",
     "test:e2e:app": "electron-vite build && node --test --test-timeout=900000 e2e/app.e2e.mts"
   },
   "dependencies": {
@@ -21,8 +24,11 @@
     "@fontsource-variable/host-grotesk": "^5.3.1",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "convex": "^1.51.2",
+    "pyodide": "314.0.8",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

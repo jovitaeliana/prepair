@@ -1,0 +1,1346 @@
+// The drill pane of the subconcept page: every drill, exercise and question, played through the
+// drill engine. The engine serves each item's public view (no answers); the pane collects an
+// answer of the same kind, submits it, and shows the result inline: each part's mark, feedback
+// and recorded answer beside the part it marks, then what the content records (explanation,
+// reference solution). The attempt in progress lives in ../drill.ts.
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useState } from "react";
+import { replaceLine } from "../../../drill-host/edit";
+import type {
+  Answer,
+  AttemptResult,
+  FollowUpView,
+  ItemView,
+  Mark,
+  OutcomeAnswer,
+  PartResult,
+  PlayerError,
+  Program,
+  RunOutput,
+  TestResult,
+} from "../../../shared/ipc";
+import type { SubconceptItem } from "../../../shared/view-models";
+import { useClaudeStatus } from "../claude";
+import { useDrills } from "../data";
+import {
+  openFile,
+  programFiles,
+  type RunState,
+  retry,
+  run,
+  sessionKey,
+  setDraft,
+  setFile,
+  setOpen,
+  stopRun,
+  submit,
+  useDrillSession,
+} from "../drill";
+import { useAppShell } from "../shell";
+import { claudeStatusText } from "./Claude";
+import { Prose } from "./Prose";
+
+type View<K extends ItemView["kind"]> = Extract<ItemView, { kind: K }>;
+type Draft<K extends Answer["kind"]> = Extract<Answer, { kind: K }>;
+
+/** What each kind of item shows and takes, with the result once there is one. */
+interface KindProps<K extends ItemView["kind"] & Answer["kind"]> {
+  view: View<K>;
+  draft: Draft<K>;
+  set: (draft: Draft<K>) => void;
+  /** True while marking and while a result shows: the answer is what was marked. */
+  locked: boolean;
+  result: AttemptResult | null;
+}
+
+const MARK_LABEL: Record<Mark, string> = {
+  right: "Right",
+  partial: "Partly right",
+  wrong: "Wrong",
+  unmarked: "Not marked",
+};
+
+function partOf(result: AttemptResult | null, id: string): PartResult | undefined {
+  return result?.parts.find((p) => p.id === id);
+}
+
+/** Program output as a block. */
+function Output({ text }: { text: string }) {
+  if (text === "") return <span className="muted">Prints nothing</span>;
+  return <pre className="out num">{text.replace(/\n$/, "")}</pre>;
+}
+
+/** A recorded answer: output over several lines as a block, else text with `code` spans. */
+function Shown({ text }: { text: string }) {
+  return text.includes("\n") ? (
+    <Output text={text} />
+  ) : (
+    <span>
+      <Prose text={text} />
+    </span>
+  );
+}
+
+/** What a program does, as the content records it. */
+function OutcomeShown({ outcome }: { outcome: OutcomeAnswer }) {
+  if (outcome.kind === "prints") {
+    return (
+      <>
+        <span>Runs to the end, printing</span>
+        <Output text={outcome.stdout} />
+      </>
+    );
+  }
+  return (
+    <>
+      <span>
+        Raises <code>{outcome.exception}</code>
+        {outcome.stdout === "" ? ", printing nothing first" : " after printing"}
+      </span>
+      {outcome.stdout !== "" && <Output text={outcome.stdout} />}
+    </>
+  );
+}
+
+/**
+ * A part's mark, why, and the recorded answer when the player's was not right, with the value
+ * the engine compares when the answer is prose. An outcome part shows the recorded outcome from
+ * the reveal instead of the engine's one-line summary. `label` names the part when one input
+ * has two marks.
+ */
+function PartMark({
+  part,
+  expected,
+  label,
+}: {
+  part: PartResult | undefined;
+  expected?: OutcomeAnswer | undefined;
+  label?: string | undefined;
+}) {
+  if (!part) return null;
+  const wrong = part.mark !== "right";
+  return (
+    <div className="pmark" data-mark={part.mark}>
+      <b>
+        {label && `${label}: `}
+        {MARK_LABEL[part.mark]}
+      </b>
+      {part.feedback && (
+        <span>
+          <Prose text={part.feedback} />
+        </span>
+      )}
+      {wrong && expected ? (
+        <div className="rec">
+          <span className="muted">Answer</span>
+          <OutcomeShown outcome={expected} />
+        </div>
+      ) : (
+        wrong &&
+        part.recorded !== undefined && (
+          <div className="rec">
+            <span className="muted">Answer</span>
+            <Shown text={part.recorded} />
+            {part.recordedValue !== undefined && (
+              <span>
+                <span className="muted">As Python prints it </span>
+                <code>{part.recordedValue}</code>
+              </span>
+            )}
+          </div>
+        )
+      )}
+    </div>
+  );
+}
+
+/** A text box: one line, or several rows that grow with the text. */
+function TextIn({
+  value,
+  onChange,
+  disabled,
+  label,
+  mono = false,
+  lines = 1,
+  multiline = false,
+  code = false,
+  placeholder,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+  label: string;
+  mono?: boolean;
+  /** Rows to show at least; 1 is a single-line input unless `multiline`. */
+  lines?: number;
+  /** A text area even at one row, for text that may take several lines. */
+  multiline?: boolean;
+  /** Lines of code: the editor's keys (Tab indents), and long lines scroll instead of wrapping. */
+  code?: boolean;
+  placeholder?: string | undefined;
+}) {
+  const className = mono ? "tin num" : "tin";
+  if (lines === 1 && !multiline) {
+    return (
+      <input
+        className={className}
+        aria-label={label}
+        value={value}
+        disabled={disabled}
+        placeholder={placeholder}
+        spellCheck={false}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    );
+  }
+  return (
+    <textarea
+      className={className}
+      aria-label={label}
+      value={value}
+      disabled={disabled}
+      placeholder={placeholder}
+      spellCheck={!mono}
+      rows={Math.max(lines, value.split("\n").length)}
+      wrap={code ? "off" : undefined}
+      onKeyDown={code ? onCodeKey : undefined}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+}
+
+/** A program listing with line numbers, one figure per file. `changed` lines are marked. */
+function Listing({
+  program,
+  changed,
+}: {
+  program: Program;
+  changed?: { file: string; from: number; to: number };
+}) {
+  const files = programFiles(program);
+  return (
+    <>
+      {files.map((file) => (
+        <figure key={file.path} className="file">
+          {files.length > 1 && <figcaption className="num">{file.path}</figcaption>}
+          <pre className="listing num">
+            {file.code
+              .replace(/\n$/, "")
+              .split("\n")
+              .map((line, i) => {
+                const n = i + 1;
+                const hl = changed?.file === file.path && n >= changed.from && n <= changed.to;
+                return (
+                  // Lines never reorder; the line number is their identity.
+                  // biome-ignore lint/suspicious/noArrayIndexKey: fixed code listing
+                  <div key={i} className={hl ? "hl" : undefined}>
+                    <span className="ln">{n}</span>
+                    {line}
+                  </div>
+                );
+              })}
+          </pre>
+        </figure>
+      ))}
+    </>
+  );
+}
+
+/** The program with a follow-up's change applied, as the engine applies it (replaceLine). */
+function applyEdit(
+  program: Program,
+  edit: { file: string; line: number; replacement: string },
+): { program: Program; from: number; to: number } {
+  const files = programFiles(program).map((file) =>
+    file.path === edit.file
+      ? { ...file, code: replaceLine(file.code, edit.line, edit.replacement) ?? file.code }
+      : file,
+  );
+  const count = edit.replacement.replace(/\n+$/, "").split("\n").length;
+  return {
+    program: typeof program === "string" ? (files[0]?.code ?? "") : files,
+    from: edit.line,
+    to: edit.line + count - 1,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Trace
+
+const CHECKPOINT_INPUT = {
+  output: { lines: 3, mono: true, label: "Output", placeholder: "Empty if it prints nothing" },
+  value: { lines: 1, mono: true, label: "Value", placeholder: "As Python prints it" },
+  count: { lines: 1, mono: true, label: "Count", placeholder: "A whole number" },
+  exception: { lines: 1, mono: true, label: "Exception", placeholder: "Exception name" },
+  "exception-line": {
+    lines: 1,
+    mono: true,
+    label: "Exception and line",
+    placeholder: "Exception name, line number",
+  },
+  text: { lines: 3, mono: false, label: "Answer", placeholder: undefined },
+} as const;
+
+function Trace({ view, draft, set, locked, result }: KindProps<"trace">) {
+  return (
+    <>
+      <Listing program={view.program} />
+      <ol className="parts">
+        {view.checkpoints.map((checkpoint, i) => {
+          const input = CHECKPOINT_INPUT[checkpoint.input];
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
+            <li key={i} className="part" data-part={`checkpoint-${i + 1}`}>
+              <p>
+                <Prose text={checkpoint.question} />
+              </p>
+              <TextIn
+                label={`${input.label} ${i + 1}`}
+                value={draft.checkpoints[i] ?? ""}
+                disabled={locked}
+                mono={input.mono}
+                lines={input.lines}
+                placeholder={input.placeholder}
+                onChange={(value) =>
+                  set({
+                    ...draft,
+                    checkpoints: draft.checkpoints.map((c, j) => (j === i ? value : c)),
+                  })
+                }
+              />
+              <PartMark part={partOf(result, `checkpoint-${i + 1}`)} />
+            </li>
+          );
+        })}
+      </ol>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Predict
+
+/**
+ * Follow-ups that ask about part of the output ("what is printed last?"). The engine marks the
+ * whole output, so the box says so.
+ */
+const ASKS_PART = /\b(last line|printed last|first line|does line \d+ print|before the error)\b/i;
+
+/** What a program does: prints, or raises after printing. Null is not answered yet. */
+function OutcomeIn({
+  value,
+  onChange,
+  disabled,
+  name,
+  partial,
+}: {
+  value: OutcomeAnswer | null;
+  onChange: (value: OutcomeAnswer) => void;
+  disabled: boolean;
+  /** Unique per pane, for the radio group and the labels. */
+  name: string;
+  /** The question asks about part of the output. */
+  partial: boolean;
+}) {
+  const kind = value?.kind ?? null;
+  const stdout = value?.stdout ?? "";
+  const exception = value?.kind === "raises" ? value.exception : "";
+  const to = (next: "prints" | "raises", out: string, exc: string): OutcomeAnswer =>
+    next === "prints"
+      ? { kind: "prints", stdout: out }
+      : { kind: "raises", exception: exc, stdout: out };
+  return (
+    <div className="outcome">
+      <div className="choose" role="radiogroup" aria-label={`${name}: what happens`}>
+        {(["prints", "raises"] as const).map((k) => (
+          <label key={k}>
+            <input
+              type="radio"
+              name={name}
+              checked={kind === k}
+              disabled={disabled}
+              onChange={() => onChange(to(k, stdout, exception))}
+            />
+            {k === "prints" ? "Runs to the end" : "Raises an exception"}
+          </label>
+        ))}
+      </div>
+      {kind === "raises" && (
+        <TextIn
+          label={`${name}: exception`}
+          value={exception}
+          disabled={disabled}
+          mono
+          placeholder="Exception type"
+          onChange={(exc) => onChange(to("raises", stdout, exc))}
+        />
+      )}
+      <span className="sub">
+        {kind === "raises" ? "Whole output before the error" : "Whole output"}
+        {partial && ", every line, not only the one asked about"}
+      </span>
+      <TextIn
+        label={`${name}: output`}
+        value={stdout}
+        disabled={disabled}
+        mono
+        lines={3}
+        placeholder="Empty if it prints nothing"
+        onChange={(out) => onChange(to(kind ?? "prints", out, exception))}
+      />
+    </div>
+  );
+}
+
+/** What the player's own edit made the program do. */
+function EditRun({ out }: { out: RunOutput }) {
+  return (
+    <div className="runout">
+      <span className="muted">Your change</span>
+      <RunResult out={out} />
+    </div>
+  );
+}
+
+function FollowUp({
+  view,
+  followUp,
+  index,
+  draft,
+  set,
+  locked,
+  result,
+}: KindProps<"predict"> & { followUp: FollowUpView; index: number }) {
+  const value = draft.followUps[index] ?? null;
+  const put = (next: Draft<"predict">["followUps"][number]) =>
+    set({ ...draft, followUps: draft.followUps.map((f, j) => (j === index ? next : f)) });
+  const name = `Follow-up ${index + 1}`;
+  const files = programFiles(view.program);
+  const ran = result?.followUpRuns?.[index] ?? null;
+  const edit = value?.kind === "edit" ? value : { kind: "edit" as const, line: 0, replacement: "" };
+  const lineText = (file: string | undefined, line: number) =>
+    (files.find((f) => f.path === (file ?? "main.py"))?.code.split("\n") ?? [])[line - 1];
+  // Choosing a line fills the box with it, to change rather than retype; a box the player has
+  // already changed is kept.
+  const pick = (file: string | undefined, line: number) => {
+    const untouched =
+      edit.replacement === "" || edit.replacement === lineText(edit.file, edit.line);
+    const next = line > 0 ? lineText(file, line) : undefined;
+    put({
+      ...edit,
+      ...(file !== undefined ? { file } : {}),
+      line,
+      replacement: untouched ? (next ?? "") : edit.replacement,
+    });
+  };
+  return (
+    <li className="part" data-part={`follow-up-${index + 1}`}>
+      <p>
+        <Prose text={followUp.question} />
+      </p>
+      {followUp.asks === "outcome" ? (
+        <>
+          <details className="changed">
+            <summary>Changed program</summary>
+            <ChangedListing program={view.program} edit={followUp.edit} />
+          </details>
+          <OutcomeIn
+            name={name}
+            value={value?.kind === "edit" ? null : value}
+            disabled={locked}
+            partial={ASKS_PART.test(followUp.question)}
+            onChange={put}
+          />
+        </>
+      ) : (
+        <div className="edit">
+          {files.length > 1 && (
+            <select
+              aria-label={`${name}: file`}
+              disabled={locked}
+              value={edit.file ?? "main.py"}
+              onChange={(e) => pick(e.target.value, edit.line)}
+            >
+              {files.map((f) => (
+                <option key={f.path}>{f.path}</option>
+              ))}
+            </select>
+          )}
+          <label className="lineno">
+            Line
+            <input
+              className="tin num"
+              aria-label={`${name}: line`}
+              inputMode="numeric"
+              disabled={locked}
+              value={edit.line > 0 ? String(edit.line) : ""}
+              onChange={(e) => {
+                const line = Number.parseInt(e.target.value, 10);
+                pick(edit.file, Number.isFinite(line) && line > 0 ? line : 0);
+              }}
+            />
+          </label>
+          <span className="sub">becomes</span>
+          <TextIn
+            label={`${name}: new line`}
+            value={edit.replacement}
+            disabled={locked}
+            mono
+            multiline
+            code
+            onChange={(replacement) => put({ ...edit, replacement })}
+          />
+        </div>
+      )}
+      <PartMark
+        part={partOf(result, `follow-up-${index + 1}`)}
+        expected={
+          followUp.asks === "outcome" && result?.reveal.kind === "predict"
+            ? result.reveal.followUps[index]?.expected
+            : undefined
+        }
+      />
+      {ran && <EditRun out={ran} />}
+    </li>
+  );
+}
+
+function ChangedListing({
+  program,
+  edit,
+}: {
+  program: Program;
+  edit: { file: string; line: number; replacement: string };
+}) {
+  const changed = applyEdit(program, edit);
+  return (
+    <Listing
+      program={changed.program}
+      changed={{ file: edit.file, from: changed.from, to: changed.to }}
+    />
+  );
+}
+
+function Predict(props: KindProps<"predict">) {
+  const { view, draft, set, locked, result } = props;
+  const reveal = result?.reveal.kind === "predict" ? result.reveal : null;
+  return (
+    <>
+      <Listing program={view.program} />
+      <ol className="parts">
+        <li className="part" data-part="outcome">
+          <p>What happens when it runs?</p>
+          <OutcomeIn
+            name="Outcome"
+            value={draft.outcome}
+            disabled={locked}
+            partial={false}
+            onChange={(outcome) => set({ ...draft, outcome })}
+          />
+          <PartMark part={partOf(result, "outcome")} expected={reveal?.expected} />
+          {reveal && reveal.explanation.length > 0 && (
+            <div className="why">
+              {reveal.explanation.map((p, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
+                <p key={i}>
+                  <Prose text={p} />
+                </p>
+              ))}
+            </div>
+          )}
+        </li>
+        {view.followUps.map((followUp, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
+          <FollowUp key={i} {...props} followUp={followUp} index={i} />
+        ))}
+      </ol>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Code
+
+const INDENT = "    ";
+
+/**
+ * A code box: Tab indents the line or the selected lines, Shift Tab dedents, Enter keeps the
+ * indentation (one more after a colon), Backspace in the indentation removes one level, Escape
+ * leaves the box. Edits go through insertText and delete, so undo works.
+ */
+function onCodeKey(e: KeyboardEvent<HTMLTextAreaElement>): void {
+  const box = e.currentTarget;
+  const { value, selectionStart: start, selectionEnd: end } = box;
+  const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+  if (e.key === "Escape") {
+    box.blur();
+    return;
+  }
+  if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    const line = value.slice(lineStart, start);
+    const indent = /^\s*/.exec(line)?.[0] ?? "";
+    document.execCommand("insertText", false, `\n${indent}${/:\s*$/.test(line) ? INDENT : ""}`);
+    return;
+  }
+  if (e.key === "Backspace" && start === end && !e.metaKey && !e.altKey && !e.ctrlKey) {
+    const before = value.slice(lineStart, start);
+    if (before === "" || /[^ ]/.test(before)) return;
+    e.preventDefault();
+    box.setSelectionRange(start - (before.length % 4 || 4), start);
+    document.execCommand("delete");
+    return;
+  }
+  if (e.key !== "Tab") return;
+  e.preventDefault();
+  if (start === end && !e.shiftKey) {
+    const column = start - lineStart;
+    document.execCommand("insertText", false, " ".repeat(4 - (column % 4)));
+    return;
+  }
+  // Indent or dedent every line the selection touches.
+  const blockEnd = value.indexOf("\n", end - (end > start && value[end - 1] === "\n" ? 1 : 0));
+  const stop = blockEnd === -1 ? value.length : blockEnd;
+  const lines = value.slice(lineStart, stop).split("\n");
+  const changed = lines.map((l) =>
+    e.shiftKey ? l.replace(/^ {1,4}/, "") : l === "" ? l : INDENT + l,
+  );
+  box.setSelectionRange(lineStart, stop);
+  document.execCommand("insertText", false, changed.join("\n"));
+  const first = (changed[0]?.length ?? 0) - (lines[0]?.length ?? 0);
+  box.setSelectionRange(
+    Math.max(lineStart, start + first),
+    stop + changed.join("\n").length - lines.join("\n").length,
+  );
+}
+
+function Editor({
+  code,
+  onChange,
+  disabled,
+  label,
+}: {
+  code: string;
+  onChange: (code: string) => void;
+  disabled: boolean;
+  label: string;
+}) {
+  const lines = code.split("\n").length;
+  return (
+    <div className="editor num">
+      <pre className="gutter" aria-hidden>
+        {Array.from({ length: lines }, (_, i) => i + 1).join("\n")}
+      </pre>
+      <textarea
+        aria-label={label}
+        value={code}
+        disabled={disabled}
+        rows={Math.max(lines + 1, 6)}
+        wrap="off"
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        onKeyDown={onCodeKey}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </div>
+  );
+}
+
+function errorText(error: PlayerError): string {
+  return error.traceback || `${error.type}: ${error.message}`;
+}
+
+/** A run's output: what it printed, the error and why it stopped. */
+function RunResult({ out }: { out: RunOutput & { cancelled?: boolean } }) {
+  return (
+    <>
+      {out.stdout !== "" && <pre className="out num">{out.stdout.replace(/\n$/, "")}</pre>}
+      {out.stdoutTruncated && <span className="warn">Output past 64 KiB was dropped.</span>}
+      {out.stderr !== "" && <pre className="out err num">{out.stderr.replace(/\n$/, "")}</pre>}
+      {out.error && <pre className="out err num">{errorText(out.error)}</pre>}
+      {out.cancelled ? (
+        <span className="warn">Stopped.</span>
+      ) : out.timedOut ? (
+        <span className="warn">Stopped at the time limit.</span>
+      ) : out.crashed ? (
+        <span className="minus">Python crashed: {out.crashed}</span>
+      ) : out.stdout === "" && !out.error && out.stderr === "" ? (
+        <span className="muted">Printed nothing.</span>
+      ) : null}
+    </>
+  );
+}
+
+function ScratchRun({ run: state }: { run: RunState }) {
+  return (
+    <div className="runout" data-testid="run-output">
+      <span className="muted">
+        Run
+        {state.state === "done" && !state.out.cancelled && (
+          <span className="num"> {Math.round(state.out.durationMs)} ms</span>
+        )}
+      </span>
+      {state.state === "running" && <span>Running</span>}
+      {state.state === "failed" && <span className="minus">{state.error}</span>}
+      {state.state === "done" && <RunResult out={state.out} />}
+    </div>
+  );
+}
+
+const TEST_LABEL: Record<TestResult["outcome"], string> = {
+  passed: "Passed",
+  wrong: "Wrong value",
+  error: "Error",
+  "no-exception": "No exception",
+  timeout: "Timed out",
+  crashed: "Crashed",
+  skipped: "Not run",
+};
+
+/** Each hidden test's outcome; code that does not compile shows its error once instead. */
+function Tests({ result }: { result: AttemptResult }) {
+  const code = result.code;
+  if (!code) return null;
+  if (code.syntaxError) {
+    return (
+      <div className="tests">
+        <pre className="out err num" data-testid="syntax-error">
+          {errorText(code.syntaxError)}
+        </pre>
+        <p className="minus">
+          {code.tests.length === 1
+            ? "The test did not run"
+            : `None of the ${code.tests.length} tests ran`}
+          : the code does not compile.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="tests">
+      {code.forbidden.length > 0 && (
+        <p className="minus">Uses {code.forbidden.join(", ")}, which the task forbids.</p>
+      )}
+      <ol>
+        {code.tests.map((test) => (
+          <li
+            key={test.index}
+            data-part={`test-${test.index + 1}`}
+            data-mark={partOf(result, `test-${test.index + 1}`)?.mark}
+          >
+            <div className="thead">
+              <b>Test {test.index + 1}</b>
+              <span className="verdict">{TEST_LABEL[test.outcome]}</span>
+              {test.outcome !== "passed" && <span className="sub">{test.detail}</span>}
+              <span className="sub num end">{Math.round(test.durationMs)} ms</span>
+            </div>
+            {test.stdout !== "" && <pre className="out num">{test.stdout.replace(/\n$/, "")}</pre>}
+            {test.error && <pre className="out err num">{errorText(test.error)}</pre>}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+function Code({
+  view,
+  draft,
+  set,
+  locked,
+  result,
+  open,
+  onOpen,
+}: KindProps<"code"> & { open: string; onOpen: (path: string) => void }) {
+  const files = programFiles(draft.program);
+  const tab = Math.max(
+    0,
+    files.findIndex((f) => f.path === open),
+  );
+  const file = files[tab];
+  const reveal = result?.reveal.kind === "code" ? result.reveal : null;
+  const scratch =
+    typeof view.starter !== "string" && !view.starter.some((f) => f.path === "main.py");
+  const put = (code: string) =>
+    set({
+      ...draft,
+      program:
+        typeof draft.program === "string"
+          ? code
+          : files.map((f, i) => (i === tab ? { ...f, code } : f)),
+    });
+  return (
+    <>
+      {view.forbidden.length > 0 && (
+        <p className="sub">
+          Not allowed:{" "}
+          {view.forbidden.map((word, i) => (
+            <span key={word}>
+              {i > 0 && ", "}
+              <code>{word}</code>
+            </span>
+          ))}
+        </p>
+      )}
+      {files.length > 1 && (
+        <div className="ftabs" role="tablist" aria-label="Files">
+          {files.map((f, i) => (
+            <button
+              key={f.path}
+              type="button"
+              role="tab"
+              className="num"
+              aria-selected={i === tab}
+              onClick={() => onOpen(f.path)}
+            >
+              {f.path}
+              {scratch && f.path === "main.py" && <span className="muted"> scratch, Run only</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      {file && (
+        <Editor
+          key={file.path}
+          label={files.length > 1 ? `Code, ${file.path}` : "Code"}
+          code={file.code}
+          disabled={locked}
+          onChange={put}
+        />
+      )}
+      {result && <Tests result={result} />}
+      {reveal && (
+        <details className="changed">
+          <summary>Reference solution</summary>
+          <Listing program={reveal.reference} />
+        </details>
+      )}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Trigger, table, multiple choice, form and written
+
+/**
+ * Trigger options as a native picker shows them: without code backticks, and without the
+ * curriculum code ("(DSA-B1.3)") unless two options would then read the same.
+ */
+function optionLabels(options: readonly string[]): Map<string, string> {
+  const plain = (o: string) => o.replaceAll("`", "");
+  const bare = (o: string) => plain(o).replace(/\s*\((?:DSA|SD)-[A-Z0-9.]+\)$/, "");
+  const counts = new Map<string, number>();
+  for (const o of options) counts.set(bare(o), (counts.get(bare(o)) ?? 0) + 1);
+  return new Map(options.map((o) => [o, counts.get(bare(o)) === 1 ? bare(o) : plain(o)]));
+}
+
+function Trigger({ view, draft, set, locked, result }: KindProps<"trigger">) {
+  const labels = optionLabels(view.options);
+  const reveal = result?.reveal.kind === "trigger" ? result.reveal : null;
+  const put = (i: number, change: Partial<{ choice: string; words: string }>) =>
+    set({
+      ...draft,
+      statements: draft.statements.map((s, j) => (j === i ? { ...s, ...change } : s)),
+    });
+  return (
+    <ol className="parts">
+      {view.statements.map((statement, i) => {
+        const given = draft.statements[i] ?? { choice: "", words: "" };
+        const wordsPart = partOf(result, `statement-${i + 1}.words`);
+        // The deciding words' recorded answer is often the explanation itself: show it once.
+        const why = reveal?.statements[i]?.why;
+        const showWhy =
+          why && !(wordsPart && wordsPart.mark !== "right" && wordsPart.recorded === why);
+        return (
+          // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
+          <li key={i} className="part" data-part={`statement-${i + 1}`}>
+            <p>
+              <Prose text={statement} />
+            </p>
+            <div className="pickrow">
+              <select
+                aria-label={`Statement ${i + 1}: pattern`}
+                value={given.choice}
+                disabled={locked}
+                onChange={(e) => put(i, { choice: e.target.value })}
+              >
+                <option value="">Choose</option>
+                {view.options.map((option) => (
+                  <option key={option} value={option}>
+                    {labels.get(option)}
+                  </option>
+                ))}
+              </select>
+              {view.words && (
+                <TextIn
+                  label={`Statement ${i + 1}: deciding words`}
+                  value={given.words}
+                  disabled={locked}
+                  placeholder="The words that decide it"
+                  onChange={(words) => put(i, { words })}
+                />
+              )}
+            </div>
+            <PartMark
+              part={partOf(result, `statement-${i + 1}.choice`)}
+              label={view.words ? "Pattern" : undefined}
+            />
+            {view.words && <PartMark part={wordsPart} label="Words" />}
+            {showWhy && (
+              <p className="why">
+                <Prose text={why} />
+              </p>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** Width an answer column needs beside the row prompts before the table stacks its rows. */
+const COLUMN_PX = 150;
+const PROMPT_PX = 160;
+
+/** True while the element is narrower than `px`. */
+function useNarrower(px: number): [boolean, (el: HTMLElement | null) => void] {
+  const [narrow, setNarrow] = useState(false);
+  const ref = useCallback(
+    (el: HTMLElement | null) => {
+      if (!el) return;
+      const observer = new ResizeObserver(([entry]) => {
+        if (entry) setNarrow(entry.contentRect.width < px);
+      });
+      observer.observe(el);
+      return () => observer.disconnect();
+    },
+    [px],
+  );
+  return [narrow, ref];
+}
+
+function Table({ view, draft, set, locked, result }: KindProps<"table">) {
+  const reveal = result?.reveal.kind === "table" ? result.reveal : null;
+  const [stacked, measure] = useNarrower(PROMPT_PX + COLUMN_PX * view.columns.length);
+  const put = (r: number, column: string, value: string) =>
+    set({
+      ...draft,
+      rows: draft.rows.map((row, j) => (j === r ? { ...row, [column]: value } : row)),
+    });
+  return (
+    <>
+      <div className="atable" ref={measure} data-stacked={stacked ? "" : undefined}>
+        <table>
+          <thead>
+            <tr>
+              <th>{view.promptLabel}</th>
+              {view.columns.map((column) => (
+                <th key={column.id}>{column.label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {view.rows.map((prompt, r) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
+              <tr key={r}>
+                <td>
+                  <Prose text={prompt} />
+                </td>
+                {view.columns.map((column) => {
+                  const id = `row-${r + 1}.${column.id}`;
+                  const part = partOf(result, id);
+                  const value = draft.rows[r]?.[column.id] ?? "";
+                  const label = `Row ${r + 1}: ${column.label}`;
+                  return (
+                    <td key={column.id} data-part={id} data-mark={part?.mark}>
+                      <span className="clabel">{column.label}</span>
+                      {column.marking === "choice" ? (
+                        <select
+                          aria-label={label}
+                          value={value}
+                          disabled={locked}
+                          onChange={(e) => put(r, column.id, e.target.value)}
+                        >
+                          <option value="">Choose</option>
+                          {column.options.map((option) => (
+                            <option key={option}>{option}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <TextIn
+                          label={label}
+                          value={value}
+                          disabled={locked}
+                          lines={column.marking === "judged" ? 2 : 1}
+                          onChange={(v) => put(r, column.id, v)}
+                        />
+                      )}
+                      {part && part.mark !== "right" && <PartMark part={part} />}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {reveal && reveal.markingNotes.length > 0 && (
+        <ul className="why">
+          {reveal.markingNotes.map((note) => (
+            <li key={note}>
+              <Prose text={note} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function MultipleChoice({ view, draft, set, locked, result }: KindProps<"multipleChoice">) {
+  const reveal = result?.reveal.kind === "multipleChoice" ? result.reveal : null;
+  const mark = partOf(result, "choice");
+  const letter = (option: string) => String.fromCharCode(65 + view.options.indexOf(option));
+  return (
+    <div className="part" data-part="choice">
+      <div className="options" role="radiogroup" aria-label="Options">
+        {view.options.map((option, i) => (
+          <label
+            key={option}
+            data-chosen={draft.option === option ? "" : undefined}
+            data-correct={reveal?.correct === option ? "" : undefined}
+          >
+            <input
+              type="radio"
+              name="choice"
+              checked={draft.option === option}
+              disabled={locked}
+              onChange={() => set({ ...draft, option })}
+            />
+            <span className="letter num">{String.fromCharCode(65 + i)}</span>
+            <span>
+              <Prose text={option} />
+              {reveal?.correct === option && <b className="plus"> Right answer</b>}
+            </span>
+          </label>
+        ))}
+      </div>
+      {result && (
+        <div className="pmark" data-mark={mark?.mark}>
+          <b>{MARK_LABEL[mark?.mark ?? "unmarked"]}</b>
+          {mark?.feedback && (
+            <span>
+              <Prose text={mark.feedback} />
+            </span>
+          )}
+          {reveal?.wrongIdea && (
+            <span>
+              <span className="muted">Your pick assumes: </span>
+              <Prose text={reveal.wrongIdea} />
+            </span>
+          )}
+          {reveal && mark?.mark !== "right" && (
+            <div className="rec">
+              <span className="muted">Answer</span>
+              <span>
+                <span className="num">{letter(reveal.correct)}</span>{" "}
+                <Prose text={reveal.correct} />
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** What the judge looked for, and the design question's link, after submission. */
+function JudgeReveal({ result }: { result: AttemptResult | null }) {
+  const reveal = result?.reveal;
+  if (reveal?.kind !== "form" && reveal?.kind !== "written") return null;
+  return (
+    <>
+      {reveal.judgeLooksFor.length > 0 && (
+        <div className="why">
+          <span className="muted">A full answer covers</span>
+          <ul>
+            {reveal.judgeLooksFor.map((point) => (
+              <li key={point}>
+                <Prose text={point} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {reveal.kind === "form" && reveal.link && (
+        <a className="ln" href={reveal.link.url} target="_blank" rel="noreferrer">
+          {reveal.link.title}
+        </a>
+      )}
+    </>
+  );
+}
+
+function Form({ view, draft, set, locked, result }: KindProps<"form">) {
+  return (
+    <div className="part" data-part="response">
+      <div className="formfields">
+        {view.fields.map((field) => (
+          <div key={field.id} className="field-in" data-field={field.id}>
+            <b>{field.label}</b>
+            <span className="sub">
+              <Prose text={field.asks} />
+            </span>
+            <TextIn
+              label={field.label}
+              value={draft.fields[field.id] ?? ""}
+              disabled={locked}
+              lines={3}
+              onChange={(text) => set({ ...draft, fields: { ...draft.fields, [field.id]: text } })}
+            />
+          </div>
+        ))}
+      </div>
+      <PartMark part={partOf(result, "response")} />
+      <JudgeReveal result={result} />
+    </div>
+  );
+}
+
+function Written({ draft, set, locked, result }: KindProps<"written">) {
+  return (
+    <div className="part" data-part="response">
+      <TextIn
+        label="Answer"
+        value={draft.text}
+        disabled={locked}
+        lines={6}
+        onChange={(text) => set({ ...draft, text })}
+      />
+      <PartMark part={partOf(result, "response")} />
+      <JudgeReveal result={result} />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// The pane
+
+/** The item's inputs, by kind. The draft always has the view's kind: both come from one view. */
+function Body({
+  view,
+  draft,
+  set,
+  locked,
+  result,
+  open,
+  onOpen,
+}: {
+  view: ItemView;
+  draft: Answer;
+  set: (draft: Answer) => void;
+  locked: boolean;
+  result: AttemptResult | null;
+  /** A code item's open file. */
+  open: string;
+  onOpen: (path: string) => void;
+}): ReactNode {
+  const common = { set, locked, result };
+  if (view.kind === "trace" && draft.kind === "trace") {
+    return <Trace view={view} draft={draft} {...common} />;
+  }
+  if (view.kind === "predict" && draft.kind === "predict") {
+    return <Predict view={view} draft={draft} {...common} />;
+  }
+  if (view.kind === "code" && draft.kind === "code") {
+    return <Code view={view} draft={draft} {...common} open={open} onOpen={onOpen} />;
+  }
+  if (view.kind === "trigger" && draft.kind === "trigger") {
+    return <Trigger view={view} draft={draft} {...common} />;
+  }
+  if (view.kind === "table" && draft.kind === "table") {
+    return <Table view={view} draft={draft} {...common} />;
+  }
+  if (view.kind === "multipleChoice" && draft.kind === "multipleChoice") {
+    return <MultipleChoice view={view} draft={draft} {...common} />;
+  }
+  if (view.kind === "form" && draft.kind === "form") {
+    return <Form view={view} draft={draft} {...common} />;
+  }
+  if (view.kind === "written" && draft.kind === "written") {
+    return <Written view={view} draft={draft} {...common} />;
+  }
+  return null;
+}
+
+function score(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
+function Play({ subconceptId, view }: { subconceptId: string; view: ItemView }) {
+  const key = sessionKey(subconceptId, view.ref);
+  const session = useDrillSession(key, view);
+  useEffect(() => {
+    setOpen(key, true);
+    return () => setOpen(key, false);
+  }, [key]);
+  const claude = useClaudeStatus();
+  const { result, marking, error } = session;
+  const locked = marking || result !== null;
+  const running = session.run?.state === "running";
+  const file = openFile(session);
+  const multiFile = session.draft.kind === "code" && typeof session.draft.program !== "string";
+  // A judged item cannot be marked without Claude Code, and submitting would only reveal it.
+  const noJudge = view.judged && claude !== null && claude.state !== "ready";
+  return (
+    <div
+      className="drill"
+      data-kind={view.kind}
+      data-ref={`${view.ref.section}/${view.ref.id}`}
+      data-testid="drill"
+    >
+      {view.prompt.map((paragraph, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
+        <p key={i} className="prose">
+          <Prose text={paragraph} />
+        </p>
+      ))}
+      <Body
+        view={view}
+        draft={session.draft}
+        set={(draft) => setDraft(key, draft)}
+        locked={locked}
+        result={result}
+        open={file}
+        onOpen={(path) => setFile(key, path)}
+      />
+      <div className="dfoot" data-testid="drill-foot">
+        {view.kind === "code" &&
+          (running ? (
+            <button type="button" className="btn sm" onClick={stopRun}>
+              Stop
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => void run(key, subconceptId, view)}
+            >
+              {multiFile ? `Run ${file}` : "Run"}
+            </button>
+          ))}
+        {result ? (
+          <>
+            <span className="score" data-testid="drill-score" data-correct={result.correct}>
+              <b className="num">
+                {score(result.score.got)} / {result.score.of}
+              </b>
+              {result.correct ? (
+                <span className="plus">All right</span>
+              ) : !result.complete ? (
+                <span className="warn">Some parts could not be marked</span>
+              ) : null}
+            </span>
+            {!result.logged && (
+              <span className="warn">Not saved yet; it is saved with the next attempt.</span>
+            )}
+            <button type="button" className="btn sm" onClick={() => retry(key)}>
+              Try again
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="btn primary sm"
+              disabled={marking || noJudge}
+              onClick={() => void submit(key, subconceptId, view)}
+            >
+              Submit
+            </button>
+            {noJudge && !marking && (
+              <span className="warn" data-testid="needs-judge">
+                {claudeStatusText(claude)}. Submit needs it to mark this item.
+              </span>
+            )}
+          </>
+        )}
+        {marking && <span data-testid="marking">Marking</span>}
+        {error && (
+          <span className="minus" role="alert">
+            {error}
+          </span>
+        )}
+      </div>
+      {session.run && <ScratchRun run={session.run} />}
+    </div>
+  );
+}
+
+/**
+ * A drill, exercise or question: the Learn rows and links it builds on, then the item as the
+ * drill engine serves it, to play.
+ */
+export function DrillPane({
+  subconceptId,
+  item,
+  readFirst,
+}: {
+  subconceptId: string;
+  item: Extract<SubconceptItem, { kind: "drill" | "exercise" | "question" }>;
+  /** The Learn rows that item.readFirst names. */
+  readFirst: SubconceptItem[];
+}) {
+  const { go } = useAppShell();
+  const load = useDrills(subconceptId);
+  const lessons = readFirst.filter((row) => row.kind !== "reading");
+  const links = readFirst.flatMap((row) =>
+    row.kind === "reading" ? [...row.links, ...row.references] : [],
+  );
+  const view =
+    load && "drills" in load
+      ? load.drills.items.find(
+          (v) => v.ref.section === item.ref.section && v.ref.id === item.ref.id,
+        )
+      : undefined;
+  return (
+    <>
+      {readFirst.length > 0 && (
+        <div className="readfirst">
+          <b>Read first</b>
+          {lessons.length > 0 && (
+            <span className="count">
+              {lessons.filter((row) => row.done).length} of {lessons.length} read
+            </span>
+          )}
+          {lessons.map((row) => (
+            <button
+              key={row.key}
+              type="button"
+              className="ln"
+              onClick={() => go({ screen: "subconcept", id: subconceptId, item: row.key })}
+            >
+              <Prose text={row.title} />
+            </button>
+          ))}
+          {links.map((link) => (
+            <a key={link.url} className="ln" href={link.url} target="_blank" rel="noreferrer">
+              {link.title}
+            </a>
+          ))}
+        </div>
+      )}
+      {!load ? (
+        <p className="muted">Loading</p>
+      ) : "error" in load ? (
+        <p className="minus" role="alert">
+          {load.error}
+        </p>
+      ) : view ? (
+        <Play subconceptId={subconceptId} view={view} />
+      ) : (
+        <p className="minus">The drill engine has no such item.</p>
+      )}
+    </>
+  );
+}

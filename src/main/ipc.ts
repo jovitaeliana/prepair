@@ -3,7 +3,8 @@ import type { IpcChannel, IpcHandlers } from "../shared/ipc";
 
 function register<C extends IpcChannel>(channel: C, handler: IpcHandlers[C]): void {
   ipcMain.handle(channel, (_event, ...args: unknown[]) =>
-    // Arguments come from the renderer and are trusted to match the contract.
+    // Arguments come from the renderer and are typed by the contract. Handlers that touch the
+    // disk (notes.ts) check them again with zod.
     handler(...(args as Parameters<IpcHandlers[C]>)),
   );
 }

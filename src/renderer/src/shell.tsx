@@ -3,17 +3,16 @@ import { createContext, useContext } from "react";
 import type { Navigate } from "./routes";
 
 export interface AppShell {
+  /** Opens a page as a new history entry. */
   go: Navigate;
+  /** Changes the current history entry in place, such as the ladder's track. */
+  replace: Navigate;
   back(): void;
   forward(): void;
   canBack: boolean;
   canForward: boolean;
-  /** The subconcept of the recall match running in the right panel, or null. */
-  matchSubconceptId: string | null;
-  /** Starts a recall match in the right panel. Ignored while one is running. */
+  /** Starts a recall match, which covers the content pane and locks navigation until it ends. */
   startMatch(subconceptId: string): void;
-  matchPanelOpen: boolean;
-  showMatchPanel(): void;
 }
 
 export const AppShellContext = createContext<AppShell | null>(null);

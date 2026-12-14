@@ -1,5 +1,4 @@
-// The recall match in the right panel, and its result as a page of the main pane.
-// The panel can collapse to a strip without ending the match: it stays mounted either way.
+// The recall match, which covers the content pane, and its result as a page of the main pane.
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { MAX_PLAYER_ANSWERS } from "../../../ai-host/config";
 import type { Grade } from "../../../ai-host/grade";
@@ -8,7 +7,6 @@ import { appIcon, characterArt } from "../art";
 import { useClaudeStatus } from "../claude";
 import { ClaudeGuidance } from "../components/Claude";
 import { History } from "../components/History";
-import { Icon } from "../components/Icon";
 import { Emblem, RrSegments } from "../components/Rank";
 import { useShell, useSubconcept } from "../data";
 import { type RecallMatch, useRecallMatch } from "../match";
@@ -94,19 +92,15 @@ function AnswerDots({ given, max }: { given: number; max: number }) {
 }
 
 /**
- * The running match. Mounted for the whole match, open or collapsed, so the examiner session
- * and a half-written answer survive collapsing it.
+ * The running match. It covers the content pane, closed book, until it is graded or aborted:
+ * the app locks navigation and the assistant meanwhile.
  */
-export function MatchPanel({
+export function MatchView({
   subconceptId,
-  open,
-  onToggle,
   onGraded,
   onClose,
 }: {
   subconceptId: string;
-  open: boolean;
-  onToggle: () => void;
   onGraded: (grade: Grade, name: string) => void;
   /** Ends the match without a grade: after an abort or a failure. */
   onClose: () => void;
@@ -115,12 +109,12 @@ export function MatchPanel({
   const { me } = useShell();
   const claude = useClaudeStatus();
   const nameRef = useRef("");
-  const match = useRecallMatch((grade) => onGraded(grade, nameRef.current));
+  const match = useRecallMatch(subconceptId, (grade) => onGraded(grade, nameRef.current));
+  const [confirming, setConfirming] = useState(false);
   const end = useRef<HTMLDivElement>(null);
   const name = match.subconceptName ?? view?.name ?? "";
   nameRef.current = name;
   const max = match.maxAnswers ?? MAX_PLAYER_ANSWERS;
-  const answer = Math.min(match.answersGiven + 1, max);
   const running =
     match.phase === "starting" || match.phase === "examiner" || match.phase === "answering";
 
@@ -128,108 +122,93 @@ export function MatchPanel({
   // biome-ignore lint/correctness/useExhaustiveDependencies: scrolls when the transcript grows
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [match.turns.length, match.streaming, match.phase, open]);
+  }, [match.turns.length, match.streaming, match.phase]);
 
   return (
-    <aside
-      className="mpanel"
-      aria-label="Recall match"
-      data-testid="match"
-      data-phase={match.phase}
-      data-open={open}
-    >
-      <div className="mstrip" hidden={open}>
-        <button type="button" className="ibtn" aria-label="Show match" onClick={onToggle}>
-          <Icon name="panelRight" />
-        </button>
-        <span className="num muted">
-          {answer}/{max}
-        </span>
-        {match.phase === "answering" && <span className="dot turn" title="Your turn to answer" />}
-      </div>
-
-      <div className="mbody" hidden={!open}>
-        <header>
-          <div className="row">
-            <b>Recall match</b>
-            <span className="muted">{name}</span>
-            <span className="end row">
-              <Clock since={match.startedAt} running={running || match.phase === "grading"} />
-              <button type="button" className="ibtn sm" aria-label="Hide match" onClick={onToggle}>
-                <Icon name="panelRight" />
-              </button>
-            </span>
-          </div>
-          <div className="row">
-            <span className="muted">
-              Answer {answer} of {max}
-            </span>
-            <AnswerDots given={match.answersGiven} max={max} />
-            {running && (
-              <button
-                type="button"
-                className="btn xs end"
-                onClick={() => {
-                  void match.abort();
-                  onClose();
-                }}
-              >
+    <section className="screen full" data-testid="match" data-phase={match.phase}>
+      <div className="mbar">
+        <b>Recall match</b>
+        <span className="muted">{name}</span>
+        <div className="mid">
+          <span className="muted">
+            Answer {Math.min(match.answersGiven + 1, max)} of {max}
+          </span>
+          <AnswerDots given={match.answersGiven} max={max} />
+        </div>
+        <div className="row">
+          <Clock since={match.startedAt} running={running || match.phase === "grading"} />
+          {running &&
+            (confirming ? (
+              <span className="row confirm">
+                <span className="muted">End the match? It will not be graded.</span>
+                <button type="button" className="btn sm" onClick={() => setConfirming(false)}>
+                  Keep playing
+                </button>
+                <button
+                  type="button"
+                  className="btn sm danger"
+                  onClick={() => {
+                    void match.abort();
+                    onClose();
+                  }}
+                >
+                  End match
+                </button>
+              </span>
+            ) : (
+              <button type="button" className="btn sm" onClick={() => setConfirming(true)}>
                 Abort
               </button>
-            )}
-          </div>
-        </header>
-
-        <div className="thread">
-          {match.turns.map((turn, i) =>
-            turn.role === "examiner" ? (
-              // Turns are append-only, so the index is stable.
-              // biome-ignore lint/suspicious/noArrayIndexKey: append-only list
-              <div key={i} className="msg">
-                <img className="exa" src={appIcon} alt="Examiner" />
-                <div className="body" data-role="examiner">
-                  {turn.text}
-                </div>
-              </div>
-            ) : (
-              // biome-ignore lint/suspicious/noArrayIndexKey: append-only list
-              <div key={i} className="msg me">
-                <div className="body" data-role="player">
-                  {turn.text}
-                </div>
-                <img className="av" src={characterArt[me.character]} alt="You" />
-              </div>
-            ),
-          )}
-          {match.streaming && (
-            <div className="msg">
-              <img className="exa" src={appIcon} alt="Examiner" />
-              <div className="body">{match.streaming}</div>
-            </div>
-          )}
-          {match.phase === "starting" && <p className="note">Starting the examiner.</p>}
-          {match.phase === "grading" && (
-            <p className="note">The judge is grading the transcript.</p>
-          )}
-          {match.phase === "failed" && (
-            <div className="guide">
-              <p className="error" data-testid="match-error">
-                The match failed: {match.error}
-              </p>
-              <ClaudeGuidance status={claude} />
-              <div>
-                <button type="button" className="btn xs" onClick={onClose}>
-                  Close
-                </button>
-              </div>
-            </div>
-          )}
-          <div ref={end} />
+            ))}
         </div>
-
-        {match.phase !== "failed" && match.phase !== "grading" && <Composer match={match} />}
       </div>
-    </aside>
+
+      <div className="chat">
+        {match.turns.map((turn, i) =>
+          turn.role === "examiner" ? (
+            // Turns are append-only, so the index is stable.
+            // biome-ignore lint/suspicious/noArrayIndexKey: append-only list
+            <div key={i} className="msg">
+              <img className="exa" src={appIcon} alt="Examiner" />
+              <div className="body" data-role="examiner">
+                {turn.text}
+              </div>
+            </div>
+          ) : (
+            // biome-ignore lint/suspicious/noArrayIndexKey: append-only list
+            <div key={i} className="msg me">
+              <div className="body" data-role="player">
+                {turn.text}
+              </div>
+              <img className="av" src={characterArt[me.character]} alt="You" />
+            </div>
+          ),
+        )}
+        {match.streaming && (
+          <div className="msg">
+            <img className="exa" src={appIcon} alt="Examiner" />
+            <div className="body">{match.streaming}</div>
+          </div>
+        )}
+        {match.phase === "starting" && <p className="note">Starting the examiner.</p>}
+        {match.phase === "grading" && <p className="note">The judge is grading the transcript.</p>}
+        {match.phase === "failed" && (
+          <div className="guide">
+            <p className="error" data-testid="match-error">
+              The match failed: {match.error}
+            </p>
+            <ClaudeGuidance status={claude} />
+            <div>
+              <button type="button" className="btn" onClick={onClose}>
+                Back to {name}
+              </button>
+            </div>
+          </div>
+        )}
+        {match.phase !== "failed" && match.phase !== "grading" && <Composer match={match} />}
+        <div ref={end} />
+      </div>
+    </section>
   );
 }
 
@@ -311,13 +290,7 @@ export function MatchResult({ result }: { result: MatchResultView }) {
           <button
             type="button"
             className="btn primary"
-            onClick={() =>
-              go({
-                screen: "subconcept",
-                id: subconceptId,
-                ...(outcome.passed ? { step: "leetcode" as const } : {}),
-              })
-            }
+            onClick={() => go({ screen: "subconcept", id: subconceptId })}
           >
             {outcome.passed ? "Open LeetCode set" : `Back to ${name}`}
           </button>

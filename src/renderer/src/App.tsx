@@ -1,29 +1,40 @@
-// The app shell: first-run setup gate, the left sidebar (full or rail), the main pane with
-// page history, and the recall match in a collapsible right panel.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+// The app shell: first-run setup gate, the left sidebar (full or rail), the main pane with page
+// history, and the right sidebar of notes and assistant threads. A running recall match covers
+// the main pane and locks both sidebars and history until it ends.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Grade } from "../../ai-host/grade";
-import type { RecallOutcome } from "../../shared/view-models";
+import { clearThreads, useAssistantContext } from "./assistant";
 import { recheckClaude } from "./claude";
 import { Sidebar } from "./components/Sidebar";
+import { SidePanel } from "./components/SidePanel";
 import { recordRecallMatch } from "./data";
 import { useProfile } from "./profile";
 import { type Route, sameRoute, sidebarEntry } from "./routes";
 import { Ladder } from "./screens/Ladder";
-import { MatchPanel, MatchResult, type MatchResultView } from "./screens/Match";
+import { MatchResult, type MatchResultView, MatchView } from "./screens/Match";
 import { Pair } from "./screens/Pair";
 import { Profile } from "./screens/Profile";
 import { Setup } from "./screens/Setup";
 import { Subconcept } from "./screens/Subconcept";
 import { Today } from "./screens/Today";
 import { type AppShell, AppShellContext } from "./shell";
+import { setOpen, useSidebar } from "./sidebar";
+
+interface Entry {
+  route: Route;
+  /** Where the main pane was scrolled when the player left this entry. */
+  scroll: number;
+}
 
 interface History {
-  stack: Route[];
+  entries: Entry[];
   index: number;
+  /** Bumped by go, back and forward, so the scroll position is restored only then. */
+  moves: number;
 }
 
 interface RunningMatch {
-  /** Remounts the panel, and with it the match, for each new match. */
+  /** Remounts the match view for each new match. */
   key: number;
   subconceptId: string;
   /** Whether the sidebar was a rail before the match folded it, so the end can restore it. */
@@ -32,43 +43,69 @@ interface RunningMatch {
 
 export function App() {
   const profile = useProfile();
-  const [history, setHistory] = useState<History>({ stack: [{ screen: "today" }], index: 0 });
+  const [history, setHistory] = useState<History>({
+    entries: [{ route: { screen: "today" }, scroll: 0 }],
+    index: 0,
+    moves: 0,
+  });
   const [railed, setRailed] = useState(false);
+  const sidePanel = useSidebar();
   const [running, setRunning] = useState<RunningMatch | null>(null);
-  const [panelOpen, setPanelOpen] = useState(true);
   const [result, setResult] = useState<MatchResultView | null>(null);
   const matches = useRef(0);
   const mainRef = useRef<HTMLElement>(null);
-  const route = history.stack[history.index] ?? { screen: "today" };
+  const route = history.entries[history.index]?.route ?? { screen: "today" };
+  const assistantContext = useAssistantContext(route);
 
   useEffect(recheckClaude, []);
 
-  // Each new page starts at the top.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs on page change by design
-  useEffect(() => {
-    mainRef.current?.scrollTo(0, 0);
-  }, [history]);
+  // Each move lands where the player left that page, or at the top of a new one.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs on each move by design
+  useLayoutEffect(() => {
+    mainRef.current?.scrollTo(0, history.entries[history.index]?.scroll ?? 0);
+  }, [history.moves]);
 
-  const go = useCallback((next: Route) => {
+  /** Moves through history, first saving the current page's scroll position. */
+  const move = useCallback((next: (h: History) => Omit<History, "moves"> | null) => {
+    const scroll = mainRef.current?.scrollTop ?? 0;
     setHistory((h) => {
-      const current = h.stack[h.index];
-      if (current && sameRoute(current, next)) return h;
-      const stack = [...h.stack.slice(0, h.index + 1), next];
-      return { stack, index: stack.length - 1 };
+      const entries = h.entries.map((e, i) => (i === h.index ? { ...e, scroll } : e));
+      const moved = next({ ...h, entries });
+      return moved ? { ...moved, moves: h.moves + 1 } : h;
     });
   }, []);
-  const back = useCallback(
-    () => setHistory((h) => ({ ...h, index: Math.max(0, h.index - 1) })),
+
+  const go = useCallback(
+    (to: Route) =>
+      move((h) => {
+        const current = h.entries[h.index];
+        if (current && sameRoute(current.route, to)) return null;
+        const entries = [...h.entries.slice(0, h.index + 1), { route: to, scroll: 0 }];
+        return { entries, index: entries.length - 1 };
+      }),
+    [move],
+  );
+  const replace = useCallback(
+    (to: Route) =>
+      setHistory((h) => ({
+        ...h,
+        entries: h.entries.map((e, i) => (i === h.index ? { ...e, route: to } : e)),
+      })),
     [],
   );
+  const back = useCallback(
+    () => move((h) => (h.index > 0 ? { ...h, index: h.index - 1 } : null)),
+    [move],
+  );
   const forward = useCallback(
-    () => setHistory((h) => ({ ...h, index: Math.min(h.stack.length - 1, h.index + 1) })),
-    [],
+    () => move((h) => (h.index < h.entries.length - 1 ? { ...h, index: h.index + 1 } : null)),
+    [move],
   );
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (!event.metaKey) return;
+      // History is locked during a match.
+      if (!event.metaKey || running) return;
       if (event.key === "[") back();
       else if (event.key === "]") forward();
       else return;
@@ -76,7 +113,7 @@ export function App() {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [back, forward]);
+  }, [back, forward, running]);
 
   const startMatch = useCallback(
     (subconceptId: string) => {
@@ -84,7 +121,9 @@ export function App() {
       matches.current += 1;
       setRunning({ key: matches.current, subconceptId, railBefore: railed });
       setRailed(true);
-      setPanelOpen(true);
+      // Closed book: the right sidebar closes and every thread's conversation is dropped.
+      setOpen(false);
+      clearThreads();
     },
     [running, railed],
   );
@@ -97,7 +136,7 @@ export function App() {
   const onGraded = useCallback(
     (grade: Grade, name: string) => {
       if (!running) return;
-      const outcome: RecallOutcome = recordRecallMatch(running.subconceptId, grade);
+      const outcome = recordRecallMatch(running.subconceptId, grade);
       setResult({ subconceptId: running.subconceptId, name, grade, outcome });
       endMatch();
       go({ screen: "result" });
@@ -108,46 +147,47 @@ export function App() {
   const shell = useMemo<AppShell>(
     () => ({
       go,
+      replace,
       back,
       forward,
       canBack: history.index > 0,
-      canForward: history.index < history.stack.length - 1,
-      matchSubconceptId: running?.subconceptId ?? null,
+      canForward: history.index < history.entries.length - 1,
       startMatch,
-      matchPanelOpen: panelOpen,
-      showMatchPanel: () => setPanelOpen(true),
     }),
-    [go, back, forward, history, running, startMatch, panelOpen],
+    [go, replace, back, forward, history, startMatch],
   );
 
   // Setup shows on first launch, and again when the player asks for it from Profile.
   const shown: Route = profile?.setupComplete ? route : { screen: "setup" };
   const entry = sidebarEntry(shown);
-  const layout = !entry
-    ? "app focus"
-    : ["app", railed && "rail", running && (panelOpen ? "with-match" : "with-match closed")]
-        .filter(Boolean)
-        .join(" ");
+  const layout = !entry ? "app focus" : ["app", railed && "rail"].filter(Boolean).join(" ");
+  const right = sidePanel.open && !running ? `${sidePanel.width}px` : "var(--side-strip)";
 
   return (
     <AppShellContext.Provider value={shell}>
-      <div className={layout}>
+      <div className={layout} style={{ "--right": right }}>
         {entry && (
-          <Sidebar current={entry} go={go} collapsed={railed} onToggle={() => setRailed(!railed)} />
-        )}
-        <main ref={mainRef}>
-          <Screen route={shown} result={result} />
-        </main>
-        {running && entry && (
-          <MatchPanel
-            key={running.key}
-            subconceptId={running.subconceptId}
-            open={panelOpen}
-            onToggle={() => setPanelOpen(!panelOpen)}
-            onGraded={onGraded}
-            onClose={endMatch}
+          <Sidebar
+            current={entry}
+            go={go}
+            collapsed={railed}
+            locked={running !== null}
+            onToggle={() => setRailed(!railed)}
           />
         )}
+        <main ref={mainRef}>
+          {running ? (
+            <MatchView
+              key={running.key}
+              subconceptId={running.subconceptId}
+              onGraded={onGraded}
+              onClose={endMatch}
+            />
+          ) : (
+            <Screen route={shown} result={result} />
+          )}
+        </main>
+        {entry && <SidePanel route={shown} context={assistantContext} locked={running !== null} />}
       </div>
     </AppShellContext.Provider>
   );
@@ -158,13 +198,13 @@ function Screen({ route, result }: { route: Route; result: MatchResultView | nul
     case "today":
       return <Today />;
     case "ladder":
-      return <Ladder />;
+      return <Ladder track={route.track ?? "dsa"} />;
     case "pair":
       return <Pair />;
     case "profile":
       return <Profile />;
     case "subconcept":
-      return <Subconcept key={route.id} id={route.id} step={route.step} />;
+      return <Subconcept key={route.id} id={route.id} item={route.item} />;
     case "result":
       return result ? <MatchResult result={result} /> : <Today />;
     case "setup":

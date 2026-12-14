@@ -55,6 +55,23 @@
       }
     },
     {
+      "includes": ["src/drill-host/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "electron": "The drill engine must run as a plain Node process. Do not import Electron here."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["src/renderer/src/styles/**"],
       "linter": {
         "rules": {

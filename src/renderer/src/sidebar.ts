@@ -1,0 +1,222 @@
+// The right sidebar's state: open or not and its width (both kept in localStorage), and the tabs
+// of each page, kept in memory while the app is open. Pages are keyed by pageKey: a subconcept's
+// steps share one set of tabs, and its threads are replaced when the step changes phase.
+import { useSyncExternalStore } from "react";
+import type { AssistantPhase } from "../../shared/ipc";
+import { closeThread, createThread } from "./assistant";
+import type { Route } from "./routes";
+
+/** A note tab. While folder is set, the tab shows that folder of the bundle in place. */
+export interface NoteTab {
+  kind: "note";
+  id: string;
+  /** The note shown, or null for a tab that was opened to pick or create a note. */
+  path: string | null;
+  folder: { path: string; naming: boolean } | null;
+  mode: "rendered" | "source";
+  /** A line to scroll to, from a cited link. */
+  line: number | null;
+  /** Bumped on each open at a line, so the same line scrolls into view again. */
+  reveal: number;
+}
+
+/** A thread tab. Its conversation lives in assistant.ts under threadId. */
+export interface ThreadTab {
+  kind: "thread";
+  id: string;
+  threadId: string;
+}
+
+export type SidebarTab = NoteTab | ThreadTab;
+
+export interface PageTabs {
+  tabs: SidebarTab[];
+  active: string;
+  /** The phase the page's threads were started in. */
+  phase: AssistantPhase;
+}
+
+interface SidebarState {
+  open: boolean;
+  width: number;
+  pages: Record<string, PageTabs>;
+}
+
+export const MIN_WIDTH = 320;
+export const MAX_WIDTH = 680;
+const DEFAULT_WIDTH = 440;
+const OPEN_KEY = "prepair.sidebar.open";
+const WIDTH_KEY = "prepair.sidebar.width";
+
+export function clampWidth(width: number): number {
+  return Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width)));
+}
+
+let state: SidebarState = {
+  open: localStorage.getItem(OPEN_KEY) === "true",
+  width: clampWidth(Number(localStorage.getItem(WIDTH_KEY)) || DEFAULT_WIDTH),
+  pages: {},
+};
+const listeners = new Set<() => void>();
+let nextTab = 0;
+
+function set(next: SidebarState): void {
+  if (next.open !== state.open) localStorage.setItem(OPEN_KEY, String(next.open));
+  if (next.width !== state.width) localStorage.setItem(WIDTH_KEY, String(next.width));
+  state = next;
+  for (const listener of listeners) listener();
+}
+
+function setPage(key: string, page: PageTabs | null): void {
+  const { [key]: _old, ...rest } = state.pages;
+  set({ ...state, pages: page ? { ...rest, [key]: page } : rest });
+}
+
+function tabId(): string {
+  nextTab += 1;
+  return `tab-${nextTab}`;
+}
+
+export function useSidebar(): SidebarState {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => state,
+  );
+}
+
+/** Which tab set a route uses: one per screen, and one per subconcept for all its steps. */
+export function pageKey(route: Route): string {
+  return route.screen === "subconcept" ? `subconcept:${route.id}` : route.screen;
+}
+
+export function setOpen(open: boolean): void {
+  set({ ...state, open });
+}
+
+export function setWidth(width: number): void {
+  set({ ...state, width: clampWidth(width) });
+}
+
+export function noteTab(path: string | null, line: number | null = null): NoteTab {
+  return { kind: "note", id: tabId(), path, folder: null, mode: "rendered", line, reveal: 0 };
+}
+
+export function threadTab(phase: AssistantPhase, title: string): ThreadTab {
+  return { kind: "thread", id: tabId(), threadId: createThread(phase, title) };
+}
+
+/** Gives a page its first tabs, the first of them active, unless it has tabs already. */
+export function openPage(key: string, phase: AssistantPhase, tabs: () => SidebarTab[]): void {
+  if (state.pages[key]) return;
+  const first = tabs();
+  const active = first[0];
+  if (active) setPage(key, { tabs: first, active: active.id, phase });
+}
+
+export function activate(key: string, id: string): void {
+  const page = state.pages[key];
+  if (page?.tabs.some((t) => t.id === id)) setPage(key, { ...page, active: id });
+}
+
+/** Adds a tab after the others and makes it active. */
+export function addTab(key: string, tab: SidebarTab): void {
+  const page = state.pages[key];
+  if (page) setPage(key, { ...page, tabs: [...page.tabs, tab], active: tab.id });
+}
+
+/** Changes one note tab in place. */
+export function updateNoteTab(
+  key: string,
+  id: string,
+  change: Partial<Omit<NoteTab, "kind">>,
+): void {
+  const page = state.pages[key];
+  if (!page) return;
+  const tabs = page.tabs.map((t) => (t.id === id && t.kind === "note" ? { ...t, ...change } : t));
+  setPage(key, { ...page, tabs });
+}
+
+/**
+ * Shows a note: activates the tab that already shows it, or else adds a tab for it. A line
+ * scrolls the note to it.
+ */
+export function openNote(key: string, path: string, line: number | null = null): void {
+  const page = state.pages[key];
+  if (!page) return;
+  const open = page.tabs.find((t) => t.kind === "note" && t.path === path);
+  if (!open) {
+    addTab(key, noteTab(path, line));
+    return;
+  }
+  const tabs = page.tabs.map((t) =>
+    t.id === open.id && t.kind === "note"
+      ? { ...t, folder: null, line, reveal: t.reveal + 1, mode: line ? "rendered" : t.mode }
+      : t,
+  );
+  setPage(key, { ...page, tabs, active: open.id });
+}
+
+/**
+ * Shows a note in a given tab, as a link inside a note does. If another tab already shows it,
+ * that tab is activated instead, so a note is never open twice.
+ */
+export function showNoteIn(
+  key: string,
+  id: string,
+  path: string,
+  change: Partial<Pick<NoteTab, "line" | "mode">> = {},
+): void {
+  const page = state.pages[key];
+  const other = page?.tabs.find((t) => t.kind === "note" && t.path === path && t.id !== id);
+  if (other) {
+    openNote(key, path, change.line ?? null);
+    return;
+  }
+  const tab = page?.tabs.find((t) => t.id === id);
+  const reveal = tab?.kind === "note" ? tab.reveal + 1 : 0;
+  updateNoteTab(key, id, { path, folder: null, line: null, reveal, ...change });
+}
+
+/** Closes a tab and ends its thread. The left neighbour takes over; the last closes the sidebar. */
+export function closeTab(key: string, id: string): void {
+  const page = state.pages[key];
+  const index = page?.tabs.findIndex((t) => t.id === id) ?? -1;
+  const closing = page?.tabs[index];
+  if (!page || !closing) return;
+  if (closing.kind === "thread") closeThread(closing.threadId);
+  const tabs = page.tabs.filter((t) => t.id !== id);
+  const next = tabs[Math.max(0, index - 1)];
+  if (!next) {
+    setPage(key, null);
+    setOpen(false);
+    return;
+  }
+  setPage(key, { ...page, tabs, active: page.active === id ? next.id : page.active });
+}
+
+/**
+ * Moves a page to a new phase: its threads end and one fresh thread takes the place of the
+ * first, so no conversation crosses phases.
+ */
+export function changePhase(key: string, phase: AssistantPhase, title: string): void {
+  const page = state.pages[key];
+  if (!page || page.phase === phase) return;
+  let fresh: ThreadTab | null = null;
+  const tabs: SidebarTab[] = [];
+  for (const tab of page.tabs) {
+    if (tab.kind !== "thread") {
+      tabs.push(tab);
+      continue;
+    }
+    closeThread(tab.threadId);
+    if (!fresh) {
+      fresh = threadTab(phase, title);
+      tabs.push(fresh);
+    }
+  }
+  const keep = tabs.some((t) => t.id === page.active);
+  setPage(key, { tabs, phase, active: keep ? page.active : (fresh?.id ?? tabs[0]?.id ?? "") });
+}

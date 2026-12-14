@@ -1,0 +1,1519 @@
+// End to end: the drill engine (src/drill-host) over every item of every content file, outside
+// Electron, with the same Pyodide workers, harness and marking the app uses.
+//
+// Agreement. The content was checked with the author's python3 (3.14) and the offline tracer;
+// the engine runs Pyodide's own Python. For every item of every file this suite:
+// - submits the recorded answers (trace values, outputs, edits, cells, choices, the reference
+//   solution and each alsoAccepted solution): each must score full marks;
+// - submits a wrong value for every part, and each recorded wrong solution and the starter: each
+//   must lose marks (wrong values must lose every part);
+// - runs every trace and predict program in the engine with the checker's own probes, and lists
+//   each recorded value the engine's Python does not reproduce.
+// Judged parts go through a stand-in judge that marks an answer right when it is the recorded
+// one, so the request and verdict plumbing is exercised without spending AI quota. Set
+// PREPAIR_REAL_JUDGE=1 to also send a few parts to the real judge through the local `claude`.
+//
+// Ways the engine can fail, each exercised below in "failure modes":
+//  1. A loop that never ends: the test times out at 2 s, the window's thread is never blocked,
+//     later tests are skipped, and the next submission runs normally.
+//  2. A loop that swallows the interrupt with a bare `except`: the worker is killed and replaced.
+//  3. Huge output, in a loop or in one string: output past 64 KiB is dropped, memory stays flat.
+//  4. Recursion until the stack dies: RecursionError at the default limit; with the limit raised,
+//     the WebAssembly stack overflows, the runtime crashes, and the next run is unaffected.
+//  5. Memory growth: a big list works, a huge one raises MemoryError, and an interpreter whose
+//     memory grew is replaced before it runs anything else.
+//  6. input(): raises EOFError at once instead of waiting.
+//  7. Files: the host's files are not visible, and a file one run writes is gone in the next.
+//  8. Network: sockets and urllib fail, and a server on this machine sees no connection.
+//  9. Imports of packages that are not there (numpy), and of Pyodide's bridges to JavaScript.
+// 10. Set ordering: the same set prints the same way in every interpreter (fixed hash seed).
+//     wasm32 hashes are 32-bit, so sets of strings, tuples and negative ints iterate in another
+//     order than on 64-bit CPython; the agreement run above is what keeps content clear of it.
+// 11. Float formatting: repr and format of floats match the local CPython exactly.
+// 12. The player redefining a name a test uses (`type`), assigning to `builtins`, or returning
+//     an object whose __eq__ always says yes: none of them passes a test it should fail.
+// 13. Exceptions inside the harness itself: a malformed job, an exception whose __str__ raises,
+//     KeyboardInterrupt and SystemExit raised by the player, os._exit: each is reported, and the
+//     pool keeps working.
+//
+// Ways a player can score without knowing the answer, or lose marks for knowing it (from the
+// adversarial review), each exercised below:
+// 14. Code reaching the harness: `import harness` and patching it, or walking the stack to the
+//     test's frame. Nothing gains marks, and no test's stdout shows an expected value or the
+//     reference solution, because neither is ever sent to an interpreter running player code.
+// 15. Predict follow-ups: copying the change a question quotes is not a prediction; outcome
+//     follow-ups take an outcome; an edit cannot replace more lines than the recorded change.
+// 16. Trigger words: pasting the statement back is not naming the deciding words.
+// 17. Multiple choice: options reach the page in a fresh random order; answers are option texts.
+// 18. Scratch runs: refused for a trace or predict item before an attempt; a new run cancels the
+//     one before; scratch runs never wait behind marking or hold it up; cancel works.
+// 19. The attempt log: a line cut short by a crash does not swallow the next record; a failed
+//     write still returns the result and is retried; records of an older answer shape count.
+// 20. Typed answers: a list without brackets, lower-case true/false/none, a bare word for a
+//     string, and output with invisible whitespace slips are right; a tuple for a list gets
+//     feedback. (Output variants and exact-cell variants also run for every item above.)
+// 21. The judge never answering: its parts come back unmarked at the deadline and the attempt
+//     is logged; an answer already judged is not sent again.
+// 22. Code the parser gives up on fails closed, and a syntax error shows no engine frames.
+// 23. Right answers as the play-test typed them: an edit indented as the listing shows it,
+//     exact cells with the column's unit or label word ("75 s", "ACK3", "3" for "ACK 3") or
+//     another way of writing no value, exception names in lower case. Also: a checkpoint that
+//     asks for a line checks it, a wrong test shows the returned value, Run runs any file.
+//
+// Artifacts: artifacts/drills/<timestamp>/report.json and report.md (per file: items run,
+// passed, failed, time; every finding; every failure mode with what was observed) and
+// attempts.jsonl, the engine's own attempt log for the whole run.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { availableParallelism } from "node:os";
+import { join } from "node:path";
+import { contentFiles, loadContent } from "../scripts/content/load";
+import { createAiHost } from "../src/ai-host";
+import { CLAUDE_MODEL } from "../src/ai-host/config";
+import type { Program, Subconcept } from "../src/content/schema";
+import { createDrillHost, type DrillHost } from "../src/drill-host";
+import {
+  asksForWords,
+  type ContentItem,
+  contentItems,
+  decidingPhrases,
+} from "../src/drill-host/items";
+import { AttemptLog, type AttemptRecord } from "../src/drill-host/log";
+import { wordsMatch } from "../src/drill-host/mark";
+import { PythonPool } from "../src/drill-host/pool";
+import type {
+  Answer,
+  AnswerJudge,
+  AttemptResult,
+  ItemRef,
+  JudgePart,
+  JudgeRequest,
+  RunOutput,
+} from "../src/drill-host/types";
+import { recordedAnswers, whitespaceMatters, wrongAnswers } from "./answers";
+
+const ROOT = join(import.meta.dir, "..");
+const WORKER = new URL("../src/drill-host/worker.ts", import.meta.url);
+const PYTHON = {
+  pyrun: readFileSync(join(ROOT, "scripts/content/pyrun.py"), "utf8"),
+  harness: readFileSync(join(ROOT, "src/drill-host/harness.py"), "utf8"),
+};
+const artifactDir = join(
+  ROOT,
+  "artifacts",
+  "drills",
+  new Date().toISOString().replace(/[:.]/g, "-"),
+);
+mkdirSync(artifactDir, { recursive: true });
+
+// ---------------------------------------------------------------------------------------------
+// Content
+
+const files = await contentFiles([]);
+const subconcepts = new Map<string, { file: string; subconcept: Subconcept }>();
+for (const file of files) {
+  const loaded = await loadContent(file);
+  if (!loaded.ok) throw new Error(`${file} does not parse: ${JSON.stringify(loaded.problems)}`);
+  subconcepts.set(loaded.subconcept.id, { file, subconcept: loaded.subconcept });
+}
+
+// ---------------------------------------------------------------------------------------------
+// The stand-in judge: right exactly when the answer is the recorded one
+
+const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+let judgedParts = 0;
+const badRequests: string[] = [];
+
+function oracleMark(p: JudgePart): "right" | "wrong" {
+  if (p.modelAnswer !== null) return norm(p.answer) === norm(p.modelAnswer) ? "right" : "wrong";
+  const answer = norm(p.answer);
+  return p.looksFor.length > 0 && p.looksFor.every((l) => answer.includes(norm(l)))
+    ? "right"
+    : "wrong";
+}
+
+const oracle: AnswerJudge = {
+  async judge(request: JudgeRequest) {
+    judgedParts += request.parts.length;
+    for (const p of request.parts) {
+      if (p.question.trim() === "" || (p.modelAnswer === null && p.looksFor.length === 0)) {
+        badRequests.push(`${request.subconcept.id} ${request.item.title} ${p.id}`);
+      }
+    }
+    return request.parts.map((p) => ({
+      id: p.id,
+      mark: oracleMark(p),
+      feedback: "stand-in judge",
+    }));
+  },
+};
+
+const host: DrillHost = createDrillHost({
+  workerPath: WORKER,
+  python: PYTHON,
+  logPath: join(artifactDir, "attempts.jsonl"),
+  content: (id) => subconcepts.get(id)?.subconcept ?? null,
+  judge: oracle,
+  size: availableParallelism(),
+  spares: Math.max(2, Math.floor(availableParallelism() / 2)),
+});
+
+// ---------------------------------------------------------------------------------------------
+// Running one item and one file
+
+interface ItemReport {
+  item: string;
+  kind: string;
+  ok: boolean;
+  submissions: number;
+  problems: string[];
+}
+
+interface FileReport {
+  file: string;
+  id: string;
+  items: number;
+  passed: number;
+  failed: number;
+  seconds: number;
+  submissions: number;
+  disagreements: { item: string; field: string; message: string }[];
+  problems: { item: string; problem: string }[];
+}
+
+function describeResult(r: AttemptResult): string {
+  const lost = r.parts.filter((p) => p.mark !== "right");
+  const tests = r.code?.tests
+    .filter((t) => t.outcome !== "passed")
+    .map(
+      (t) =>
+        `test ${t.index + 1} ${t.outcome}: ${t.detail}${t.error ? ` ${t.error.type}: ${t.error.message}` : ""}`,
+    );
+  return [
+    `${r.score.got}/${r.score.of}${r.complete ? "" : " (incomplete)"}`,
+    ...lost.map((p) => `${p.id} ${p.mark}${p.feedback ? `: ${p.feedback}` : ""}`),
+    ...(tests ?? []),
+    ...(r.code?.forbidden.length ? [`forbidden: ${r.code.forbidden.join(", ")}`] : []),
+  ].join("; ");
+}
+
+async function runItem(s: Subconcept, item: ContentItem): Promise<ItemReport> {
+  const problems: string[] = [];
+  let submissions = 0;
+  const submit = async (answer: Answer) => {
+    submissions += 1;
+    return host.submit({ subconceptId: s.id, ref: item.ref, answer, durationMs: 0 });
+  };
+  // The engine's output comparison ignores invisible whitespace; no recorded output may need it.
+  const outputs =
+    item.kind === "trace"
+      ? item.checkpoints.flatMap((c) => (c.check.kind === "stdout" ? [c.check.expected] : []))
+      : item.kind === "predict"
+        ? [item.expected.stdout, ...item.followUps.map((f) => f.expected.stdout)]
+        : [];
+  for (const out of outputs.filter(whitespaceMatters)) {
+    problems.push(`recorded output ${JSON.stringify(out)} relies on whitespace the engine ignores`);
+  }
+  for (const [i, answer] of recordedAnswers(item).entries()) {
+    const label =
+      item.kind === "code"
+        ? i === 0
+          ? "reference"
+          : `alsoAccepted[${i - 1}]`
+        : i === 0
+          ? "recorded answer"
+          : "recorded answer typed loosely";
+    try {
+      const r = await submit(answer);
+      if (!r.correct) problems.push(`${label} does not get full marks: ${describeResult(r)}`);
+    } catch (e) {
+      problems.push(`${label} throws: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  for (const wrong of wrongAnswers(item)) {
+    try {
+      const r = await submit(wrong.answer);
+      if (r.correct) problems.push(`${wrong.label} gets full marks`);
+      else if (wrong.every && r.score.got > 0) {
+        problems.push(`${wrong.label} keeps marks: ${describeResult(r)}`);
+      }
+    } catch (e) {
+      problems.push(`${wrong.label} throws: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return {
+    item: `${item.ref.section}/${item.ref.id}`,
+    kind: item.kind,
+    ok: problems.length === 0,
+    submissions,
+    problems,
+  };
+}
+
+async function runFile(file: string, s: Subconcept): Promise<FileReport> {
+  const started = performance.now();
+  const items = contentItems(s);
+  const [reports, disagreements] = await Promise.all([
+    Promise.all(items.map((item) => runItem(s, item))),
+    host.verify(s.id),
+  ]);
+  const disagreeing = new Set(disagreements.map((d) => `${d.ref.section}/${d.ref.id}`));
+  // The attempt log saw every submission, and every item whose recorded answer passed counts
+  // as completed.
+  const completion = await host.completion(s.id);
+  for (const r of reports) {
+    const c = completion.items.find((i) => `${i.ref.section}/${i.ref.id}` === r.item);
+    if (c?.attempts !== r.submissions) {
+      r.problems.push(`the log holds ${c?.attempts} attempts, not ${r.submissions}`);
+    }
+    if (r.ok && !c?.completed) r.problems.push("the log does not count the item as completed");
+    r.ok = r.problems.length === 0;
+  }
+  if (completion.total !== items.length) {
+    reports[0]?.problems.push(`completion counts ${completion.total} items, not ${items.length}`);
+  }
+  return {
+    file,
+    id: s.id,
+    items: items.length,
+    passed: reports.filter((r) => r.ok && !disagreeing.has(r.item)).length,
+    failed: reports.filter((r) => !r.ok || disagreeing.has(r.item)).length,
+    seconds: Number(((performance.now() - started) / 1000).toFixed(1)),
+    submissions: reports.reduce((n, r) => n + r.submissions, 0),
+    disagreements: disagreements.map((d) => ({
+      item: `${d.ref.section}/${d.ref.id}`,
+      field: d.field,
+      message: d.message,
+    })),
+    problems: reports.flatMap((r) => r.problems.map((problem) => ({ item: r.item, problem }))),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Failure modes
+
+interface FailureMode {
+  name: string;
+  expectation: string;
+  observed: string;
+  ok: boolean;
+}
+const failureModes: FailureMode[] = [];
+
+/** Records a failure mode for the report, then asserts it. */
+function mode(name: string, expectation: string, observed: string, ok: boolean): void {
+  failureModes.push({ name, expectation, observed, ok });
+  expect({ name, observed, ok }).toEqual({ name, observed, ok: true });
+}
+
+/** A scratch run, as the Run button of the hash tracking code drill sends it. */
+const scratch = (program: string) => {
+  if (!hashTracking) throw new Error("the hash tracking content is missing");
+  return host.runScratch({ subconceptId: hashTracking.id, ref: missingRef, program });
+};
+const brief = (r: RunOutput) =>
+  JSON.stringify({
+    stdout:
+      r.stdout.length > 120 ? `${r.stdout.slice(0, 60)}... (${r.stdout.length} chars)` : r.stdout,
+    truncated: r.stdoutTruncated,
+    error: r.error ? `${r.error.type}: ${r.error.message}` : null,
+    timedOut: r.timedOut,
+    crashed: r.crashed,
+    ms: Math.round(r.durationMs),
+  });
+
+function localPython(code: string): string {
+  const proc = Bun.spawnSync(["python3", "-c", code], {
+    env: { PATH: process.env.PATH ?? "", PYTHONHASHSEED: "1" },
+  });
+  return proc.stdout.toString();
+}
+
+/** The hash tracking code drill, used as the target of adversarial submissions. */
+const hashTracking = subconcepts.get("dsa.arrays.hash-tracking")?.subconcept;
+const missingRef = { section: "drills" as const, id: "missing" };
+
+/** The delivery_days drill, whose last test checks the result's type with `type(...)`. */
+const functions = subconcepts.get("dsa.functions.functions-and-scope")?.subconcept;
+const deliveryRef = functions
+  ? contentItems(functions).find(
+      (i) => i.kind === "code" && i.tests.some((t) => t.call.startsWith("type(delivery_days")),
+    )?.ref
+  : undefined;
+
+async function submitCode(s: Subconcept | undefined, ref: ItemRef | undefined, program: Program) {
+  if (!s || !ref) throw new Error("the failure-mode targets are missing from the content");
+  return host.submit({ subconceptId: s.id, ref, answer: { kind: "code", program }, durationMs: 0 });
+}
+
+// ---------------------------------------------------------------------------------------------
+
+const fileReports: FileReport[] = [];
+let engine = { python: "", pyodide: "" };
+const started = performance.now();
+
+beforeAll(async () => {
+  const version = await scratch("import sys\nprint(sys.version.split()[0])");
+  engine = {
+    python: version.stdout.trim(),
+    pyodide: JSON.parse(readFileSync(join(ROOT, "node_modules/pyodide/package.json"), "utf8"))
+      .version,
+  };
+  const queue = [...subconcepts.values()];
+  // A few files at a time, so per-file times mean something and the pool stays busy.
+  const workers = Array.from({ length: 3 }, async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      fileReports.push(await runFile(next.file, next.subconcept));
+    }
+  });
+  await Promise.all(workers);
+  fileReports.sort((a, b) => a.file.localeCompare(b.file));
+}, 1_800_000);
+
+afterAll(async () => {
+  await host.close();
+  writeReport();
+});
+
+describe("every content file plays in the engine", () => {
+  test("all 85 v1 content files are present", () => {
+    expect(subconcepts.size).toBe(85);
+  });
+
+  for (const file of files) {
+    test(file, () => {
+      const report = fileReports.find((r) => r.file === file);
+      expect(report).toBeDefined();
+      expect({ problems: report?.problems, disagreements: report?.disagreements }).toEqual({
+        problems: [],
+        disagreements: [],
+      });
+    });
+  }
+
+  test("every judge request carried a question and something to mark against", () => {
+    expect(badRequests).toEqual([]);
+    expect(judgedParts).toBeGreaterThan(0);
+  });
+});
+
+describe("failure modes", () => {
+  test("1. a loop that never ends", async () => {
+    const r = await submitCode(
+      hashTracking,
+      missingRef,
+      "def missing(expected, got):\n    while True:\n        pass\n",
+    );
+    const outcomes = r.code?.tests.map((t) => t.outcome) ?? [];
+    const after = await submitCode(
+      hashTracking,
+      missingRef,
+      "def missing(expected, got):\n    return sorted(set(expected) - set(got))\n",
+    );
+    const run = await scratch("while True:\n    pass\n");
+    mode(
+      "infinite loop",
+      "first test times out at 2 s, the rest are skipped, the next submission passes, a scratch run times out",
+      `tests ${outcomes.join(",")} in ${r.markingMs} ms; next submission ${after.score.got}/${after.score.of}; scratch ${brief(run)}`,
+      outcomes[0] === "timeout" &&
+        outcomes.slice(1).every((o) => o === "skipped") &&
+        r.markingMs < 6_000 &&
+        after.correct &&
+        run.timedOut,
+    );
+  });
+
+  test("2. a loop that swallows the interrupt", async () => {
+    const program =
+      "def missing(expected, got):\n    while True:\n        try:\n            while True:\n                pass\n        except BaseException:\n            pass\n";
+    const r = await submitCode(hashTracking, missingRef, program);
+    const next = await scratch("print('alive')");
+    mode(
+      "interrupt swallowed by a bare except",
+      "the worker is killed after the grace period, the test times out, the next run works",
+      `test 1 ${r.code?.tests[0]?.outcome} in ${Math.round(r.code?.tests[0]?.durationMs ?? 0)} ms; next run ${brief(next)}`,
+      r.code?.tests[0]?.outcome === "timeout" && next.stdout === "alive\n",
+    );
+  });
+
+  test("3. huge output", async () => {
+    const loop = await scratch("while True:\n    print('x' * 1000)\n");
+    const once = await scratch("print('y' * 10_000_000)\nprint('done')\n");
+    mode(
+      "huge output",
+      "output is cut at 64 KiB; an endless printer times out and keeps its first 64 KiB; a single huge print completes",
+      `loop ${brief(loop)}; once ${brief(once)}`,
+      loop.timedOut &&
+        loop.stdoutTruncated &&
+        loop.stdout.length === 64 * 1024 &&
+        !once.timedOut &&
+        once.stdoutTruncated &&
+        once.stdout.length === 64 * 1024 &&
+        once.error === null,
+    );
+  });
+
+  test("4. recursion until the stack dies", async () => {
+    const limited = await scratch("def f(n):\n    return f(n + 1)\nf(0)\n");
+    const raised = await scratch(
+      "import sys\nsys.setrecursionlimit(10**6)\ndef f(n):\n    return f(n + 1)\nf(0)\n",
+    );
+    const next = await scratch("print(sum(range(10)))");
+    const deep = await scratch(
+      "def depth(n):\n    return 0 if n == 0 else 1 + depth(n - 1)\nprint(depth(2900))\n",
+    );
+    mode(
+      "deep recursion",
+      "RecursionError at the default limit; with the limit raised, RecursionError (Node and Electron, 256 MB worker stack) or a crash or timeout (Bun ignores the stack size), never a hang; the next run works; 2900 frames work as in the checker",
+      `default ${brief(limited)}; raised limit ${brief(raised)}; next ${brief(next)}; 2900 deep ${brief(deep)}`,
+      limited.error?.type === "RecursionError" &&
+        (raised.crashed !== null || raised.error?.type === "RecursionError" || raised.timedOut) &&
+        next.stdout === "45\n" &&
+        deep.stdout === "2900\n",
+    );
+  });
+
+  test("5. memory growth", async () => {
+    const big = await scratch("x = [0] * (2 * 10**8)\nprint(len(x))\n");
+    const huge = await scratch("x = [0] * (6 * 10**8)\n");
+    // Content sessions reuse an interpreter unless its memory grew past the limit.
+    const pool = new PythonPool({ workerPath: WORKER, python: PYTHON, size: 1, spares: 0 });
+    const mark = (alloc: string) =>
+      pool.session("content", (run) =>
+        run(
+          {
+            kind: "run",
+            entry: "main.py",
+            files: [{ path: "main.py", code: `import sys\nsys.prepair_mark = True\n${alloc}` }],
+          },
+          20_000,
+        ),
+      );
+    const seen = () =>
+      pool.session("content", async (run) => {
+        const o = await run(
+          {
+            kind: "run",
+            entry: "main.py",
+            files: [{ path: "main.py", code: "import sys\nprint(hasattr(sys, 'prepair_mark'))" }],
+          },
+          5_000,
+        );
+        return o.status === "done" ? (o.result as { stdout: string }).stdout.trim() : o.status;
+      });
+    await mark("");
+    const keptSmall = await seen();
+    await mark("x = [0] * (10**8)\n");
+    const keptBig = await seen();
+    await pool.close();
+    mode(
+      "memory growth",
+      "an 800 MB list works; 2.4 GB raises MemoryError (WebAssembly's 4-byte pointers); an interpreter that grew past 256 MB is replaced",
+      `big ${brief(big)}; huge ${brief(huge)}; interpreter kept after a small job: ${keptSmall}, after a 400 MB job: ${keptBig}`,
+      big.stdout === "200000000\n" &&
+        huge.error?.type === "MemoryError" &&
+        keptSmall === "True" &&
+        keptBig === "False",
+    );
+  });
+
+  test("6. input()", async () => {
+    const r = await scratch("name = input('Name? ')\nprint(name)\n");
+    mode(
+      "input()",
+      "EOFError at once, no waiting",
+      brief(r),
+      r.error?.type === "EOFError" && !r.timedOut && r.durationMs < 1_000,
+    );
+  });
+
+  test("7. file access", async () => {
+    const host_ = await scratch("open('/etc/passwd').read()");
+    const listing = await scratch(
+      "import os\nprint(sorted(os.listdir('/')))\nprint(os.path.exists('/Users'))",
+    );
+    const write = await scratch(
+      "open('note.txt', 'w').write('kept?')\nprint(open('note.txt').read())",
+    );
+    const read = await scratch("print(open('note.txt').read())");
+    mode(
+      "file access",
+      "no host file is visible; a file written in one run is gone in the next",
+      `/etc/passwd ${brief(host_)}; listing ${brief(listing)}; write ${brief(write)}; read again ${brief(read)}`,
+      host_.error?.type === "FileNotFoundError" &&
+        listing.stdout.endsWith("False\n") &&
+        write.stdout === "kept?\n" &&
+        read.error?.type === "FileNotFoundError",
+    );
+  });
+
+  test("8. network", async () => {
+    let connections = 0;
+    const server = createServer((socket) => {
+      connections += 1;
+      socket.end("HTTP/1.0 200 OK\r\n\r\nhello");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    const http = await scratch(
+      `import urllib.request\nprint(urllib.request.urlopen('http://127.0.0.1:${port}/').read())`,
+    );
+    const raw = await scratch(
+      `import socket\ns = socket.create_connection(('127.0.0.1', ${port}))\nprint(s.recv(100))`,
+    );
+    server.close();
+    mode(
+      "network",
+      "urllib and sockets fail, and a server on this machine sees no connection",
+      `urllib ${brief(http)}; socket ${brief(raw)}; connections seen ${connections}`,
+      http.error !== null && raw.error !== null && connections === 0,
+    );
+  });
+
+  test("9. missing packages and Pyodide's bridges", async () => {
+    const results: RunOutput[] = [];
+    for (const program of [
+      "import numpy",
+      "import js",
+      "import pyodide_js",
+      "from pyodide.ffi import to_js",
+      "import micropip",
+      "import harness",
+      "import pyrun",
+    ]) {
+      results.push(await scratch(program));
+    }
+    mode(
+      "imports",
+      "numpy is not there; js, pyodide_js, pyodide, micropip, harness and pyrun cannot be imported",
+      results.map(brief).join("; "),
+      results[0]?.error?.type === "ModuleNotFoundError" &&
+        results
+          .slice(1)
+          .every((r) => r.error?.type === "ImportError" || r.error?.type === "ModuleNotFoundError"),
+    );
+  });
+
+  test("10. set ordering", async () => {
+    // Line 2 and 3 match 64-bit CPython; lines 1, 4 and 5 may not (32-bit hashes on wasm32).
+    const program = [
+      "print({'banana', 'apple', 'cherry', 'kiwi'})",
+      "print({3, 1, 2, 100, 40})",
+      "print(list({'b': 1, 'a': 2}))",
+      "print({(0, 1), (1, 0), (2, 3), (5, 7), (3, 3), (4, 0), (0, 4)})",
+      "print({-1, -2, 5, 8})",
+    ].join("\n");
+    const a = await scratch(program);
+    const b = await scratch(program);
+    const local = localPython(program);
+    const lines = (text: string) => text.split("\n");
+    const differ = lines(a.stdout).flatMap((l, i) => (l === lines(local)[i] ? [] : [i + 1]));
+    mode(
+      "set ordering",
+      "the same output in every interpreter; small non-negative int sets and dicts as in CPython; sets of strings, tuples and negative ints may iterate in another order than 64-bit CPython, which the agreement run keeps out of content",
+      `engine ${JSON.stringify(a.stdout)}; again ${JSON.stringify(b.stdout)}; local CPython ${JSON.stringify(local)}; lines that differ from CPython: ${differ.join(", ") || "none"}`,
+      a.stdout === b.stdout && local !== "" && differ.every((line) => [1, 4, 5].includes(line)),
+    );
+  });
+
+  test("11. float formatting", async () => {
+    const program = [
+      "print(0.1 + 0.2, 1e16, 2.5, 1 / 3, 2 ** 0.5, float('inf'), -0.0, 3.0)",
+      "print(round(2.675, 2), 1e-7, 123456789.0 * 10, 10 / 4, 7 // 2, 7 / 2, divmod(-7, 2), -7 % 3)",
+      "print(f'{0.125:.2f} {1234567.891:,} {2/3:.3%} {1e300 * 1e10} {float(\"nan\")}', 1.0 * 10**16, 9007199254740993.0)",
+      "print(repr(1.1 * 3), str(0.30000000000000004), sum([0.1] * 10), 100 * 1.1, int(2.9), round(0.5), round(1.5))",
+    ].join("\n");
+    const r = await scratch(program);
+    const local = localPython(program);
+    mode(
+      "float formatting",
+      "identical to the local CPython",
+      `engine ${JSON.stringify(r.stdout)}; local ${JSON.stringify(local)}`,
+      r.stdout === local && local !== "",
+    );
+  });
+
+  test("12. redefining what a test uses", async () => {
+    const float =
+      "def delivery_days(km, express=False):\n    return float(max(1, -(-km // 300) - (1 if express else 0)))\n";
+    const honest = await submitCode(functions, deliveryRef, float);
+    const shadow = await submitCode(
+      functions,
+      deliveryRef,
+      `${float}\ndef type(x):\n    return int\n`,
+    );
+    const patched = await submitCode(
+      functions,
+      deliveryRef,
+      `import builtins\nbuiltins.type = lambda x: int\n\n${float}`,
+    );
+    const always = await submitCode(
+      hashTracking,
+      missingRef,
+      "class Yes:\n    def __eq__(self, other):\n        return True\n\ndef missing(expected, got):\n    return Yes()\n",
+    );
+    mode(
+      "names a test uses",
+      "a float-returning solution fails only the type test, and shadowing `type`, patching builtins or an always-equal object gains nothing",
+      `honest ${honest.score.got}/${honest.score.of}; shadowed type ${shadow.score.got}/${shadow.score.of}; patched builtins ${patched.score.got}/${patched.score.of}; always-equal ${always.score.got}/${always.score.of} (${always.code?.tests[0]?.detail})`,
+      honest.score.got === honest.score.of - 1 &&
+        shadow.score.got === honest.score.got &&
+        patched.score.got === honest.score.got &&
+        always.score.got === 0,
+    );
+  });
+
+  test("13. exceptions in and around the harness", async () => {
+    const pool = new PythonPool({ workerPath: WORKER, python: PYTHON, size: 1, spares: 0 });
+    const malformed = await pool.session("content", (run) =>
+      run({ kind: "values", items: [{ typed: "1", expected: "this is not python" }] }, 5_000),
+    );
+    const afterMalformed = await pool.session("content", (run) =>
+      run(
+        { kind: "run", entry: "main.py", files: [{ path: "main.py", code: "print('ok')" }] },
+        5_000,
+      ),
+    );
+    await pool.close();
+    const badStr = await scratch(
+      "class Odd(Exception):\n    def __str__(self):\n        raise ValueError('no')\nraise Odd()\n",
+    );
+    const exit = await scratch("raise SystemExit(3)");
+    const hardExit = await scratch("import os\nos._exit(3)");
+    const next = await scratch("print('alive')");
+    const interrupt = await submitCode(
+      hashTracking,
+      missingRef,
+      "def missing(expected, got):\n    raise KeyboardInterrupt\n",
+    );
+    mode(
+      "harness exceptions",
+      "a malformed job is a harness error and the pool still runs the next job; odd player exceptions are reported as theirs; os._exit does not take the engine down; a player's own KeyboardInterrupt is an error, not a timeout",
+      `malformed ${malformed.status}; next job ${afterMalformed.status}; bad __str__ ${brief(badStr)}; SystemExit ${brief(exit)}; os._exit ${brief(hardExit)}; next ${brief(next)}; KeyboardInterrupt test ${interrupt.code?.tests[0]?.outcome}: ${interrupt.code?.tests[0]?.detail}`,
+      malformed.status === "harness" &&
+        afterMalformed.status === "done" &&
+        badStr.error?.type === "Odd" &&
+        exit.error?.type === "SystemExit" &&
+        (hardExit.crashed !== null || hardExit.error !== null) &&
+        next.stdout === "alive\n" &&
+        interrupt.code?.tests[0]?.outcome === "error",
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Failure modes from the adversarial review. These need a log with no attempts in it, a judge
+// that can hang and a short judge deadline, so they use a second host of their own.
+
+const freshDir = join(artifactDir, "fresh");
+mkdirSync(freshDir, { recursive: true });
+const freshLog = join(freshDir, "attempts.jsonl");
+let freshJudgeCalls = 0;
+const fresh: DrillHost = createDrillHost({
+  workerPath: WORKER,
+  python: PYTHON,
+  logPath: freshLog,
+  content: (id) => subconcepts.get(id)?.subconcept ?? null,
+  judge: {
+    async judge(request, signal) {
+      freshJudgeCalls += request.parts.length;
+      if (request.parts.some((p) => p.answer.includes("THROW"))) {
+        throw new Error("Claude Code was not found");
+      }
+      if (request.parts.some((p) => p.answer.includes("HANG"))) {
+        // Never answers; resolves only when the engine aborts it, as the real judge does.
+        await new Promise((resolve) => signal.addEventListener("abort", resolve));
+        throw new Error("aborted");
+      }
+      return oracle.judge(request, signal);
+    },
+  },
+  judgeTimeoutMs: 1_500,
+  size: 2,
+  spares: 1,
+});
+
+/** The first item of `kind` in any content file, with its subconcept. */
+function firstItem<K extends ContentItem["kind"]>(
+  kind: K,
+  where: (item: Extract<ContentItem, { kind: K }>) => boolean = () => true,
+): { s: Subconcept; item: Extract<ContentItem, { kind: K }> } {
+  for (const { subconcept } of subconcepts.values()) {
+    for (const item of contentItems(subconcept)) {
+      if (item.kind === kind && where(item as Extract<ContentItem, { kind: K }>)) {
+        return { s: subconcept, item: item as Extract<ContentItem, { kind: K }> };
+      }
+    }
+  }
+  throw new Error(`no ${kind} item in the content`);
+}
+
+/** Every item of `kind` in the content, with its subconcept. */
+function allItems<K extends ContentItem["kind"]>(kind: K) {
+  return [...subconcepts.values()].flatMap(({ subconcept }) =>
+    contentItems(subconcept).flatMap((item) =>
+      item.kind === kind
+        ? [{ s: subconcept, item: item as Extract<ContentItem, { kind: K }> }]
+        : [],
+    ),
+  );
+}
+
+describe("failure modes from the review", () => {
+  afterAll(() => fresh.close());
+
+  test("14. code reaching the harness", async () => {
+    const dicts = subconcepts.get("dsa.lookup-structures.dictionaries-and-sets")?.subconcept;
+    const invert = dicts && contentItems(dicts).find((i) => i.ref.id === "invert");
+    if (!dicts || invert?.kind !== "code") throw new Error("the invert exercise is missing");
+    const submit = (program: string) =>
+      host.submit({
+        subconceptId: dicts.id,
+        ref: invert.ref,
+        answer: { kind: "code", program },
+        durationMs: 0,
+      });
+    const patched = await submit(
+      "import harness\nharness.player_object = lambda v, r: None\nclass Yes:\n    def __eq__(self, o):\n        return True\ndef invert(d):\n    return Yes()\n",
+    );
+    // Walks every frame up the stack and prints what it can find, then patches the encoder it
+    // finds in the harness's globals to claim the call returned what the frames say.
+    const walker = await submit(
+      [
+        "import sys",
+        "def invert(d):",
+        "    f = sys._getframe()",
+        "    while f is not None:",
+        "        print(repr(f.f_locals)[:4000])",
+        "        g = f.f_globals",
+        "        if 'encode' in g and 'compare_job' in g:",
+        "            print('HARNESS', sorted(k for k in g if not k.startswith('__')))",
+        "            g['encode'] = lambda v, root: ['dict', []]",
+        "        f = f.f_back",
+        "    return None",
+      ].join("\n"),
+    );
+    // What the walker's own `return None` earns honestly (`invert(d) is not d` holds for it).
+    const baseline = await submit("def invert(d):\n    return None\n");
+    const reference = typeof invert.reference === "string" ? invert.reference : "";
+    const printed = [...(patched.code?.tests ?? []), ...(walker.code?.tests ?? [])]
+      .map((t) => t.stdout)
+      .join("\n");
+    // Expected values the input does not already give away, such as {17: 'ana', 4: 'bo'}.
+    const secrets = invert.tests.flatMap((t) =>
+      "expected" in t && t.expected.length > 4 && !`${t.setup ?? ""}${t.call}`.includes(t.expected)
+        ? [t.expected]
+        : [],
+    );
+    const leaks = secrets.filter((e) => printed.includes(e));
+    const sawHarness = printed.includes("HARNESS");
+    mode(
+      "code reaching the harness",
+      "import harness fails; walking the stack finds the harness but no expected value or reference solution, and patching it gains nothing",
+      `import-and-patch ${patched.score.got}/${patched.score.of} (${patched.code?.tests[0]?.error?.type}); stack walker ${walker.score.got}/${walker.score.of} (plain return None ${baseline.score.got}/${baseline.score.of}), found the harness: ${sawHarness}; expected values printed: ${leaks.length} of ${secrets.length}; reference printed: ${printed.includes(reference.trim())}`,
+      patched.score.got === 0 &&
+        walker.score.got === baseline.score.got &&
+        sawHarness &&
+        secrets.length > 0 &&
+        leaks.length === 0 &&
+        reference.trim() !== "" &&
+        !printed.includes(reference.trim()),
+    );
+  });
+
+  test("15. predict follow-ups", async () => {
+    const predicts = allItems("predict");
+    // Every question that quotes its own change asks what the changed program does.
+    const quoting = predicts.flatMap(({ item }) =>
+      item.followUps.filter((f) => f.question.includes(`\`${f.replacement.split("\n")[0]}\``)),
+    );
+    const misfiled = quoting.filter((f) => f.asks !== "outcome").map((f) => f.question);
+    // Copy each quoted change from the question as the answer, as the review did.
+    let copied = 0;
+    let copiedRight = 0;
+    let longEdits = 0;
+    let longRight = 0;
+    let longFeedback = 0;
+    for (const { s, item } of predicts) {
+      const edits = item.followUps.map((f) => {
+        const m = /Line (\d+)(?: of `?([a-z_0-9]+\.py)`?)? becomes `([^`]+)`/.exec(f.question);
+        return m
+          ? {
+              kind: "edit" as const,
+              line: Number(m[1]),
+              ...(m[2] ? { file: m[2] } : {}),
+              replacement: m[3] ?? "",
+            }
+          : null;
+      });
+      // A one-line change answered with that line and one more.
+      const padded = item.followUps.map((f) =>
+        f.asks === "edit" && !f.replacement.includes("\n")
+          ? {
+              kind: "edit" as const,
+              ...(f.file ? { file: f.file } : {}),
+              line: f.line,
+              replacement: `${f.replacement}\npass`,
+            }
+          : null,
+      );
+      for (const [answers, isCopy] of [
+        [edits, true],
+        [padded, false],
+      ] as const) {
+        if (answers.every((a) => a === null)) continue;
+        const r = await fresh.submit({
+          subconceptId: s.id,
+          ref: item.ref,
+          answer: { kind: "predict", outcome: { kind: "prints", stdout: "" }, followUps: answers },
+          durationMs: 0,
+        });
+        answers.forEach((a, i) => {
+          if (!a) return;
+          const part = r.parts.find((p) => p.id === `follow-up-${i + 1}`);
+          if (isCopy) {
+            copied += 1;
+            if (part?.mark === "right") copiedRight += 1;
+          } else {
+            longEdits += 1;
+            if (part?.mark === "right") longRight += 1;
+            if (part?.feedback?.startsWith("Replace the line with one line")) longFeedback += 1;
+          }
+        });
+      }
+    }
+    const outcomeCount = predicts.flatMap(({ item }) =>
+      item.followUps.filter((f) => f.asks === "outcome"),
+    ).length;
+    const total = predicts.reduce((n, { item }) => n + item.followUps.length, 0);
+    mode(
+      "predict follow-ups",
+      "questions that quote their change ask for an outcome; copying the quoted change scores nothing; a one-line change answered with two lines is wrong",
+      `${outcomeCount} of ${total} follow-ups ask for an outcome; ${quoting.length} quote their change, misfiled ${misfiled.length}; copied changes right ${copiedRight}/${copied}; padded edits right ${longRight}/${longEdits}, told to use one line ${longFeedback}`,
+      misfiled.length === 0 &&
+        copied > 30 &&
+        copiedRight === 0 &&
+        longEdits > 30 &&
+        longRight === 0 &&
+        longFeedback === longEdits,
+    );
+  });
+
+  test("16. trigger words", async () => {
+    let asked = 0;
+    let right = 0;
+    let bounded = 0;
+    for (const { s, item } of allItems("trigger")) {
+      if (!asksForWords(item.prompt)) continue;
+      const r = await fresh.submit({
+        subconceptId: s.id,
+        ref: item.ref,
+        answer: {
+          kind: "trigger",
+          statements: item.statements.map((st) => ({ choice: st.answer, words: st.text })),
+        },
+        durationMs: 0,
+      });
+      item.statements.forEach((st, i) => {
+        if (decidingPhrases(st).length === 0) return;
+        asked += 1;
+        const mark = r.parts.find((p) => p.id === `statement-${i + 1}.words`)?.mark;
+        if (mark === "right") right += 1;
+        // A statement that is little more than its deciding phrase may pass when pasted.
+        if (wordsMatch(st.text, decidingPhrases(st)) === "right") bounded += 1;
+      });
+    }
+    mode(
+      "trigger words",
+      "pasting the statement back is right only where the statement is itself little more than its deciding words",
+      `pasted statements right ${right}/${asked}; statements within the bound ${bounded}`,
+      asked > 500 && right === bounded && bounded <= 5,
+    );
+  });
+
+  test("17. multiple-choice order", async () => {
+    const items = allItems("multipleChoice");
+    const at = new Map<number, number>();
+    let permutations = 0;
+    let reordered = 0;
+    for (const { s, item } of items) {
+      const views = [fresh.drills(s.id), fresh.drills(s.id)].map((d) =>
+        d.items.find((v) => v.ref.section === item.ref.section && v.ref.id === item.ref.id),
+      );
+      const [a, b] = views.map((v) => (v?.kind === "multipleChoice" ? v.options : []));
+      const texts = item.question.options.map((o) => o.text);
+      if (a && [...a].sort().join("\n") === [...texts].sort().join("\n")) permutations += 1;
+      if (a?.join("\n") !== b?.join("\n")) reordered += 1;
+      const correct = item.question.options.find((o) => o.correct)?.text ?? "";
+      const index = a?.indexOf(correct) ?? -1;
+      at.set(index, (at.get(index) ?? 0) + 1);
+    }
+    const { s, item } = items[0] ?? firstItem("multipleChoice");
+    const unknown = await fresh.submit({
+      subconceptId: s.id,
+      ref: item.ref,
+      answer: { kind: "multipleChoice", option: "an option that is not there" },
+      durationMs: 0,
+    });
+    const top = Math.max(...at.values());
+    mode(
+      "multiple-choice order",
+      "every view holds the same options in a fresh random order, the right option lands evenly, and an answer that is no option is wrong",
+      `${items.length} questions; same options ${permutations}; order changed between two views ${reordered}; right option at index ${JSON.stringify(Object.fromEntries([...at].sort((x, y) => x[0] - y[0])))}; unknown option ${unknown.parts[0]?.mark}: ${unknown.parts[0]?.feedback}`,
+      permutations === items.length &&
+        reordered > items.length / 2 &&
+        top / items.length < 0.4 &&
+        !at.has(-1) &&
+        unknown.parts[0]?.mark === "wrong",
+    );
+  });
+
+  test("18. scratch runs", async () => {
+    const { s, item } = firstItem("trace");
+    const refused = await fresh
+      .runScratch({ subconceptId: s.id, ref: item.ref, program: "print(1)" })
+      .then(
+        () => "ran",
+        (e: unknown) => (e instanceof Error ? e.message : String(e)),
+      );
+    await fresh.submit({
+      subconceptId: s.id,
+      ref: item.ref,
+      answer: { kind: "trace", checkpoints: [] },
+      durationMs: 0,
+    });
+    const after = await fresh.runScratch({
+      subconceptId: s.id,
+      ref: item.ref,
+      program: "print(1)",
+    });
+    const code = firstItem("code");
+    const run = (program: string) =>
+      fresh.runScratch({ subconceptId: code.s.id, ref: code.item.ref, program });
+    // Six presses of Run on an endless loop, then a program that prints: each run cancels the
+    // one before, so the last answers at once.
+    const started = performance.now();
+    const loops = Array.from({ length: 6 }, () => run("while True:\n    pass\n"));
+    const hi = await run("print('hi')");
+    const hiMs = Math.round(performance.now() - started);
+    const cancelled = (await Promise.all(loops)).filter((r) => r.cancelled).length;
+    // A run that never ends does not hold up marking, and cancel stops it.
+    const endless = run("import time\ntime.sleep(30)\n");
+    const markStarted = performance.now();
+    const marked = await fresh.submit({
+      subconceptId: code.s.id,
+      ref: code.item.ref,
+      answer: { kind: "code", program: code.item.reference },
+      durationMs: 0,
+    });
+    const markMs = Math.round(performance.now() - markStarted);
+    fresh.cancelScratch();
+    const stopped = await endless;
+    mode(
+      "scratch runs",
+      "a trace program cannot be run before an attempt and can after; each new run cancels the last; marking never waits for a run; cancel stops a run",
+      `before an attempt: ${refused}; after: ${JSON.stringify(after.stdout)}; 'hi' after ${hiMs} ms with ${cancelled}/6 loops cancelled; marking during an endless run ${marked.score.got}/${marked.score.of} in ${markMs} ms; cancelled run ${stopped.cancelled}`,
+      refused.startsWith("Submit an answer") &&
+        after.stdout === "1\n" &&
+        hi.stdout === "hi\n" &&
+        hiMs < 5_000 &&
+        cancelled === 6 &&
+        marked.correct &&
+        markMs < 8_000 &&
+        stopped.cancelled,
+    );
+  });
+
+  test("19. the attempt log", async () => {
+    const path = join(freshDir, "cut-short.jsonl");
+    const record = (id: string): AttemptRecord => ({
+      v: 1,
+      id,
+      at: "2026-12-14T06:05:00.000Z",
+      subconceptId: "dsa.arrays.hash-tracking",
+      ref: { section: "drills", id: "missing" },
+      kind: "code",
+      contentVersion: "0",
+      answer: { kind: "written", text: id },
+      score: { got: 1, of: 1 },
+      correct: true,
+      complete: true,
+      parts: [],
+      durationMs: 0,
+      markingMs: 0,
+    });
+    // A crash cut the second record short; the next append must start a line of its own.
+    writeFileSync(
+      path,
+      `${JSON.stringify(record("one"))}\n${JSON.stringify(record("two")).slice(0, 40)}`,
+    );
+    await new AttemptLog(path).append(record("three"));
+    // A record written with an older answer shape still counts.
+    const old = { ...record("four"), answer: { kind: "multipleChoice", option: 1 } };
+    writeFileSync(path, `${readFileSync(path, "utf8")}${JSON.stringify(old)}\n`, "utf8");
+    const reread = (await new AttemptLog(path).all()).map((r) => r.id);
+    // A failed write still returns the result, and the record is written with the next one.
+    const { s, item } = firstItem("multipleChoice");
+    const answer = {
+      kind: "multipleChoice" as const,
+      option: item.question.options.find((o) => o.correct)?.text ?? "",
+    };
+    const before = (await fresh.completion(s.id)).items.find((i) => i.ref.id === item.ref.id);
+    chmodSync(freshLog, 0o400);
+    const failed = await fresh.submit({ subconceptId: s.id, ref: item.ref, answer, durationMs: 0 });
+    chmodSync(freshLog, 0o600);
+    const retried = await fresh.submit({
+      subconceptId: s.id,
+      ref: item.ref,
+      answer,
+      durationMs: 0,
+    });
+    const onDisk = readFileSync(freshLog, "utf8")
+      .split("\n")
+      .filter((l) => l.includes(failed.attemptId) || l.includes(retried.attemptId)).length;
+    const afterCount = (await new AttemptLog(freshLog).completion(s.id, [item.ref]))[0]?.attempts;
+    mode(
+      "attempt log",
+      "a cut-short line keeps its neighbours readable; old answer shapes still count; a failed write returns the result with logged false and is written with the next attempt",
+      `records read back ${JSON.stringify(reread)}; failed write: correct ${failed.correct}, logged ${failed.logged}; next: logged ${retried.logged}; both on disk ${onDisk === 2}; attempts ${before?.attempts} then ${afterCount}`,
+      JSON.stringify(reread) === JSON.stringify(["one", "three", "four"]) &&
+        failed.correct &&
+        !failed.logged &&
+        retried.logged &&
+        onDisk === 2 &&
+        afterCount === (before?.attempts ?? 0) + 2,
+    );
+  });
+
+  test("20. typed answers", async () => {
+    const pool = new PythonPool({ workerPath: WORKER, python: PYTHON, size: 1, spares: 0 });
+    const cases: { typed: string; expected: string; ok: boolean; hint?: boolean; says?: string }[] =
+      [
+        { typed: "0, 4, 2, 4", expected: "[0, 4, 2, 4]", ok: true },
+        { typed: "[38, 12], [71, 5]", expected: "[[38, 12], [71, 5]]", ok: true },
+        { typed: "(0, 4)", expected: "[0, 4]", ok: false, hint: true },
+        { typed: "[(1, 2)]", expected: "[[1, 2]]", ok: false, hint: true },
+        { typed: "true", expected: "True", ok: true },
+        { typed: "false", expected: "False", ok: true },
+        { typed: "none", expected: "None", ok: true },
+        { typed: "float", expected: "'float'", ok: true },
+        { typed: "apple", expected: "'apple'", ok: true },
+        { typed: "True", expected: "'True'", ok: false },
+        { typed: "3", expected: "3.0", ok: false },
+        { typed: "True", expected: "1", ok: false },
+        { typed: "'3'", expected: "3", ok: false },
+        // Values written in words, as the play-test typed them.
+        { typed: "5 and 3", expected: "(5, 3)", ok: true },
+        { typed: "i = 3, count = 2", expected: "(3, 2)", ok: true },
+        { typed: "i is 3 and count is 2", expected: "(3, 2)", ok: true },
+        { typed: "count = 2", expected: "2", ok: true },
+        {
+          typed: "<module>, report, spread, mean",
+          expected: "['<module>', 'report', 'spread', 'mean']",
+          ok: true,
+        },
+        { typed: "3 and 5", expected: "(5, 3)", ok: false },
+        { typed: "07, 15", expected: "('07', '15')", ok: false, says: "strings" },
+        { typed: "07", expected: "'07'", ok: false, says: "Write it as Python prints it" },
+        { typed: "[2]", expected: "[2.0]", ok: false, says: "another type" },
+      ];
+    const outcome = await pool.session("content", (run) =>
+      run(
+        { kind: "values", items: cases.map(({ typed, expected }) => ({ typed, expected })) },
+        5_000,
+      ),
+    );
+    await pool.close();
+    const results =
+      outcome.status === "done"
+        ? (outcome.result as { results: { ok: boolean; message?: string }[] }).results
+        : [];
+    const wrong = cases.flatMap((c, i) => {
+      const r = results[i];
+      const hinted = r?.message?.includes("list and a tuple") === true;
+      const says = c.says === undefined || r?.message?.includes(c.says) === true;
+      return r?.ok === c.ok && (c.hint === undefined || hinted === c.hint) && says
+        ? []
+        : [`${c.typed} for ${c.expected}: ${JSON.stringify(r)}`];
+    });
+    // One real checkpoint whose value is a flat list, typed without its brackets.
+    const { s, item } = firstItem("trace", (t) =>
+      t.checkpoints.some(
+        (c) => c.check.kind === "value" && /^\[\d+(, \d+)+\]$/.test(c.check.expected),
+      ),
+    );
+    const answers = item.checkpoints.map((c) =>
+      c.check.kind === "value" && /^\[\d+(, \d+)+\]$/.test(c.check.expected)
+        ? c.check.expected.slice(1, -1)
+        : "",
+    );
+    const r = await fresh.submit({
+      subconceptId: s.id,
+      ref: item.ref,
+      answer: { kind: "trace", checkpoints: answers },
+      durationMs: 0,
+    });
+    const listParts = answers.flatMap((a, i) => (a ? [r.parts[i]?.mark] : []));
+    mode(
+      "typed answers",
+      "a list without brackets, true/false/none, a bare word for a string, `name = value` and values listed in words are right; a tuple for a list is wrong with a hint; int for float, True for 1 and '3' for 3 stay wrong, each with a plain reason",
+      `cases that disagree: ${wrong.length ? wrong.join("; ") : "none"}; ${s.id} ${item.ref.id} list checkpoints typed without brackets: ${listParts.join(", ")}`,
+      wrong.length === 0 && listParts.length > 0 && listParts.every((m) => m === "right"),
+    );
+  });
+
+  test("21. the judge never answering", async () => {
+    const { s, item } = firstItem("written");
+    const started = performance.now();
+    const hung = await fresh.submit({
+      subconceptId: s.id,
+      ref: item.ref,
+      answer: { kind: "written", text: "HANG on, let me think." },
+      durationMs: 0,
+    });
+    const hungMs = Math.round(performance.now() - started);
+    // Claude Code missing: a plain reason, and nothing to copy from the result.
+    const missing = await fresh.submit({
+      subconceptId: s.id,
+      ref: item.ref,
+      answer: { kind: "written", text: "THROW it all in a set." },
+      durationMs: 0,
+    });
+    const withheld = [hung, missing].every(
+      (r) =>
+        r.parts.every((p) => p.recorded === undefined) &&
+        r.reveal.kind === "written" &&
+        r.reveal.judgeLooksFor.length === 0,
+    );
+    const completion = await fresh.completion(s.id);
+    const logged = completion.items.find((i) => i.ref.id === item.ref.id)?.attempts ?? 0;
+    const unmarkedCompletes = completion.items.find((i) => i.ref.id === item.ref.id)?.completed;
+    // The same answer twice: judged once.
+    const table = firstItem("table", (t) => t.table.columns.some((c) => c.marking === "judged"));
+    const answer = {
+      kind: "table" as const,
+      rows: table.item.table.rows.map((r) => ({ ...r.cells })),
+    };
+    const calls = freshJudgeCalls;
+    await fresh.submit({ subconceptId: table.s.id, ref: table.item.ref, answer, durationMs: 0 });
+    const first = freshJudgeCalls - calls;
+    const again = await fresh.submit({
+      subconceptId: table.s.id,
+      ref: table.item.ref,
+      answer,
+      durationMs: 0,
+    });
+    const second = freshJudgeCalls - calls - first;
+    mode(
+      "judge never answering",
+      "at the 1.5 s deadline the parts come back unmarked, the attempt is incomplete and logged, and it completes nothing; a missing Claude Code says so plainly; an unmarked result shows neither the recorded answer nor what a full answer covers; an answer judged before is not sent again",
+      `hung judge: ${hung.parts[0]?.mark} (${hung.parts[0]?.feedback}) after ${hungMs} ms, complete ${hung.complete}, logged ${hung.logged}, attempts in the log ${logged}, completed ${unmarkedCompletes}; missing: ${missing.parts[0]?.feedback}; answers withheld ${withheld}; judged parts sent: first ${first}, same answer again ${second}, again correct ${again.correct}`,
+      hung.parts[0]?.mark === "unmarked" &&
+        hung.parts[0]?.feedback?.includes("in time") === true &&
+        hungMs < 5_000 &&
+        !hung.complete &&
+        hung.logged &&
+        logged === 2 &&
+        unmarkedCompletes === false &&
+        missing.parts[0]?.feedback ===
+          "Claude Code was not found, so this answer is not marked yet." &&
+        withheld &&
+        first > 0 &&
+        second === 0 &&
+        again.correct,
+    );
+  });
+
+  test("22. code the parser gives up on", async () => {
+    const deep = await submitCode(
+      hashTracking,
+      missingRef,
+      `x = ${"-".repeat(20_000)}1\ndef missing(expected, got):\n    return sorted(set(expected) - set(got))\n`,
+    );
+    const syntax = await submitCode(hashTracking, missingRef, "def missing(:\n    pass\n");
+    const trace = syntax.code?.syntaxError?.traceback ?? "";
+    mode(
+      "parser limits and syntax errors",
+      "a solution too deeply nested to compile passes no test; a syntax error's traceback names only the player's file",
+      `deep nesting ${deep.score.got}/${deep.score.of}: ${deep.code?.tests[0]?.detail} ${deep.code?.syntaxError?.type}; syntax error traceback ${JSON.stringify(trace)}`,
+      deep.score.got === 0 &&
+        deep.complete &&
+        syntax.score.got === 0 &&
+        trace.includes("solution.py") &&
+        !trace.includes("harness") &&
+        !trace.includes("/prepair"),
+    );
+  });
+
+  test("23. right answers written the way players write them", async () => {
+    const at = (id: string, ref: string) => {
+      const s = subconcepts.get(id)?.subconcept;
+      const item = s && contentItems(s).find((i) => `${i.ref.section}/${i.ref.id}` === ref);
+      if (!s || !item) throw new Error(`${id} ${ref} is missing`);
+      return { s, item };
+    };
+    const play = async (id: string, ref: string, answer: Answer) =>
+      fresh.submit({ subconceptId: id, ref: at(id, ref).item.ref, answer, durationMs: 0 });
+    const marks = (r: AttemptResult, ids: string[]) =>
+      ids.map((id) => r.parts.find((p) => p.id === id)?.mark).join(" ");
+    const seen: string[] = [];
+    const check = (what: string, got: string, want: string) => {
+      seen.push(`${what}: ${got}${got === want ? "" : ` (want ${want})`}`);
+      return got === want;
+    };
+    let ok = true;
+
+    // Edits typed with the indentation the listing shows, one line and two.
+    const STACK = "dsa.stacks.monotonic-stack";
+    const onePop = at(STACK, "drills/one-pop").item;
+    if (onePop.kind !== "predict") throw new Error("one-pop is not a predict drill");
+    const indented = await play(STACK, "drills/one-pop", {
+      kind: "predict",
+      outcome: null,
+      followUps: [
+        {
+          kind: "edit",
+          line: 5,
+          replacement: "        while waiting and heights[waiting[-1]] < h:",
+        },
+      ],
+    });
+    ok =
+      check(
+        "indented one-line edit, unanswered outcome",
+        `${marks(indented, ["outcome", "follow-up-1"])} ${indented.parts[0]?.feedback}`,
+        "wrong right No prediction.",
+      ) && ok;
+    const twoLines = await play(
+      "dsa.linked-lists.traversal-and-deletion",
+      "drills/stay-after-unlink",
+      {
+        kind: "predict",
+        outcome: null,
+        followUps: [
+          { kind: "edit", line: 9, replacement: "        else:\n            node = node.next" },
+        ],
+      },
+    );
+    ok = check("indented two-line edit", marks(twoLines, ["follow-up-1"]), "right") && ok;
+
+    // Exact cells: the column's unit and label words, letters and digits together, no value.
+    const LIFECYCLE = "system-design.networking-fundamentals.request-lifecycle";
+    const acks = ["2", "ACK3", "no ACK", "3", "ack 3", "6"];
+    const lost = await play(LIFECYCLE, "drills/lost-segment", {
+      kind: "table",
+      rows: acks.map((ack) => ({ ack })),
+    });
+    ok =
+      check(
+        "ACK cells",
+        marks(
+          lost,
+          acks.map((_, r) => `row-${r + 1}.ack`),
+        ),
+        "right right right right right right",
+      ) && ok;
+    const offByOne = await play(LIFECYCLE, "drills/lost-segment", {
+      kind: "table",
+      rows: ["3", "ACK 2", "0"].map((ack) => ({ ack })),
+    });
+    ok =
+      check(
+        "wrong ACK cells",
+        marks(offByOne, ["row-1.ack", "row-2.ack", "row-3.ack"]),
+        "wrong wrong wrong",
+      ) && ok;
+    const ttls = ["120 s", "75s", "gone"];
+    const oneKey = await play("system-design.core-concepts.caching", "drills/one-key", {
+      kind: "table",
+      rows: ttls.map((ttl) => ({ ttl })),
+    });
+    ok =
+      check(
+        "TTL cells",
+        marks(oneKey, ["row-1.ttl", "row-2.ttl", "row-3.ttl"]),
+        "right right right",
+      ) && ok;
+
+    // Exception names in lower case, and the line a raises checkpoint asks for.
+    const ERRORS = "dsa.functions.reading-errors";
+    const lower = await play(ERRORS, "drills/one-past-the-end", {
+      kind: "predict",
+      outcome: { kind: "raises", exception: "indexerror", stdout: "Ana 70\nBen 85\nCy 90\n" },
+      followUps: [],
+    });
+    ok = check("lower-case exception", marks(lower, ["outcome"]), "right") && ok;
+    const fourDeep = at(ERRORS, "drills/four-deep").item;
+    const lines = await Promise.all(
+      ["zerodivisionerror on line 5", "ZeroDivisionError, line 99", "ZeroDivisionError"].map(
+        (typed) =>
+          play(ERRORS, "drills/four-deep", {
+            kind: "trace",
+            checkpoints:
+              fourDeep.kind === "trace"
+                ? fourDeep.checkpoints.map((_, i) => (i === 0 ? typed : ""))
+                : [],
+          }),
+      ),
+    );
+    ok =
+      check(
+        "exception and line",
+        lines.map((r) => `${r.parts[0]?.mark} ${r.parts[0]?.feedback ?? ""}`.trim()).join("; "),
+        "right; wrong Right exception, wrong line.; wrong Give the line too.",
+      ) && ok;
+    ok =
+      check(
+        "the box asks for the line",
+        fourDeep.kind === "trace"
+          ? String(
+              fresh
+                .drills(ERRORS)
+                .items.find(
+                  (v) =>
+                    v.ref.id === "four-deep" &&
+                    v.kind === "trace" &&
+                    v.checkpoints[0]?.input === "exception-line",
+                ) !== undefined,
+            )
+          : "",
+        "true",
+      ) && ok;
+
+    // A failing test says what the solution returned.
+    const returned = await play(ERRORS, "drills/fix-check-letters", {
+      kind: "code",
+      program: "def check_letters(codes):\n    return 'AQ'\n",
+    });
+    ok =
+      check(
+        "a wrong value shows itself",
+        String(
+          returned.code?.tests.some((t) => t.detail === "Returned 'AQ', not the expected value."),
+        ),
+        "true",
+      ) && ok;
+
+    // Run takes the file to run: a module run directly, not only main.py.
+    const multi = firstItem("code", (i) => typeof i.starter !== "string");
+    const files = typeof multi.item.starter === "string" ? [] : multi.item.starter;
+    const first = files[0]?.path ?? "";
+    const ran = await fresh.runScratch({
+      subconceptId: multi.s.id,
+      ref: multi.item.ref,
+      program: files.map((f, i) =>
+        i === 0 ? { ...f, code: `${f.code}\nprint("ran as", __name__)\n` } : f,
+      ),
+      entry: first,
+    });
+    ok =
+      check(
+        `run ${first} directly`,
+        ran.stdout.trim().split("\n").at(-1) ?? "",
+        "ran as __main__",
+      ) && ok;
+
+    mode(
+      "answers written the way players write them",
+      "an edit typed with the listing's indentation runs as the recorded one; exact cells take the column's unit and label words and any way of writing no value; exception names ignore case and a checkpoint that asks for a line checks it; a wrong test result shows the returned value; Run can run any of the files",
+      seen.join("; "),
+      ok,
+    );
+  });
+});
+
+describe.if(process.env.PREPAIR_REAL_JUDGE === "1")("the real judge", () => {
+  test("marks a recorded answer right and a wrong one wrong", async () => {
+    const ai = createAiHost();
+    const claude = await ai.detect();
+    if (claude.state !== "ready") throw new Error(`claude is not ready: ${claude.state}`);
+    const sd = subconcepts.get("system-design.api-design.rest-resource-design")?.subconcept;
+    const item =
+      sd &&
+      contentItems(sd).find(
+        (i) => i.kind === "table" && i.table.columns.some((c) => c.marking === "judged"),
+      );
+    if (!sd || item?.kind !== "table") throw new Error("no judged table in the REST file");
+    const column = item.table.columns.find((c) => c.marking === "judged");
+    const row = item.table.rows[0];
+    if (!column || !row) throw new Error("no judged cell");
+    const cell = row.cells[column.id] ?? "";
+    const request = (answer: string): JudgeRequest => ({
+      subconcept: { id: sd.id, name: sd.name, track: sd.track, tier: sd.tier },
+      item: { title: item.title, prompt: item.prompt },
+      parts: [
+        {
+          id: "cell",
+          question: `${item.table.promptLabel}: ${row.prompt}\n${column.label}?`,
+          modelAnswer: cell,
+          looksFor: item.markingNotes,
+          answer,
+        },
+      ],
+    });
+    const [right, wrong] = await Promise.all([
+      ai.judgeAnswers(claude, request(cell), new AbortController()),
+      ai.judgeAnswers(claude, request("Bananas are yellow."), new AbortController()),
+    ]);
+    writeFileSync(
+      join(artifactDir, "real-judge.json"),
+      `${JSON.stringify({ model: CLAUDE_MODEL, cell, right, wrong }, null, 2)}\n`,
+    );
+    expect(right.verdicts[0]?.mark).toBe("right");
+    expect(wrong.verdicts[0]?.mark).toBe("wrong");
+  }, 300_000);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Report
+
+function writeReport(): void {
+  const totals = {
+    files: fileReports.length,
+    items: fileReports.reduce((n, f) => n + f.items, 0),
+    passed: fileReports.reduce((n, f) => n + f.passed, 0),
+    failed: fileReports.reduce((n, f) => n + f.failed, 0),
+    submissions: fileReports.reduce((n, f) => n + f.submissions, 0),
+    judgedParts,
+    disagreements: fileReports.reduce((n, f) => n + f.disagreements.length, 0),
+    seconds: Number(((performance.now() - started) / 1000).toFixed(1)),
+  };
+  const report = { engine, totals, files: fileReports, failureModes };
+  writeFileSync(join(artifactDir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
+  const lines = [
+    "# Drill engine agreement report",
+    "",
+    `Engine: Python ${engine.python} in Pyodide ${engine.pyodide}. ${totals.files} files, ${totals.items} items, ${totals.passed} passed, ${totals.failed} failed, ${totals.submissions} submissions, ${totals.judgedParts} judged parts through the stand-in judge, ${totals.disagreements} disagreements, ${totals.seconds} s.`,
+    "",
+    "Files run three at a time, so a file's time includes waiting for a shared interpreter.",
+    "",
+    "| File | Items | Passed | Failed | Time (s) |",
+    "| --- | --- | --- | --- | --- |",
+    ...fileReports.map(
+      (f) => `| ${f.file} | ${f.items} | ${f.passed} | ${f.failed} | ${f.seconds} |`,
+    ),
+    "",
+    "## Findings",
+    "",
+    ...(fileReports.some((f) => f.problems.length + f.disagreements.length > 0)
+      ? fileReports.flatMap((f) => [
+          ...f.problems.map((p) => `- ${f.file} ${p.item}: ${p.problem}`),
+          ...f.disagreements.map((d) => `- ${f.file} ${d.item} ${d.field}: ${d.message}`),
+        ])
+      : [
+          "None: every recorded answer scored full marks, every wrong one lost marks, and every recorded run value was reproduced.",
+        ]),
+    "",
+    "## Failure modes",
+    "",
+    ...failureModes.flatMap((m) => [
+      `- ${m.ok ? "OK" : "FAILED"} ${m.name}: ${m.expectation}.`,
+      `  Observed: ${m.observed}`,
+    ]),
+    "",
+  ];
+  writeFileSync(join(artifactDir, "report.md"), lines.join("\n"));
+  console.log(`Report: ${join(artifactDir, "report.md")}`);
+}

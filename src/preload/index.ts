@@ -1,10 +1,11 @@
 import { contextBridge, type IpcRendererEvent, ipcRenderer } from "electron";
-import type {
-  EventChannel,
-  IpcChannel,
-  PrepairApi,
-  PrepairEvents,
-  PrepairInvoke,
+import {
+  type EventChannel,
+  type IpcChannel,
+  type PrepairApi,
+  type PrepairEvents,
+  type PrepairInvoke,
+  SAVE_NOTE_NOW,
 } from "../shared/ipc";
 
 function invoke<C extends IpcChannel>(
@@ -17,9 +18,26 @@ function invoke<C extends IpcChannel>(
 const api = {
   getAppInfo: () => invoke("getAppInfo"),
   detectClaude: () => invoke("detectClaude"),
-  startMatch: () => invoke("startMatch"),
+  startMatch: (subconceptId) => invoke("startMatch", subconceptId),
   submitAnswer: (matchId, text) => invoke("submitAnswer", matchId, text),
   abortMatch: (matchId) => invoke("abortMatch", matchId),
+  startAssistant: (context) => invoke("startAssistant", context),
+  askAssistant: (sessionId, text, context) => invoke("askAssistant", sessionId, text, context),
+  closeAssistant: (sessionId) => invoke("closeAssistant", sessionId),
+  listNotes: () => invoke("listNotes"),
+  readNote: (path) => invoke("readNote", path),
+  writeNote: (path, content) => invoke("writeNote", path, content),
+  createNote: (folder, name) => invoke("createNote", folder, name),
+  getSubconceptPage: (subconceptId) => invoke("getSubconceptPage", subconceptId),
+  // Drills (src/main/drills.ts).
+  getDrills: (subconceptId) => invoke("getDrills", subconceptId),
+  submitDrillAttempt: (request) => invoke("submitDrillAttempt", request),
+  runDrillCode: (request) => invoke("runDrillCode", request),
+  cancelDrillRun: () => invoke("cancelDrillRun"),
+  getDrillCompletion: (subconceptId) => invoke("getDrillCompletion", subconceptId),
+  saveNoteNow(path, content) {
+    ipcRenderer.sendSync(SAVE_NOTE_NOW, path, content);
+  },
   on<E extends EventChannel>(channel: E, listener: (payload: PrepairEvents[E]) => void) {
     // Payloads come from main and are trusted to match the contract.
     const handler = (_event: IpcRendererEvent, payload: PrepairEvents[E]) => listener(payload);

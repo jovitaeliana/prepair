@@ -1,7 +1,27 @@
 import { join } from "node:path";
-import { app, BrowserWindow, shell } from "electron";
+import { app, BrowserWindow, Menu, type MenuItemConstructorOptions, shell } from "electron";
+import { aiHandlers } from "./ai";
+import { drillHandlers } from "./drills";
 import { registerIpcHandlers } from "./ipc";
-import { matchHandlers } from "./matches";
+import { notesHandlers, notesRoot, openNotesBundle, watchNotes } from "./notes";
+import { pageHandlers } from "./page";
+
+/**
+ * Replaces Electron's default menu, which binds Cmd+R to reload: a reload would wipe a running
+ * recall match. Developer tools stay available in development only. Nothing here binds Cmd+T:
+ * the renderer owns it for the sidebar's new tab, in text fields too.
+ */
+function appMenu(): Menu {
+  const template: MenuItemConstructorOptions[] = [
+    { role: "appMenu" },
+    { role: "editMenu" },
+    ...(app.isPackaged
+      ? []
+      : [{ label: "Develop", submenu: [{ role: "toggleDevTools" as const }] }]),
+    { role: "windowMenu" },
+  ];
+  return Menu.buildFromTemplate(template);
+}
 
 function createWindow(): void {
   const window = new BrowserWindow({
@@ -28,6 +48,8 @@ function createWindow(): void {
     if (url.startsWith("https://")) void shell.openExternal(url);
     return { action: "deny" };
   });
+  // The app is one page: no link, in a note or a reply, may navigate its window away.
+  window.webContents.on("will-navigate", (event) => event.preventDefault());
 
   // electron-vite sets ELECTRON_RENDERER_URL to the Vite dev server during `electron-vite dev`.
   const devServerUrl = process.env.ELECTRON_RENDERER_URL;
@@ -38,16 +60,23 @@ function createWindow(): void {
   }
 }
 
-registerIpcHandlers({
-  getAppInfo: () => ({
-    name: app.getName(),
-    version: app.getVersion(),
-    electronVersion: process.versions.electron,
-  }),
-  ...matchHandlers(),
-});
-
-void app.whenReady().then(() => {
+void app.whenReady().then(async () => {
+  // The notes bundle is generated before the first window, so the sidebar finds it complete.
+  const root = notesRoot();
+  const notes = await openNotesBundle(root);
+  watchNotes(root);
+  registerIpcHandlers({
+    getAppInfo: () => ({
+      name: app.getName(),
+      version: app.getVersion(),
+      electronVersion: process.versions.electron,
+    }),
+    ...aiHandlers(notes),
+    ...notesHandlers(notes),
+    ...pageHandlers(),
+    ...drillHandlers(),
+  });
+  Menu.setApplicationMenu(appMenu());
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

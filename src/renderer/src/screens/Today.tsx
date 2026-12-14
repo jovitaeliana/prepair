@@ -102,9 +102,7 @@ export function Today() {
   const { go } = useAppShell();
   const { me, partner, due, next, partnerActivity } = useToday();
   const [featured, ...rest] = due;
-  const openNext = next
-    ? () => go({ screen: "subconcept", id: next.subconceptId, step: next.step })
-    : undefined;
+  const openNext = next ? () => go({ screen: "subconcept", id: next.subconceptId }) : undefined;
   const partnerDsa = partner.tracks.dsa;
 
   return (

@@ -29,10 +29,13 @@ function message(e: unknown): string {
 }
 
 /**
- * Starts a match when first mounted and follows it to its grade.
+ * Starts a match on the subconcept when first mounted and follows it to its grade.
  * `onGraded` runs once, from the event, when the judge's grade arrives.
  */
-export function useRecallMatch(onGraded: (grade: Grade) => void): RecallMatch {
+export function useRecallMatch(
+  subconceptId: string,
+  onGraded: (grade: Grade) => void,
+): RecallMatch {
   const [phase, setPhase] = useState<MatchPhase>("starting");
   const [subconceptName, setSubconceptName] = useState<string | null>(null);
   const [turns, setTurns] = useState<TranscriptTurn[]>([]);
@@ -98,7 +101,7 @@ export function useRecallMatch(onGraded: (grade: Grade) => void): RecallMatch {
     // Strict mode mounts twice in development; a match costs quota, so start only once.
     if (started.current) return;
     started.current = true;
-    window.prepair.startMatch().then(
+    window.prepair.startMatch(subconceptId).then(
       (result) => {
         if (aborted.current) {
           void window.prepair.abortMatch(result.matchId).catch(() => undefined);
@@ -117,7 +120,7 @@ export function useRecallMatch(onGraded: (grade: Grade) => void): RecallMatch {
         setPhase("failed");
       },
     );
-  }, [apply]);
+  }, [apply, subconceptId]);
 
   const submit = useCallback((text: string) => {
     const id = matchId.current;

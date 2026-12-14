@@ -1,4 +1,3 @@
-import { useState } from "react";
 import {
   type LadderSubconcept,
   type LadderTier,
@@ -37,14 +36,6 @@ function SubconceptChip({ subconcept }: { subconcept: LadderSubconcept }) {
   const { progress } = subconcept;
   const className =
     progress.state === "new" ? "cl new" : progress.state === "in-progress" ? "cl cur" : "cl";
-  if (!subconcept.open) {
-    return (
-      <div className={className}>
-        <span>{subconcept.name}</span>
-        <StepDots subconcept={subconcept} />
-      </div>
-    );
-  }
   return (
     <button
       type="button"
@@ -131,8 +122,10 @@ function TierRow({ tier, track }: { tier: LadderTier; track: Track }) {
   );
 }
 
-export function Ladder() {
-  const [track, setTrack] = useState<Track>("dsa");
+export function Ladder({ track }: { track: Track }) {
+  const { replace } = useAppShell();
+  // The track lives in the history entry, so back restores it.
+  const setTrack = (t: Track) => replace({ screen: "ladder", track: t });
   const ladder = useLadder(track);
   const top = [...ladder.tiers].reverse();
 

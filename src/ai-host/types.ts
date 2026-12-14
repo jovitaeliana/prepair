@@ -1,5 +1,6 @@
 // The AI host's public interface. Pure types: safe to import from the renderer.
 import type { PlayerNotes, Subconcept } from "../content/schema";
+import type { JudgeRequest, JudgeVerdict } from "../drill-host/types";
 import type { Grade } from "./grade";
 
 /** Result of looking for the local Claude Code install. */
@@ -69,9 +70,90 @@ export interface MatchSession {
   readonly done: Promise<MatchResult>;
 }
 
+/** The seven steps of the subconcept loop. */
+export type LoopStepName =
+  "primer" | "drills" | "notes" | "recall" | "leetcode" | "reimplement" | "review";
+
+/**
+ * What the assistant may say. Learn: explain and answer. Practice: hints and questions only.
+ * Testing: no assistant at all. The app sets it from the step (see phase.ts), never the model.
+ */
+export type AssistantPhase = "learn" | "practice" | "testing";
+
+/**
+ * Where the player is, as the assistant sees it. Only public page content and the path of the
+ * page's note: never the rubric or drill answer keys. The assistant reads notes only through
+ * its read-only tools (see NotesReader).
+ */
+export interface AssistantContext {
+  page: "today" | "ladder" | "pair" | "profile" | "result" | "subconcept";
+  /** The note that belongs to the page, relative to the notes bundle root. Subconcepts only. */
+  note?: string;
+  subconcept?: {
+    name: string;
+    track: string;
+    tier: string;
+    pattern: string;
+    step: LoopStepName;
+    /** The primer text the page shows. */
+    primer: string;
+    /** Titles of the subconcept's linked problems. */
+    problems: string[];
+    /** Prompts of the drills on the page, without answers. Empty off the drills step. */
+    drills: string[];
+  };
+}
+
+/** Events an assistant session emits for each question, in order. */
+export type AssistantEvent =
+  | { type: "assistant_delta"; text: string }
+  | { type: "assistant_message"; text: string }
+  /** The reply is complete and the session takes the next question. */
+  | { type: "assistant_ready" }
+  | { type: "assistant_failed"; message: string };
+
+/**
+ * Read-only access to the player's notes bundle, behind the bundle's own path guard. The
+ * assistant's tools use it; nothing in the AI host can write a note.
+ */
+export interface NotesReader {
+  /** Every note's path, relative to the bundle root. */
+  list(): Promise<string[]>;
+  /** A note's full text, or null when it does not exist. Rejects a path outside the bundle. */
+  read(path: string): Promise<string | null>;
+}
+
+export interface AssistantInput {
+  /** Fixed for the session. A new phase needs a new session. */
+  phase: AssistantPhase;
+  notes: NotesReader;
+  onEvent: (event: AssistantEvent) => void;
+}
+
+export interface AssistantSession {
+  readonly id: string;
+  readonly phase: Exclude<AssistantPhase, "testing">;
+  /**
+   * Sends a question with the page the player is on. Throws when that page belongs to another
+   * phase, or while the previous reply is still streaming.
+   */
+  ask(text: string, context: AssistantContext): void;
+  close(): void;
+  /** What the session reported about itself at startup. Resolves after the first question. */
+  readonly info: Promise<SessionInfo>;
+}
+
 export interface AiHost {
   /** Finds `claude`, reads its version and login state. Never throws. */
   detect(): Promise<ClaudeStatus>;
   /** Runs one recall match through the given install. */
   startMatch(claude: ReadyClaude, input: MatchInput): MatchSession;
+  /** Starts an assistant conversation for one phase. Throws for the Testing phase. */
+  startAssistant(claude: ReadyClaude, input: AssistantInput): AssistantSession;
+  /** Marks drill answers against the content's recorded answers, for the drill engine. */
+  judgeAnswers(
+    claude: ReadyClaude,
+    request: JudgeRequest,
+    abortController: AbortController,
+  ): Promise<{ verdicts: JudgeVerdict[]; costUsd: number }>;
 }

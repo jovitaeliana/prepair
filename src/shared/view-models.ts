@@ -1,7 +1,10 @@
 // What each renderer screen needs, independent of where the data comes from.
-// Today the renderer fills these from sample data (src/renderer/src/data/sample.ts); a later
-// milestone fills them from Convex queries. Pure types: no runtime imports.
+// Today the renderer fills these from page content main serves, the drill engine's attempt log
+// and sample data (src/renderer/src/data); a later milestone fills them from Convex queries.
+// Pure types: no runtime imports.
+import type { LoopStepName } from "../ai-host/types";
 import type { Tier, Track } from "../content/schema";
+import type { ItemRef } from "../drill-host/types";
 
 export type { Tier, Track };
 
@@ -59,7 +62,7 @@ export const LOOP_STEPS = [
   "leetcode",
   "reimplement",
   "review",
-] as const;
+] as const satisfies readonly LoopStepName[];
 
 export type LoopStep = (typeof LOOP_STEPS)[number];
 
@@ -115,8 +118,6 @@ export interface LadderSubconcept {
   id: string;
   name: string;
   progress: SubconceptProgress;
-  /** True when the subconcept page can be opened. */
-  open: boolean;
 }
 
 export interface LadderPattern {
@@ -132,7 +133,7 @@ export interface LadderTier {
   state: "locked" | "current" | "cleared" | "placed";
   /** Players whose rank in this track is in this tier. */
   players: (PlayerIdentity & { rank: Rank })[];
-  /** Filled for the current tier only. */
+  /** Every subconcept of the tier, each one openable. Empty for a locked tier. */
   patterns: LadderPattern[];
 }
 
@@ -163,45 +164,110 @@ export interface ArraySetViz {
   frames: ArraySetFrame[];
 }
 
-export interface Drill {
-  id: string;
-  prompt: string;
-  kind: "trace" | "predict" | "implement" | "trigger";
-  score: { got: number; of: number; unit?: "tests" };
-}
-
-export type PartnerNotes =
-  { state: "written"; body: string } | { state: "not-reached"; tier: Tier };
-
 export interface LeetCodeProblem {
   number: number;
   title: string;
   url: string;
-  difficulty: "easy" | "medium";
+  difficulty: "easy" | "medium" | "hard";
 }
 
-export interface SubconceptView {
+export interface ReadingLink {
+  title: string;
+  url: string;
+  /** Which part of the page to read, when not all of it. */
+  note: string | null;
+}
+
+/** The page's five sections, in order. "practice" is LeetCode, the exercises or the question set. */
+export const SECTION_IDS = ["learn", "drills", "recall", "practice", "review"] as const;
+export type SectionId = (typeof SECTION_IDS)[number];
+
+interface ItemBase {
+  /** Unique on the page, and the item's part of the route. */
+  key: string;
+  title: string;
+  /** The row's kind column: "lesson", "trace", "easy" and so on. */
+  label: string;
+  /** What the row shows before it has a score, such as "2 min" or "14 steps". Can be empty. */
+  meta: string;
+}
+
+/** A row of the page, as its content file defines it. */
+export type ItemContent = ItemBase &
+  (
+    | {
+        kind: "lesson";
+        /** The primer paragraph after its first sentence, which is the title. Can be empty. */
+        rest: string;
+        /** The code blocks that follow the paragraph in the primer. */
+        code: string[];
+      }
+    | { kind: "visual"; viz: ArraySetViz }
+    | { kind: "reading"; links: ReadingLink[]; references: ReadingLink[] }
+    | {
+        /** A drill, exercise or question: played through the drill engine, which serves it. */
+        kind: "drill" | "exercise" | "question";
+        ref: ItemRef;
+        /** Keys of the Learn rows that cover the item's subskills, in page order. */
+        readFirst: string[];
+      }
+    | { kind: "match" }
+    | { kind: "problem"; problem: LeetCodeProblem }
+    | { kind: "review"; review: "reimplement" | "spaced" }
+  );
+
+/** A row with the player's progress on it. */
+export type SubconceptItem = ItemContent & {
+  rr: number;
+  done: boolean;
+  /** The best score of an attempted drill, exercise or question, such as "75%", or null to
+   * show meta. */
+  score: string | null;
+};
+
+/** A section's rows before progress is added. */
+export interface PageSection {
+  id: SectionId;
+  title: string;
+  items: ItemContent[];
+}
+
+/**
+ * A subconcept page's public content, projected from its content file in main
+ * (src/main/page.ts): lessons, the drawing, links, rows and subskill titles. Never answers;
+ * drills, exercises and questions are rows only, and their public views come from the drill
+ * engine.
+ */
+export interface SubconceptPage extends SubconceptPlace {
+  sections: PageSection[];
+  subskills: { id: string; title: string }[];
+  /** Easy problems in the LeetCode set, which a recall match pass unlocks. */
+  easyProblems: number;
+}
+
+export interface SubconceptSection {
+  id: SectionId;
+  title: string;
+  items: SubconceptItem[];
+  /** What opens the section, such as "opens when drills are done", or null when open. */
+  locked: string | null;
+  /** The section was just finished: a passive strip asks the player to update their notes. */
+  notesNudge: boolean;
+}
+
+/** Where a subconcept sits in the curriculum. */
+export interface SubconceptPlace {
   id: string;
   name: string;
   track: Track;
   tier: Tier;
   pattern: string;
-  /** Steps before this one are done and steps after it are locked. */
-  current: LoopStep | "mastered";
-  primer: {
-    /** Plain text; spans between backticks are code. */
-    text: string;
-    viz: ArraySetViz;
-  };
-  drills: Drill[];
-  notes: { mine: string; partner: PartnerNotes };
-  recall: {
-    rrUpTo: number;
-    passPercent: number;
-    /** Current level, 0 to 5, of each subskill. */
-    subskills: { title: string; level: number }[];
-  };
-  leetcode: LeetCodeProblem[];
+}
+
+export interface SubconceptView extends SubconceptPlace {
+  sections: SubconceptSection[];
+  /** Current level, 0 to 5, of each subskill. */
+  subskills: { title: string; level: number }[];
 }
 
 export interface PairView {

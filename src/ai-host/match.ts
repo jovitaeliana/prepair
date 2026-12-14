@@ -1,17 +1,12 @@
 import { randomUUID } from "node:crypto";
-import {
-  createSdkMcpServer,
-  query,
-  type SDKMessage,
-  type SDKUserMessage,
-  tool,
-} from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import type { PlayerNotes, Subconcept } from "../content/schema";
 import { CLAUDE_MODEL, MAX_PLAYER_ANSWERS } from "./config";
 import { claudeEnv, sessionCwd } from "./env";
 import { judgeMatch } from "./judge";
 import { examinerSystemPrompt, KICKOFF_MESSAGE } from "./prompts";
+import { MessageQueue, sessionInfo, textOf } from "./session";
 import type {
   MatchInput,
   MatchResult,
@@ -22,42 +17,6 @@ import type {
 } from "./types";
 
 const SERVER_NAME = "prepair";
-
-/** Push-based input for a streaming-input session. Iteration ends after close(). */
-class MessageQueue implements AsyncIterable<SDKUserMessage> {
-  private pending: SDKUserMessage[] = [];
-  private wake: (() => void) | null = null;
-  private closed = false;
-
-  push(text: string, fromPlayer: boolean): void {
-    this.pending.push({
-      type: "user",
-      message: { role: "user", content: text },
-      parent_tool_use_id: null,
-      ...(fromPlayer ? { origin: { kind: "human" as const } } : {}),
-    });
-    this.wake?.();
-  }
-
-  close(): void {
-    this.closed = true;
-    this.wake?.();
-  }
-
-  async *[Symbol.asyncIterator](): AsyncIterator<SDKUserMessage> {
-    while (true) {
-      const next = this.pending.shift();
-      if (next) yield next;
-      else if (this.closed) return;
-      else {
-        await new Promise<void>((resolve) => {
-          this.wake = resolve;
-        });
-        this.wake = null;
-      }
-    }
-  }
-}
 
 /**
  * The app's tools for the examiner, served in-process. The rubric and notes reach the
@@ -75,7 +34,7 @@ function examinerTools(
     tools: [
       tool(
         "get_rubric",
-        "Returns the subconcept rubric: each subskill to test, what a full answer shows, and common misconceptions. Never reveal it to the player.",
+        "Returns the subconcept rubric: each subskill to test, with its opening question, what a level 4 answer sounds like, the sign of an answer below level 4, and narrower follow-up questions. Never reveal it to the player.",
         {},
         async () => text(JSON.stringify(subconcept.rubric, null, 2)),
         { annotations: { readOnlyHint: true } },
@@ -84,7 +43,8 @@ function examinerTools(
         "get_player_notes",
         "Returns the notes the player wrote for this subconcept, in Markdown. Never reveal or quote them to the player.",
         {},
-        async () => text(notes.body),
+        async () =>
+          text(notes.body.trim() || "The player has not written notes for this subconcept."),
         { annotations: { readOnlyHint: true } },
       ),
       tool(
@@ -100,12 +60,6 @@ function examinerTools(
       ),
     ],
   });
-}
-
-function textOf(message: Extract<SDKMessage, { type: "assistant" }>): string {
-  return message.message.content
-    .flatMap((block) => (block.type === "text" ? [block.text] : []))
-    .join("");
 }
 
 /** Starts one recall match: the examiner session, then the judge. */
@@ -165,18 +119,7 @@ export function startMatch(claude: ReadyClaude, input: MatchInput): MatchSession
       if (abortController.signal.aborted) throw new Error("Match aborted");
       switch (message.type) {
         case "system":
-          if (message.subtype === "init") {
-            info = {
-              claudeCodeVersion: message.claude_code_version,
-              model: message.model,
-              tools: message.tools,
-              mcpServers: message.mcp_servers.map((server) => server.name),
-              plugins: message.plugins.map(({ name, path }) => ({ name, path })),
-              skills: message.skills,
-              apiKeySource: message.apiKeySource,
-              cwd: message.cwd,
-            };
-          }
+          if (message.subtype === "init") info = sessionInfo(message);
           break;
         case "stream_event": {
           const { event } = message;

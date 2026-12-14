@@ -37,6 +37,23 @@ const paths = {
     </>
   ),
   external: <path d="M14 4.5h5.5V10M19.5 4.5 11 13M17 14v5.5H4.5V7H10" />,
+  chat: <path d="M4.5 5.5h15v10h-8l-4.5 3.5v-3.5h-2.5z" />,
+  note: (
+    <>
+      <path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5z" />
+      <path d="M14 3.5v5h5M9 13h6M9 16.5h4" />
+    </>
+  ),
+  folder: <path d="M3.5 6h6l2 2h9v11h-17z" />,
+  close: <path d="M7 7l10 10M17 7 7 17" />,
+  plus: <path d="M12 5.5v13M5.5 12h13" />,
+  search: (
+    <>
+      <circle cx="11" cy="11" r="6" />
+      <path d="m20 20-4.5-4.5" />
+    </>
+  ),
+  down: <path d="m6.5 9.5 5.5 5.5 5.5-5.5" />,
   panelLeft: (
     <>
       <rect x="3.5" y="4.5" width="17" height="15" rx="2" />

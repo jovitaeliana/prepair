@@ -25,7 +25,7 @@ export const FlagSchema = z.object({
   quote: z.string(),
 });
 
-/** What the judge call must return. Validated before use. */
+/** A verdict with its subskills in rubric order. judge.ts builds it from the structured output. */
 export const JudgeVerdictSchema = z.object({
   subskills: z.array(
     z.object({

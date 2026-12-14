@@ -1,0 +1,673 @@
+"""prepair's drill harness: runs inside Pyodide, one interpreter per worker thread.
+
+The worker imports this module next to the content checker's own runner, `pyrun`
+(scripts/content/pyrun.py), and calls `handle(job_json)` for each job, which returns JSON. A
+checkpoint value, a stdout comparison and a forbidden word therefore mean exactly what they mean
+in `bun run content:check`. Job kinds:
+
+- run: run a program as __main__ and report stdout, stderr and the exception, with a traceback
+  limited to the program's own files. Player code and content programs alike.
+- trace: run a content program with probes through pyrun.run_job (trusted content only).
+- test: one hidden test's call against a solution, in a fresh namespace, as the checker runs it.
+  The job carries only the setup and the call: the expected value and the reference solution
+  never enter an interpreter that runs player code. It reports the returned value, encoded with
+  exact builtin types only, or the exception raised.
+- compare: encoded returned values against the tests' expected values, with ==, as the checker
+  compares them. Runs in a content interpreter, so player code cannot reach the verdict.
+- names: the top-level names a reference solution defines that shadow a builtin.
+- check: the forbidden words a solution uses, and its first file that does not compile.
+- values: typed checkpoint answers against recorded expected values, with pyrun.same_value.
+
+Timeouts come from outside: the worker's interrupt buffer raises KeyboardInterrupt, and the
+pool kills the worker when that does not end the job. Output past OUTPUT_LIMIT characters is
+dropped, so printing in a loop cannot grow memory.
+"""
+
+import ast
+import builtins
+import collections
+import contextlib
+import io
+import json
+import math
+import os
+import re
+import shutil
+import sys
+import tempfile
+import traceback
+
+import pyrun
+
+OUTPUT_LIMIT = 64 * 1024
+RECURSION_LIMIT = 3000  # As in pyrun.main, so deep recursion means the same in both.
+TRACEBACK_FRAMES = 30
+HOME = os.getcwd()
+
+# The builtins as they were before any player code ran. Player code may assign to `builtins`;
+# each test starts from this copy, and expected values are evaluated against it.
+PRISTINE = dict(builtins.__dict__)
+
+
+class Capped(io.TextIOBase):
+    """A text sink that keeps the first `limit` characters and drops the rest."""
+
+    def __init__(self, limit=OUTPUT_LIMIT):
+        self.parts = []
+        self.size = 0
+        self.limit = limit
+        self.truncated = False
+
+    def writable(self):
+        return True
+
+    def write(self, s):
+        if not isinstance(s, str):
+            raise TypeError(f"write() argument must be str, not {type(s).__name__}")
+        room = self.limit - self.size
+        if len(s) > room:
+            self.truncated = True
+            s = s[: max(room, 0)]
+        if s:
+            self.parts.append(s)
+            self.size += len(s)
+        return len(s)
+
+    def value(self):
+        return "".join(self.parts)
+
+
+# ---------------------------------------------------------------------------------------------
+# A fresh directory per job, and the interpreter state each job starts from
+
+
+class Workspace:
+    """Writes a job's files to a new directory, puts it first on sys.path and makes it the
+    working directory; on exit removes it and every module imported from it."""
+
+    def __init__(self, files):
+        self.files = files
+
+    def __enter__(self):
+        self.root = os.path.realpath(tempfile.mkdtemp(prefix="job-")) + os.sep
+        self.sources = pyrun.write_files(self.root, self.files)
+        sys.path.insert(0, self.root)
+        os.chdir(self.root)
+        return self
+
+    def __exit__(self, *exc):
+        os.chdir(HOME)
+        if self.root in sys.path:
+            sys.path.remove(self.root)
+        for name in list(sys.modules):
+            if (getattr(sys.modules[name], "__file__", None) or "").startswith(self.root):
+                del sys.modules[name]
+        shutil.rmtree(self.root, ignore_errors=True)
+        return False
+
+
+def reset_interpreter():
+    """Undoes what earlier player code in this interpreter may have changed globally."""
+    sys.settrace(None)
+    sys.setprofile(None)
+    sys.setrecursionlimit(RECURSION_LIMIT)
+    current = builtins.__dict__
+    if current != PRISTINE:
+        current.clear()
+        current.update(PRISTINE)
+
+
+def safe_str(e):
+    try:
+        return str(e)[:2000]
+    except BaseException:
+        return "(the exception's message could not be read)"
+
+
+def describe(e, root):
+    """An exception as the player reads it: type, message, where in their files, and a
+    traceback that shows only their own frames, with paths relative to their files."""
+    file, line = pyrun.located(e, root)
+    # The innermost frames only: a RecursionError can carry tens of thousands, and formatting
+    # them all takes longer than the job's deadline.
+    frames = [
+        f
+        for f in traceback.extract_tb(e.__traceback__, limit=-TRACEBACK_FRAMES)
+        if (f.filename or "").startswith(root)
+    ]
+    lines = ["Traceback (most recent call last):\n"] if frames else []
+    lines += traceback.format_list(frames)
+    try:
+        lines += traceback.format_exception_only(type(e), e)
+    except BaseException:
+        lines.append(f"{type(e).__name__}: {safe_str(e)}\n")
+    text = "".join(lines).replace(root, "")
+    return {
+        "type": type(e).__name__,
+        "message": safe_str(e),
+        "file": file,
+        "line": line,
+        "traceback": text[-4000:],
+    }
+
+
+# ---------------------------------------------------------------------------------------------
+# Jobs
+
+
+def run_job(job):
+    """Runs `entry` as __main__, as pyrun.run_job does without probes, and also reports stderr
+    and a readable traceback."""
+    with Workspace(job["files"]) as ws:
+        entry = os.path.join(ws.root, job["entry"])
+        out, err = Capped(), Capped()
+        g = {"__name__": "__main__", "__file__": entry, "__builtins__": builtins}
+        exception = None
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                exec(compile(ws.sources[entry], entry, "exec"), g)
+        except BaseException as e:
+            exception = describe(e, ws.root)
+        return {
+            "stdout": out.value(),
+            "stdoutTruncated": out.truncated,
+            "stderr": err.value(),
+            "exception": exception,
+        }
+
+
+def trace_job(job):
+    """A content program with probes, through the checker's own run_job."""
+    with Workspace([]) as ws:
+        return pyrun.run_job(job, ws.root)
+
+
+# The builtin classes a returned value may be (`type(x)` tests return one), by name. The encoder
+# runs after reset_interpreter, so the builtins it uses are the real ones.
+BUILTIN_TYPES = {
+    t: t.__name__
+    for t in (int, float, complex, bool, str, bytes, list, tuple, dict, set, frozenset, range,
+              type(None), object, type)
+}
+BUILTIN_TYPES.update({c: c.__name__ for c in vars(builtins).values()
+                      if isinstance(c, type) and issubclass(c, BaseException)})
+TYPES_BY_NAME = {name: t for t, name in BUILTIN_TYPES.items()}
+# Containers by exact class, compared with `is` so a metaclass cannot pose as one.
+CONTAINERS = (
+    (list, "list"),
+    (tuple, "tuple"),
+    (set, "set"),
+    (frozenset, "frozenset"),
+    (dict, "dict"),
+    (collections.deque, "deque"),
+    (collections.Counter, "Counter"),
+    (collections.OrderedDict, "OrderedDict"),
+    (collections.defaultdict, "defaultdict"),
+)
+MAPPINGS = ("dict", "Counter", "OrderedDict", "defaultdict")
+ENCODE_NODES = 200_000
+ENCODE_CHARS = 8_000_000
+ENCODE_DEPTH = 1000
+
+
+class Unencodable(Exception):
+    pass
+
+
+def encode(value, root):
+    """A returned value as JSON-ready data that only exact builtin and collections types can
+    produce. Anything else (an object of the player's own class, which could decide == itself,
+    or an object that contains itself) raises Unencodable with a description for the player."""
+    budget = {"nodes": 0, "chars": 0}
+    active = set()
+
+    def enc(v, depth):
+        budget["nodes"] += 1
+        if budget["nodes"] > ENCODE_NODES or depth > ENCODE_DEPTH:
+            raise Unencodable("a value too large to compare")
+        t = type(v)
+        if v is None:
+            return ["none"]
+        if t is bool:
+            return ["bool", v]
+        if t is int:
+            return ["int", hex(v)]
+        if t is float:
+            return ["float", float.__repr__(v)]
+        if t is complex:
+            return ["complex", float.__repr__(v.real), float.__repr__(v.imag)]
+        if t is str or t is bytes:
+            budget["chars"] += len(v)
+            if budget["chars"] > ENCODE_CHARS:
+                raise Unencodable("a value too large to compare")
+            return ["str", str.__str__(v)] if t is str else ["bytes", bytes.hex(v)]
+        if t is range:
+            return ["range", hex(v.start), hex(v.stop), hex(v.step)]
+        if t is type and any(v is k for k in BUILTIN_TYPES):
+            return ["type", BUILTIN_TYPES[v]]
+        tag = next((n for k, n in CONTAINERS if k is t), None)
+        if tag is not None:
+            if id(v) in active:
+                raise Unencodable("a value that contains itself")
+            active.add(id(v))
+            try:
+                if tag in MAPPINGS:
+                    items = [[enc(k, depth + 1), enc(x, depth + 1)]
+                             for k, x in list(dict.items(v))]
+                    return [tag, items]
+                if tag == "deque":
+                    return ["deque", [enc(x, depth + 1) for x in list(v)], v.maxlen]
+                return [tag, [enc(x, depth + 1) for x in list(v)]]
+            finally:
+                active.discard(id(v))
+        module = sys.modules.get(getattr(t, "__module__", None) or "")
+        if (getattr(module, "__file__", None) or "").startswith(root):
+            raise Unencodable(f"a {t.__name__} object from your code")
+        raise Unencodable(f"a {t.__name__} object, which the tests cannot compare")
+
+    return enc(value, 0)
+
+
+def decode(data):
+    """The value `encode` described, built from scratch in this interpreter."""
+    tag = data[0]
+    if tag == "none":
+        return None
+    if tag == "bool":
+        return bool(data[1])
+    if tag == "int":
+        return int(data[1], 16)
+    if tag == "float":
+        return float(data[1])
+    if tag == "complex":
+        return complex(float(data[1]), float(data[2]))
+    if tag == "str":
+        return str(data[1])
+    if tag == "bytes":
+        return bytes.fromhex(data[1])
+    if tag == "range":
+        return range(int(data[1], 16), int(data[2], 16), int(data[3], 16))
+    if tag == "type":
+        return TYPES_BY_NAME[data[1]]
+    if tag in ("dict", "Counter", "OrderedDict", "defaultdict"):
+        pairs = [(decode(k), decode(v)) for k, v in data[1]]
+        if tag == "defaultdict":
+            return collections.defaultdict(None, pairs)
+        return {"dict": dict, "Counter": collections.Counter,
+                "OrderedDict": collections.OrderedDict}[tag](pairs)
+    if tag == "deque":
+        return collections.deque((decode(x) for x in data[1]), data[2])
+    kinds = {"list": list, "tuple": tuple, "set": set, "frozenset": frozenset}
+    return kinds[tag](decode(x) for x in data[1])
+
+
+def shield(ns, keep):
+    """Removes names that shadow a builtin, unless the reference solution defines them too: a
+    player's own `sorted` or `type` must not change what a test's call means."""
+    for name in list(ns):
+        if name in PRISTINE and name not in keep and not name.startswith("__"):
+            del ns[name]
+
+
+def top_level_names(source):
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return set()
+    names = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for t in targets:
+                names.update(n.id for n in ast.walk(t) if isinstance(n, ast.Name))
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            names.update((a.asname or a.name).split(".")[0] for a in node.names)
+    return names
+
+
+def names_job(job):
+    """The names a reference solution defines that are also builtins (content only)."""
+    return {"names": sorted(n for n in top_level_names(job["source"]) if n in PRISTINE)}
+
+
+def test_job(job):
+    """One hidden test, run the way pyrun.tests_job runs it: a fresh namespace, `from solution
+    import *` for a single file, the setup, then the call. Reports what the call returned or
+    raised; whether that passes is decided by compare_job in another interpreter."""
+    test = job["test"]
+    with Workspace(job["files"]) as ws:
+        reset_interpreter()
+        # The test's own namespace gets its own copy of the builtins, so a player's module that
+        # assigns to `builtins` while it is imported cannot change what the call means.
+        ns = {"__builtins__": dict(PRISTINE), "__name__": "__test__"}
+        out = Capped()
+        result = {}
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(Capped(0)):
+                if job["single"]:
+                    exec("from solution import *", ns)
+                    shield(ns, job["keep"])
+                if test.get("setup"):
+                    exec(test["setup"], ns)
+                got = eval(test["call"], ns)
+        except BaseException as e:
+            reset_interpreter()
+            name = type(e).__name__
+            result = {
+                "outcome": "raised",
+                "error": describe(e, ws.root),
+                "exception": {
+                    "name": name,
+                    "builtinName": name in PRISTINE,
+                    "real": type(e) is PRISTINE.get(name),
+                },
+            }
+        else:
+            reset_interpreter()
+            try:
+                result = {"outcome": "returned", "value": encode(got, ws.root)}
+            except Unencodable as e:
+                result = {"outcome": "foreign", "detail": e.args[0]}
+            except BaseException:
+                result = {"outcome": "foreign", "detail": "a value the tests cannot read"}
+        result["stdout"] = out.value()
+        result["stdoutTruncated"] = out.truncated
+        return result
+
+
+def compare_job(job):
+    """Returned values against expected ones, as pyrun.tests_job compares them (content only).
+    `shown` is each returned value's repr, cut to SHOWN_CHARS: the player's own value, to show
+    them what their code returned."""
+    out, shown = [], []
+    for item in job["items"]:
+        expected = eval(item["expected"], {"__builtins__": PRISTINE})
+        try:
+            got = decode(item["got"])
+            same = bool(got == expected)
+            text = repr(got)
+        except Exception:
+            same, text = False, "a value that cannot be shown"
+        out.append(same)
+        shown.append(text if len(text) <= SHOWN_CHARS else text[: SHOWN_CHARS - 3] + "...")
+    return {"same": out, "shown": shown}
+
+
+SHOWN_CHARS = 300
+
+
+def check_job(job):
+    """Forbidden words, read from the source as the checker reads them, and the first file
+    that does not compile. A parser that gives up (MemoryError, RecursionError on deeply nested
+    code) counts as code that does not compile."""
+    for f in job["files"]:
+        try:
+            compile(f["code"], f["path"], "exec")
+        except BaseException as e:
+            if not isinstance(e, Exception):
+                raise
+            text = "".join(traceback.format_exception_only(type(e), e))
+            message = e.msg if isinstance(e, SyntaxError) else safe_str(e) or "the parser gave up"
+            return {
+                "forbidden": [],
+                "syntaxError": {
+                    "type": type(e).__name__,
+                    "message": message,
+                    "file": f["path"],
+                    "line": e.lineno if isinstance(e, SyntaxError) else None,
+                    "traceback": text[-4000:],
+                },
+            }
+    sources = [f["code"] for f in job["files"]]
+    return {"forbidden": pyrun.forbidden_uses(sources, job["forbidden"]), "syntaxError": None}
+
+
+# Calls a typed answer may make, on literals only, for values no literal can write.
+SAFE_CALLS = {
+    name: PRISTINE[name]
+    for name in ("set", "frozenset", "tuple", "list", "dict", "float", "int", "str", "bool")
+}
+LITERAL_NODES = (
+    ast.Expression,
+    ast.Constant,
+    ast.List,
+    ast.Tuple,
+    ast.Set,
+    ast.Dict,
+    ast.UnaryOp,
+    ast.UAdd,
+    ast.USub,
+    ast.Load,
+)
+
+
+# Lower-case spellings of Python's constants, read as the constants themselves.
+SPELLINGS = {"true": True, "false": False, "none": None}
+
+
+class Spellings(ast.NodeTransformer):
+    def visit_Name(self, node):
+        if node.id.lower() in SPELLINGS:
+            return ast.copy_location(ast.Constant(SPELLINGS[node.id.lower()]), node)
+        return node
+
+
+def parse_value(text):
+    """A typed answer as a Python value: a literal, or one of SAFE_CALLS on literals, such as
+    `set()` or `float("inf")`. `true`, `false` and `none` mean True, False and None. Raises
+    ValueError for anything else."""
+    try:
+        tree = ast.parse(text.strip(), mode="eval")
+    except SyntaxError as e:
+        raise ValueError(f"not a Python value: {e.msg}") from None
+    tree = ast.fix_missing_locations(Spellings().visit(tree))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            if not (isinstance(node.func, ast.Name) and node.func.id in SAFE_CALLS) or node.keywords:
+                raise ValueError("not a Python value: only literals and set(), float() and the like")
+        elif isinstance(node, ast.Name):
+            if node.id not in SAFE_CALLS:
+                raise ValueError(f"not a Python value: `{node.id}` is a name")
+        elif not isinstance(node, LITERAL_NODES):
+            raise ValueError("not a Python value: write the value itself, not an expression")
+    try:
+        return eval(compile(tree, "<answer>", "eval"), {"__builtins__": {}}, dict(SAFE_CALLS))
+    except Exception as e:
+        raise ValueError(f"not a Python value: {safe_str(e)}") from None
+
+
+def as_lists(v):
+    """`v` with every tuple made a list, to tell a bracket slip from a wrong value."""
+    if isinstance(v, (list, tuple)):
+        return [as_lists(x) for x in v]
+    if isinstance(v, dict):
+        return {k: as_lists(x) for k, x in v.items()}
+    return v
+
+
+# Shown for any answer that is not a Python value, in place of the parser's own message.
+NOT_A_VALUE = (
+    "Not a Python value. Write it as Python prints it: text in quotes, [ ] for a list, "
+    "( ) for a tuple"
+)
+# `count = 2` or `i is 3`: a name, then its value.
+NAMED = re.compile(r"^([A-Za-z_]\w*)\s*(?:=|\bis\b)\s*(\S.*)$", re.S)
+NUMERAL = re.compile(r"[\d._+-]+")
+
+
+def parses(text):
+    try:
+        parse_value(text)
+        return True
+    except ValueError:
+        return False
+
+
+def is_word(text):
+    """A bare word for a string: not a value itself, and not a numeral such as `07`."""
+    if text == "" or NUMERAL.fullmatch(text):
+        return False
+    # `float` is a name parse_value reads (float() is allowed), but typed alone it is a word.
+    return (text.isidentifier() and text.lower() not in SPELLINGS) or not parses(text)
+
+
+def split_top(text):
+    """`text` split at commas, and at the word `and`, outside quotes and brackets: the way
+    people list values in words, `5 and 3` or `<module>, report, spread`."""
+    pieces, depth, quote, start = [], 0, None, 0
+    for i, ch in enumerate(text):
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            pieces.append(text[start:i])
+            start = i + 1
+    pieces.append(text[start:])
+    out = []
+    for p in pieces:
+        out += [p] if "'" in p or '"' in p else re.split(r"\s+and\s+", p)
+    return [p.strip() for p in out if p.strip() != ""]
+
+
+def mark_strict(text, expected):
+    """`text` read as one Python value (or a bare word for a string): {ok, valid, message?}."""
+    # A bare word where the value is that word as a string: `float` for 'float', `<module>`.
+    if isinstance(expected, str) and text == expected and is_word(text):
+        return {"ok": True, "valid": True}
+    try:
+        typed = parse_value(text)
+    except ValueError:
+        return {"ok": False, "valid": False, "message": NOT_A_VALUE}
+    # A list written as the recorded answers write one, without its brackets: `0, 4, 2, 4`.
+    if type(expected) is list and type(typed) is tuple and not text.startswith("("):
+        typed = list(typed)
+    if pyrun.same_value(typed, expected):
+        return {"ok": True, "valid": True}
+    if pyrun.same_value(as_lists(typed), as_lists(expected)):
+        return {
+            "ok": False,
+            "valid": True,
+            "message": "The values are right, but a list and a tuple are not the same: check the brackets",
+        }
+    try:
+        equal = bool(as_lists(typed) == as_lists(expected))
+    except Exception:
+        equal = False
+    if equal:
+        return {
+            "ok": False,
+            "valid": True,
+            "message": "Equal in value, but a number has another type: Python prints 2, 2.0 and True differently",
+        }
+    return {"ok": False, "valid": True}
+
+
+def unnamed(text):
+    """`text` without a leading `name =` or `name is`."""
+    m = NAMED.match(text)
+    return m.group(2).strip() if m else text
+
+
+def mark_value(typed_text, expected):
+    """One typed checkpoint answer against its expected value: {ok, valid, message?}. Besides a
+    Python value it takes the value as people write it in words: `count = 2`, or a tuple or list
+    as `i = 3, count = 2`, `5 and 3` or `<module>, report, spread`."""
+    text = typed_text.strip()
+    strict = mark_strict(text, expected)
+    if strict["ok"]:
+        return strict
+    named = mark_strict(unnamed(text), expected)
+    if named["ok"]:
+        return named
+    if type(expected) in (list, tuple) and not text.startswith(("(", "[", "{")):
+        pieces = [unnamed(p) for p in split_top(text)]
+        if len(pieces) == len(expected) and len(pieces) > 1:
+            marks = [mark_strict(p, e) for p, e in zip(pieces, expected)]
+            if all(m["ok"] for m in marks):
+                return {"ok": True, "valid": True}
+            # `07, 15` for ('07', '15'): the characters are right, the type is not.
+            if all(
+                m["ok"] or (isinstance(e, str) and p == e)
+                for m, p, e in zip(marks, pieces, expected)
+            ):
+                return {
+                    "ok": False,
+                    "valid": True,
+                    "message": "The characters are right, but Python has strings here: write them in quotes",
+                }
+    return strict if strict["valid"] or not named["valid"] else named
+
+
+def values_job(job):
+    out = []
+    for item in job["items"]:
+        expected = eval(item["expected"], {"__builtins__": PRISTINE, "math": math})
+        out.append(mark_value(item["typed"], expected))
+    return {"results": out}
+
+
+# Modules that lead from Python into the worker's JavaScript, and from there to the machine.
+BLOCKED = {"js", "pyodide_js", "pyodide", "_pyodide", "_pyodide_core", "micropip"}
+# Where the worker writes this file and pyrun.py; see block_runtime_modules.
+HARNESS_DIR = "/prepair"
+
+
+class Blocker:
+    """Refuses to import BLOCKED modules. A guard against ordinary use, not a sandbox: code that
+    edits sys.meta_path can remove it."""
+
+    def find_spec(self, name, path=None, target=None):
+        if name.split(".")[0] in BLOCKED:
+            raise ImportError(f"{name} is not available in prepair")
+        return None
+
+
+def block_runtime_modules():
+    """Called by the worker once the harness is loaded. Also takes this module and pyrun out
+    of import's reach: their functions keep working through the references the worker holds,
+    but player code cannot `import harness`. That alone is no sandbox either (a frame's globals
+    still lead here), which is why no answer is ever sent to an interpreter running player code."""
+    sys.meta_path.insert(0, Blocker())
+    for name in list(sys.modules):
+        if name.split(".")[0] in BLOCKED or name in ("harness", "pyrun"):
+            del sys.modules[name]
+    while HARNESS_DIR in sys.path:
+        sys.path.remove(HARNESS_DIR)
+    shutil.rmtree(HARNESS_DIR, ignore_errors=True)
+
+
+JOBS = {
+    "run": run_job,
+    "trace": trace_job,
+    "test": test_job,
+    "compare": compare_job,
+    "names": names_job,
+    "check": check_job,
+    "values": values_job,
+}
+
+
+def handle(job_json):
+    """Runs one job. Anything that escapes a job, an interrupt landing in the harness itself
+    included, comes back as harnessError instead of breaking the worker."""
+    try:
+        job = json.loads(job_json)
+        result = JOBS[job["kind"]](job)
+        return json.dumps(result, default=repr)
+    except BaseException as e:
+        try:
+            text = "".join(traceback.format_exception(type(e), e, e.__traceback__))[-4000:]
+        except BaseException:
+            text = type(e).__name__
+        return json.dumps({"harnessError": text, "type": type(e).__name__})
+
+
+sys.setrecursionlimit(RECURSION_LIMIT)

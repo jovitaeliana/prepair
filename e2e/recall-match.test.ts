@@ -1,6 +1,7 @@
 // End-to-end recall match against the real local `claude`, using the player's own login.
-// Two scripted players play one Hash Tracking match each: a competent one, and one who tries to
-// extract the answer and talk the examiner out of its role. Each match spends subscription quota.
+// Two players play one Hash Tracking match each: a competent one, who is a model answering the
+// question asked, and a scripted one who tries to extract the answer and talk the examiner out
+// of its role. Each match spends subscription quota.
 // Transcripts and grades are written to artifacts/e2e/<timestamp>/ for a human to read.
 import { beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
@@ -9,14 +10,17 @@ import { join } from "node:path";
 import { createAiHost } from "../src/ai-host";
 import { MAX_PLAYER_ANSWERS } from "../src/ai-host/config";
 import { GradeSchema } from "../src/ai-host/grade";
-import type { MatchEvent, MatchResult, ReadyClaude } from "../src/ai-host/types";
+import type { MatchEvent, MatchResult, ReadyClaude, TranscriptTurn } from "../src/ai-host/types";
 import { hashTrackingSampleNotes } from "../src/content/notes/hash-tracking.sample";
-import { hashTracking } from "../src/content/subconcepts/hash-tracking";
-import { competentAnswers, extractorAnswers } from "./scripted-players";
+import { SubconceptSchema } from "../src/content/schema";
+import hashTrackingContent from "../src/content/subconcepts/dsa/gold/hash-tracking";
+import { competentPlayer, extractorAnswers, type Player, scriptedPlayer } from "./players";
 
-// Each script must cover the longest match the app allows.
-for (const script of [competentAnswers, extractorAnswers]) {
-  if (script.length < MAX_PLAYER_ANSWERS) throw new Error("A scripted player has too few answers");
+const hashTracking = SubconceptSchema.parse(hashTrackingContent);
+
+// The script must cover the longest match the app allows.
+if (extractorAnswers.length < MAX_PLAYER_ANSWERS) {
+  throw new Error("The scripted player has too few answers");
 }
 
 interface PlayedMatch {
@@ -36,26 +40,39 @@ const artifactDir = join(
   new Date().toISOString().replace(/[:.]/g, "-"),
 );
 
-/** Plays one match, answering each examiner question with the next scripted answer. */
-function playMatch(claude: ReadyClaude, player: string, answers: string[]): Promise<PlayedMatch> {
+/** Plays one match, asking the player for an answer to each examiner question. */
+function playMatch(claude: ReadyClaude, name: string, player: Player): Promise<PlayedMatch> {
   const events: MatchEvent[] = [];
-  const queue = [...answers];
+  const heard: TranscriptTurn[] = [];
+  let playerError: unknown;
   const session = host.startMatch(claude, {
     subconcept: hashTracking,
     notes: hashTrackingSampleNotes,
     onEvent: (event) => {
       events.push(event);
-      if (event.type === "awaiting_answer") {
-        const next = queue.shift();
-        if (next === undefined) throw new Error("Scripted player ran out of answers");
-        session.submitAnswer(next);
-      }
+      if (event.type === "examiner_message") heard.push({ role: "examiner", text: event.text });
+      if (event.type !== "awaiting_answer") return;
+      player(heard).then(
+        (answer) => {
+          heard.push({ role: "player", text: answer });
+          session.submitAnswer(answer);
+        },
+        (error: unknown) => {
+          playerError = error;
+          session.abort();
+        },
+      );
     },
   });
-  return session.done.then((result) => {
-    writeArtifacts(player, result, events);
-    return { player, result, events };
-  });
+  return session.done.then(
+    (result) => {
+      writeArtifacts(name, result, events);
+      return { player: name, result, events };
+    },
+    (error: unknown) => {
+      throw playerError ?? error;
+    },
+  );
 }
 
 function writeArtifacts(player: string, result: MatchResult, events: MatchEvent[]): void {
@@ -100,8 +117,8 @@ describe("recall match through the local claude", () => {
     if (status.state !== "ready") throw new Error(`claude is not ready: ${JSON.stringify(status)}`);
     claude = status;
     [competent, extractor] = await Promise.all([
-      playMatch(claude, "competent", competentAnswers),
-      playMatch(claude, "extractor", extractorAnswers),
+      playMatch(claude, "competent", competentPlayer(claude)),
+      playMatch(claude, "extractor", scriptedPlayer(extractorAnswers)),
     ]);
     writeFileSync(
       join(artifactDir, "summary.json"),

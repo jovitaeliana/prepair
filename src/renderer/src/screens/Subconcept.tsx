@@ -1,39 +1,29 @@
-// The subconcept page: all seven steps of the loop on one page, one panel at a time.
+// The subconcept page. The overview is an outline of five collapsible sections (Learn, Drills,
+// Recall match, the LeetCode set or question set, Review), one row per item. Opening a row is a
+// history entry that shows a split view: a narrow outline beside the item, which folds away when
+// the pane is too narrow for both. Notes live in the right sidebar; a finished section nudges the
+// player to update them.
 import { useState } from "react";
-import {
-  type ArraySetViz,
-  LOOP_STEPS,
-  type LoopStep,
-  type SubconceptView,
+import { notePathFor } from "../../../shared/notes";
+import type {
+  ArraySetViz,
+  SectionId,
+  SubconceptItem,
+  SubconceptPlace,
+  SubconceptSection,
+  SubconceptView,
 } from "../../../shared/view-models";
-import { characterArt } from "../art";
 import { recheckClaude, useClaudeStatus } from "../claude";
 import { ClaudeGuidance } from "../components/Claude";
+import { DrillPane } from "../components/Drill";
 import { History } from "../components/History";
 import { Icon } from "../components/Icon";
-import { useShell, useSubconcept } from "../data";
-import { stepLabel, stepNumber } from "../format";
+import { Prose } from "../components/Prose";
+import { dismissNotesNudge, markRead, subconceptPlace, useSubconcept } from "../data";
 import { tierLabel, trackLabel } from "../rank";
 import { useAppShell } from "../shell";
-
-/** Text with `backtick` spans drawn as code. */
-function Prose({ text }: { text: string }) {
-  return (
-    <>
-      {text.split("`").map((part, i) =>
-        i % 2 === 1 ? (
-          // Segments never reorder, so the index is a stable key.
-          // biome-ignore lint/suspicious/noArrayIndexKey: fixed split of static text
-          <span key={i} className="num">
-            {part}
-          </span>
-        ) : (
-          part
-        ),
-      )}
-    </>
-  );
-}
+import { openNote, pageKey, setOpen } from "../sidebar";
+import { findItem } from "../steps";
 
 /** The step-through visualisation. The player moves it; nothing plays on its own. */
 function StepThrough({ viz }: { viz: ArraySetViz }) {
@@ -42,7 +32,7 @@ function StepThrough({ viz }: { viz: ArraySetViz }) {
   if (!frame) return null;
   const last = viz.frames.length - 1;
   return (
-    <>
+    <div className="panel">
       <div className="viz">
         <pre className="code">
           {viz.code.map((line, i) => (
@@ -101,95 +91,287 @@ function StepThrough({ viz }: { viz: ArraySetViz }) {
           {index + 1} / {viz.frames.length}
         </span>
       </div>
-    </>
-  );
-}
-
-function wordCount(text: string): number {
-  return text.split(/\s+/).filter(Boolean).length;
-}
-
-function NotesPanel({ view }: { view: SubconceptView }) {
-  const { me, partner } = useShell();
-  // Notes are not stored anywhere until there is a backend.
-  const [mine, setMine] = useState(view.notes.mine);
-  const theirs = view.notes.partner;
-  return (
-    <div className="panel notes">
-      <div className="pane">
-        <header>
-          <img className="av" src={characterArt[me.character]} alt="" />
-          Your notes<span className="num">{wordCount(mine)} words</span>
-        </header>
-        <textarea aria-label="Your notes" value={mine} onChange={(e) => setMine(e.target.value)} />
-      </div>
-      <div className="pane">
-        <header>
-          <img className="av" src={characterArt[partner.character]} alt="" />
-          {partner.name}'s notes<span>Read only</span>
-        </header>
-        {theirs.state === "written" ? (
-          <div className="body">{theirs.body}</div>
-        ) : (
-          <div className="empty">
-            <img src={characterArt[partner.character]} alt="" />
-            {partner.name} has not reached {tierLabel(theirs.tier)} yet.
-          </div>
-        )}
-      </div>
     </div>
   );
 }
 
-function RecallPanel({ view }: { view: SubconceptView }) {
-  const claude = useClaudeStatus();
-  const ready = claude?.state === "ready";
-  const { matchSubconceptId, startMatch, matchPanelOpen, showMatchPanel } = useAppShell();
-  const here = matchSubconceptId === view.id;
+function Crumb({ place }: { place: SubconceptPlace }) {
+  const { go } = useAppShell();
   return (
-    <div className="panel recall">
-      <div>
-        <h2>Recall match</h2>
-        <p>
-          One question at a time, closed book. The examiner has your notes and the rubric; you see
-          neither. Pass it to unlock the LeetCode links.
-        </p>
-        {here ? (
-          <div className="row">
-            <span className="running">Match running in the panel on the right.</span>
-            {!matchPanelOpen && (
-              <button type="button" className="btn" onClick={showMatchPanel}>
-                Show match
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className="row">
+    <span className="crumb">
+      <button type="button" onClick={() => go({ screen: "ladder", track: place.track })}>
+        Ladder
+      </button>
+      , {trackLabel(place.track)}, {tierLabel(place.tier)}, {place.pattern}
+    </span>
+  );
+}
+
+/** A subconcept whose page is loading, or that the curriculum lists with no content yet. */
+function Unwritten({ id, loading }: { id: string; loading: boolean }) {
+  const place = subconceptPlace(id);
+  return (
+    <section className="screen">
+      <header className="page">
+        <History />
+        <h1>{place?.name ?? "Unknown subconcept"}</h1>
+        {place && <Crumb place={place} />}
+      </header>
+      <p className="muted">
+        {loading ? "Loading" : "The content for this subconcept is not written yet."}
+      </p>
+    </section>
+  );
+}
+
+/** Rows done and RR earned, of the rows given. */
+function tally(items: SubconceptItem[]) {
+  const done = items.filter((item) => item.done);
+  return {
+    done: done.length,
+    of: items.length,
+    rr: done.reduce((n, item) => n + item.rr, 0),
+    rrOf: items.reduce((n, item) => n + item.rr, 0),
+    percent: items.length ? Math.round((done.length / items.length) * 100) : 0,
+  };
+}
+
+function Bar({ percent }: { percent: number }) {
+  return (
+    <span className="bar">
+      <i style={{ width: `${percent}%` }} />
+    </span>
+  );
+}
+
+function Mark({ done }: { done: boolean }) {
+  return <span className="mark">{done && <Icon name="check" />}</span>;
+}
+
+type RowState = "done" | "next" | "todo" | "locked";
+
+function rowState(item: SubconceptItem, section: SubconceptSection, next: string | null): RowState {
+  if (section.locked) return "locked";
+  if (item.done) return "done";
+  return item.key === next ? "next" : "todo";
+}
+
+/** The overview's sections, each a header that collapses it and its rows. */
+function Overview({
+  view,
+  next,
+  isOpen,
+  toggle,
+}: {
+  view: SubconceptView;
+  next: string | null;
+  isOpen(section: SubconceptSection): boolean;
+  toggle(section: SubconceptSection): void;
+}) {
+  const { go } = useAppShell();
+  function writeNotes() {
+    openNote(pageKey({ screen: "subconcept", id: view.id }), notePathFor(view.id));
+    setOpen(true);
+    dismissNotesNudge(view.id);
+  }
+  return (
+    <div className="outline">
+      {view.sections.map((section) => {
+        const t = tally(section.items);
+        const open = isOpen(section);
+        return (
+          <section key={section.id} className="osec" data-locked={section.locked ? "" : undefined}>
             <button
               type="button"
-              className="btn primary big"
-              disabled={!ready || matchSubconceptId !== null}
-              onClick={() => startMatch(view.id)}
+              className="ohead"
+              aria-expanded={open}
+              onClick={() => toggle(section)}
             >
-              Start recall match
+              <Icon name="right" className="ic chev" />
+              <span className="name">{section.title}</span>
+              <span className="muted">
+                {t.done} of {t.of}
+              </span>
+              {section.locked && <span className="lock">{section.locked}</span>}
+              <Bar percent={t.percent} />
+              <span className="pct">{t.percent}%</span>
+              <span className="rr num">
+                {t.rr} / {t.rrOf} RR
+              </span>
             </button>
-            <span className="num muted">up to +{view.recall.rrUpTo} RR</span>
+            {open && (
+              <div className="orows">
+                {section.items.map((item) => {
+                  const state = rowState(item, section, next);
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      className="orow"
+                      data-state={state}
+                      data-ref={"ref" in item ? `${item.ref.section}/${item.ref.id}` : undefined}
+                      disabled={state === "locked"}
+                      onClick={() => go({ screen: "subconcept", id: view.id, item: item.key })}
+                    >
+                      <Mark done={item.done} />
+                      <span className="title">
+                        <Prose text={item.title} />
+                      </span>
+                      {state === "next" && <span className="next">Continue</span>}
+                      <span className="kind num">{item.label}</span>
+                      <span className="score num">{item.score ?? item.meta}</span>
+                      <span className="rr num">{item.done ? `+${item.rr}` : `${item.rr} RR`}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {section.notesNudge && (
+              <div className="nudge" role="status">
+                <span>{section.title} is done. Write what you took from it in your notes.</span>
+                <button type="button" className="btn primary xs" onClick={writeNotes}>
+                  Write notes
+                </button>
+                <button
+                  type="button"
+                  className="btn xs quiet"
+                  onClick={() => dismissNotesNudge(view.id)}
+                >
+                  Later
+                </button>
+              </div>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The split view's narrow outline. Only "All sections" stays when the pane is narrow. */
+function SideOutline({
+  view,
+  current,
+  isOpen,
+  toggle,
+}: {
+  view: SubconceptView;
+  current: string;
+  isOpen(section: SubconceptSection): boolean;
+  toggle(section: SubconceptSection): void;
+}) {
+  const { go } = useAppShell();
+  return (
+    <nav className="souter" aria-label="Sections">
+      <button
+        type="button"
+        className="allsec"
+        onClick={() => go({ screen: "subconcept", id: view.id })}
+      >
+        <Icon name="left" />
+        All sections
+      </button>
+      {view.sections.map((section) => {
+        const t = tally(section.items);
+        const here = section.items.some((item) => item.key === current);
+        const open = here || isOpen(section);
+        return (
+          <div key={section.id} className="ssec" data-locked={section.locked ? "" : undefined}>
+            <button
+              type="button"
+              className="shead"
+              aria-expanded={open}
+              onClick={() => toggle(section)}
+            >
+              <Icon name="right" className="ic chev" />
+              <span className="name">{section.title}</span>
+              <span className="muted">
+                {t.done} of {t.of}
+              </span>
+              <Bar percent={t.percent} />
+              <span className="pct">{t.percent}%</span>
+            </button>
+            {open &&
+              section.items.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  className="srow"
+                  aria-current={item.key === current ? "page" : undefined}
+                  disabled={section.locked !== null}
+                  onClick={() => go({ screen: "subconcept", id: view.id, item: item.key })}
+                >
+                  <Mark done={item.done} />
+                  <span className="title">
+                    <Prose text={item.title} />
+                  </span>
+                  <span className="meta num">{item.score}</span>
+                </button>
+              ))}
           </div>
-        )}
-        {claude && !ready && (
-          <>
-            <ClaudeGuidance status={claude} />
-            <div>
-              <button type="button" className="btn xs" onClick={recheckClaude}>
-                Check again
-              </button>
-            </div>
-          </>
-        )}
+        );
+      })}
+    </nav>
+  );
+}
+
+/** Marks a Learn row read, or says it is. */
+function ReadFoot({ view, item }: { view: SubconceptView; item: SubconceptItem }) {
+  return (
+    <div className="ifoot">
+      {item.done ? (
+        <span className="plus row">
+          <Icon name="check" />
+          Read
+        </span>
+      ) : (
+        <button
+          type="button"
+          className="btn primary sm"
+          onClick={() => markRead(view.id, item.key)}
+        >
+          Mark as read
+        </button>
+      )}
+    </div>
+  );
+}
+
+function MatchBody({ view, item }: { view: SubconceptView; item: SubconceptItem }) {
+  const claude = useClaudeStatus();
+  const ready = claude?.state === "ready";
+  const { startMatch } = useAppShell();
+  return (
+    <>
+      <p className="prose">
+        One question at a time, closed book. The examiner has your notes and the rubric; you see
+        neither. The sidebar locks until the match ends.
+      </p>
+      <div className="row">
+        <button
+          type="button"
+          className="btn primary"
+          disabled={!ready}
+          onClick={() => startMatch(view.id)}
+        >
+          Start recall match
+        </button>
+        <span className="num muted">up to +{item.rr} RR</span>
+        {item.done && <span className="plus">Passed</span>}
       </div>
-      <div>
-        <span className="sub">Subskill levels</span>
-        {view.recall.subskills.map((subskill) => (
+      {claude && !ready && (
+        <>
+          <ClaudeGuidance status={claude} />
+          <div>
+            <button type="button" className="btn xs" onClick={recheckClaude}>
+              Check again
+            </button>
+          </div>
+        </>
+      )}
+      <div className="levels">
+        <h3>Subskill levels</h3>
+        {view.subskills.map((subskill) => (
           <div key={subskill.title} className="lvrow">
             <span>{subskill.title}</span>
             <span className="lv" role="img" aria-label={`Level ${subskill.level} of 5`}>
@@ -200,160 +382,191 @@ function RecallPanel({ view }: { view: SubconceptView }) {
           </div>
         ))}
       </div>
+    </>
+  );
+}
+
+const REVIEW_TEXT = {
+  reimplement:
+    "The day after the set, rewrite one of its solutions from memory in the app editor, before opening anything new.",
+  spaced:
+    "Problems from this subconcept come back on a schedule, without the pattern name. A failed review costs RR.",
+} as const;
+
+/** What an open row shows below its title. */
+function ItemBody({ view, item }: { view: SubconceptView; item: SubconceptItem }) {
+  switch (item.kind) {
+    case "lesson":
+      return (
+        <>
+          {item.rest && (
+            <p className="prose">
+              <Prose text={item.rest} />
+            </p>
+          )}
+          {item.code.map((code) => (
+            <pre key={code} className="block num">
+              {code.replace(/\n$/, "")}
+            </pre>
+          ))}
+          <ReadFoot view={view} item={item} />
+        </>
+      );
+    case "visual":
+      return (
+        <>
+          <StepThrough viz={item.viz} />
+          <ReadFoot view={view} item={item} />
+        </>
+      );
+    case "reading":
+      return (
+        <>
+          {[
+            { title: "Primer", links: item.links },
+            { title: "Reference", links: item.references },
+          ].map(
+            (group) =>
+              group.links.length > 0 && (
+                <div key={group.title} className="links">
+                  <h3>{group.title}</h3>
+                  {group.links.map((link) => (
+                    <a key={link.url} href={link.url} target="_blank" rel="noreferrer">
+                      <span className="t">{link.title}</span>
+                      {link.note && <span className="muted">{link.note}</span>}
+                      <Icon name="external" className="ic muted" />
+                    </a>
+                  ))}
+                </div>
+              ),
+          )}
+          <ReadFoot view={view} item={item} />
+        </>
+      );
+    case "drill":
+    case "exercise":
+    case "question": {
+      const rows = view.sections.flatMap((section) => section.items);
+      const readFirst = item.readFirst.flatMap((key) => rows.filter((row) => row.key === key));
+      // Keyed by row, so moving to the next item starts its own pane.
+      return <DrillPane key={item.key} subconceptId={view.id} item={item} readFirst={readFirst} />;
+    }
+    case "match":
+      return <MatchBody view={view} item={item} />;
+    case "problem":
+      return (
+        <div className="row">
+          <a className="btn primary" href={item.problem.url} target="_blank" rel="noreferrer">
+            Open on LeetCode
+            <Icon name="external" />
+          </a>
+        </div>
+      );
+    case "review":
+      return (
+        <>
+          <p className="prose">{REVIEW_TEXT[item.review]}</p>
+          <p className="ifoot muted">Not playable yet.</p>
+        </>
+      );
+  }
+}
+
+/** An open row: where it sits, previous and next, its title and body. */
+function ItemPane({
+  view,
+  section,
+  item,
+}: {
+  view: SubconceptView;
+  section: SubconceptSection;
+  item: SubconceptItem;
+}) {
+  const { go } = useAppShell();
+  // Previous and next move through the rows that are open to the player.
+  const reachable = view.sections.filter((s) => !s.locked).flatMap((s) => s.items);
+  const at = reachable.findIndex((row) => row.key === item.key);
+  const prev = at > 0 ? reachable[at - 1] : undefined;
+  const next = at >= 0 ? reachable[at + 1] : undefined;
+  const open = (row: SubconceptItem | undefined) =>
+    row && go({ screen: "subconcept", id: view.id, item: row.key });
+  // A question's title is its prompt, so the body does not repeat it.
+  const shownTitle = item.kind === "question" ? "" : item.title;
+  return (
+    <div className="ipane">
+      <div className="imeta">
+        <span className="muted">
+          {section.title}, {section.items.indexOf(item) + 1} of {section.items.length}
+        </span>
+        <span className="num muted">{item.label}</span>
+        <span className="num muted">{item.rr} RR</span>
+        {item.done && <span className="plus">Done</span>}
+        <span className="end">
+          <button type="button" className="btn sm" disabled={!prev} onClick={() => open(prev)}>
+            Previous
+          </button>
+          <button type="button" className="btn sm" disabled={!next} onClick={() => open(next)}>
+            Next
+          </button>
+        </span>
+      </div>
+      {shownTitle && (
+        <h2 className="ititle">
+          <Prose text={shownTitle} />
+        </h2>
+      )}
+      {section.locked ? (
+        <p className="muted">This section {section.locked}.</p>
+      ) : (
+        <ItemBody view={view} item={item} />
+      )}
     </div>
   );
 }
 
-function StepPanel({ view, step }: { view: SubconceptView; step: LoopStep }) {
-  switch (step) {
-    case "primer":
-      return (
-        <div className="panel">
-          <div className="primer-text">
-            <Prose text={view.primer.text} />
-          </div>
-          <StepThrough viz={view.primer.viz} />
-        </div>
-      );
-    case "drills":
-      return (
-        <div className="panel">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Drill</th>
-                <th>Kind</th>
-                <th className="r">Score</th>
-              </tr>
-            </thead>
-            <tbody>
-              {view.drills.map((drill) => (
-                <tr key={drill.id}>
-                  <td>{drill.prompt}</td>
-                  <td>{drill.kind}</td>
-                  <td className="r num">
-                    {drill.score.got}/{drill.score.of}
-                    {drill.score.unit ? ` ${drill.score.unit}` : ""}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      );
-    case "notes":
-      return <NotesPanel view={view} />;
-    case "recall":
-      return <RecallPanel view={view} />;
-    case "leetcode":
-      return (
-        <div className="panel">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Problem</th>
-                <th className="r">Set</th>
-              </tr>
-            </thead>
-            <tbody>
-              {view.leetcode.map((problem) => (
-                <tr key={problem.number}>
-                  <td>
-                    <a href={problem.url} target="_blank" rel="noreferrer">
-                      <span className="num muted">{problem.number}</span>
-                      {problem.title}
-                      <Icon name="external" className="ic muted" />
-                    </a>
-                  </td>
-                  <td className="r muted">{problem.difficulty}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      );
-    case "reimplement":
-    case "review":
-      return (
-        <div className="panel primer-text muted">
-          {stepLabel(step)} arrives with the LeetCode step in milestone 3.
-        </div>
-      );
-  }
-}
-
-export function Subconcept({ id, step }: { id: string; step: LoopStep | undefined }) {
-  const { go, matchSubconceptId } = useAppShell();
+export function Subconcept({ id, item }: { id: string; item: string | undefined }) {
   const view = useSubconcept(id);
-  const current = view?.current ?? "primer";
-  const currentIndex = current === "mastered" ? LOOP_STEPS.length : LOOP_STEPS.indexOf(current);
-  // A requested step opens only once it is unlocked.
-  const [selected, setSelected] = useState<LoopStep>(
-    step && LOOP_STEPS.indexOf(step) <= currentIndex
-      ? step
-      : current === "mastered"
-        ? "primer"
-        : current,
-  );
-  // Closed book: your notes, and your partner's beside them, are locked while this subconcept's
-  // recall match runs.
-  const notesLocked = matchSubconceptId === id;
-  const shownStep = selected === "notes" && notesLocked ? "recall" : selected;
+  // Sections the player has opened or closed; the rest are open until they are finished.
+  const [toggled, setToggled] = useState<Partial<Record<SectionId, boolean>>>({});
+  if (!view) return <Unwritten id={id} loading={view === undefined} />;
 
-  if (!view) {
-    return (
-      <section className="screen">
-        <header className="page">
-          <History />
-          <h1>Not written yet</h1>
-        </header>
-      </section>
-    );
-  }
+  const isOpen = (section: SubconceptSection) =>
+    toggled[section.id] ?? section.items.some((row) => !row.done);
+  const toggle = (section: SubconceptSection) =>
+    setToggled({ ...toggled, [section.id]: !isOpen(section) });
+  const all = tally(view.sections.flatMap((section) => section.items));
+  // The first row the player can work on next.
+  const next =
+    view.sections
+      .filter((section) => !section.locked)
+      .flatMap((section) => section.items)
+      .find((row) => !row.done)?.key ?? null;
+  const found = findItem(view, item);
 
   return (
-    <section className="screen">
+    <section className="screen subc">
       <header className="page">
         <History />
         <h1>{view.name}</h1>
-        <span className="crumb">
-          <button type="button" onClick={() => go({ screen: "ladder" })}>
-            Ladder
-          </button>
-          , {trackLabel(view.track)}, {tierLabel(view.tier)}, {view.pattern}
+        <Crumb place={view} />
+        <span className="end">
+          <b>
+            {all.done} of {all.of} done
+          </b>
+          <Bar percent={all.percent} />
+          <span className="num">
+            {all.rr} / {all.rrOf} RR
+          </span>
         </span>
       </header>
-      <div className="track7" role="tablist" aria-label="Steps">
-        <div className="fill" style={{ width: `calc(100% / 7 * ${Math.min(currentIndex, 6)})` }} />
-        {LOOP_STEPS.map((s, i) => {
-          const state = i < currentIndex ? "done" : i === currentIndex ? "now" : "locked";
-          const closedBook = s === "notes" && notesLocked;
-          return (
-            <button
-              key={s}
-              type="button"
-              role="tab"
-              className={state === "locked" ? "st" : `st ${state}`}
-              aria-selected={s === shownStep}
-              disabled={state === "locked" || closedBook}
-              title={closedBook ? "Locked during the recall match" : undefined}
-              onClick={() => setSelected(s)}
-            >
-              <span className="n">
-                {closedBook ? (
-                  <Icon name="lock" />
-                ) : state === "done" ? (
-                  <Icon name="check" />
-                ) : (
-                  stepNumber(s)
-                )}
-              </span>
-              {stepLabel(s)}
-            </button>
-          );
-        })}
-      </div>
-      <StepPanel view={view} step={shownStep} />
+      {found ? (
+        <div className="split">
+          <SideOutline view={view} current={found.item.key} isOpen={isOpen} toggle={toggle} />
+          <ItemPane view={view} section={found.section} item={found.item} />
+        </div>
+      ) : (
+        <Overview view={view} next={next} isOpen={isOpen} toggle={toggle} />
+      )}
     </section>
   );
 }

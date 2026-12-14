@@ -1,12 +1,16 @@
-import type { LoopStep } from "../../shared/view-models";
+import type { Track } from "../../shared/view-models";
 
-/** Every page of the main pane. Setup takes the whole window and hides both sidebars. */
+/**
+ * Every page of the main pane, as history entries. Setup takes the whole window and hides both
+ * sidebars. A running recall match is not a page: it covers the pane until it ends.
+ */
 export type Route =
   | { screen: "today" }
-  | { screen: "ladder" }
+  | { screen: "ladder"; track?: Track }
   | { screen: "pair" }
   | { screen: "profile" }
-  | { screen: "subconcept"; id: string; step?: LoopStep }
+  /** A subconcept's overview, or with item one of its rows open in the split view. */
+  | { screen: "subconcept"; id: string; item?: string }
   /** The graded result of the last recall match. */
   | { screen: "result" }
   | { screen: "setup" };
