@@ -586,6 +586,7 @@ export function openGames(deps: GamesDeps): Games {
         const open = recorded.steps[0]?.state.games[track].open;
         if (open?.id !== gameId) throw new Error("The game could not start");
         openId = gameId;
+        if (track === "dsa") engine().warm();
         changed();
         return gameView(track, open);
       },
@@ -593,6 +594,7 @@ export function openGames(deps: GamesDeps): Games {
       async getGame() {
         await settle();
         const found = await openGame();
+        if (found?.track === "dsa") engine().warm();
         return found ? gameView(found.track, found.open) : null;
       },
 
@@ -649,6 +651,7 @@ export function openGames(deps: GamesDeps): Games {
       async startDue(id) {
         if (await openGame()) throw new Error("A ranked game is in progress");
         const work = await findDue(id);
+        if (work.subconcept.track === "dsa") engine().warm();
         return {
           id,
           kind: work.view.kind,
