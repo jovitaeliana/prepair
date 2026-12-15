@@ -2,15 +2,22 @@
 // placement.
 // Also reachable from Settings. Finishing saves the name and character (the account's when signed
 // in, this computer's otherwise, so a later first sign-in starts from them) and marks setup done.
+// Skipping placement declines it in every track that offers it, for good and for the account.
 import { useState } from "react";
-import { GAMES, PLACEMENT_TIERS, START_RANK } from "../../../shared/ladder";
+import { GAMES, PLACEMENT_TIERS } from "../../../shared/ladder";
 import type { CharacterId, Tier, Track } from "../../../shared/view-models";
 import { appIcon } from "../art";
 import { recheckClaude, useClaudeStatus } from "../claude";
 import { CharacterPicker } from "../components/CharacterPicker";
 import { ClaudeChecks, ClaudeGuidance } from "../components/Claude";
 import { Emblem } from "../components/Rank";
-import { saveIdentity, startRankedGame, useAccountState, useRanked } from "../data";
+import {
+  declinePlacement,
+  saveIdentity,
+  startRankedGame,
+  useAccountState,
+  useRanked,
+} from "../data";
 import { errorMessage } from "../drill";
 import { saveProfile } from "../profile";
 import { rankLabel, tierLabel, trackLabel } from "../rank";
@@ -39,13 +46,13 @@ export function Setup() {
     go({ screen: "today" });
   }
 
-  /** Starts the track's first placement probe; setup is done once it has started. */
-  async function place() {
+  /** Starts the track's placement probe, or declines placement everywhere; then setup is done. */
+  async function settle(action: () => Promise<unknown>) {
     if (starting) return;
     setStarting(true);
     setError(null);
     try {
-      await startRankedGame(track, "placement");
+      await action();
       finish();
     } catch (e) {
       setError(errorMessage(e));
@@ -149,7 +156,7 @@ export function Setup() {
             <h1>Placement</h1>
             <p>
               Each probe takes about {placement?.minutes ?? parts.minutes} minutes. Pass one and the
-              next one follows.
+              next one follows. The result replaces your rank.
             </p>
             {offered.length > 1 && (
               <div className="row">
@@ -186,7 +193,7 @@ export function Setup() {
                 ))}
               </div>
             ) : (
-              <p className="muted">Placement is over: you have played already.</p>
+              <p className="muted">No placement on offer.</p>
             )}
             {error && (
               <p className="minus" role="alert">
@@ -194,15 +201,26 @@ export function Setup() {
               </p>
             )}
             <div className="row">
-              <button type="button" className="btn big" onClick={finish}>
-                {placement ? `Skip, start at ${rankLabel(START_RANK[shownTrack])}` : "Done"}
-              </button>
+              {placement ? (
+                <button
+                  type="button"
+                  className="btn big"
+                  disabled={starting}
+                  onClick={() => void settle(() => Promise.all(offered.map(declinePlacement)))}
+                >
+                  Skip placement
+                </button>
+              ) : (
+                <button type="button" className="btn big" onClick={finish}>
+                  Done
+                </button>
+              )}
               {placement && (
                 <button
                   type="button"
                   className="btn primary big"
                   disabled={starting}
-                  onClick={() => void place()}
+                  onClick={() => void settle(() => startRankedGame(shownTrack, "placement"))}
                 >
                   Start {trackLabel(shownTrack)} placement
                 </button>

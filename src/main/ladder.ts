@@ -95,6 +95,12 @@ const AttemptSchema = z.union([
     phase: z.literal("end"),
     results: z.array(z.object({ got: z.number(), of: z.number() })),
   }),
+  z.object({
+    ...base,
+    kind: z.literal("placement-choice"),
+    track: TrackSchema,
+    choice: z.enum(["play", "decline"]),
+  }),
 ]) satisfies z.ZodType<Attempt>;
 
 /** What the ladder needs of a drill log record. Other fields are ignored. */

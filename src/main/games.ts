@@ -34,6 +34,7 @@ import type {
 } from "../shared/ipc";
 import {
   type Attempt,
+  applyAttempt,
   DEFENCE_WINDOW_MS,
   GAMES,
   type GameKind,
@@ -72,6 +73,7 @@ type GameHandlers = Pick<
   | "submitDue"
   | "markDropsSeen"
   | "markResultSeen"
+  | "declinePlacement"
 >;
 
 export interface Games {
@@ -134,6 +136,9 @@ type FoldState = Omit<LadderState, "solved">;
 
 /** The state as it stands now: weekly drops since the last attempt applied. */
 const stateAt = (state: FoldState, at: number) => ladderAt({ ...state, solved: [] }, at);
+
+/** Why the promotion game and the rank defence wait while placement is on offer. */
+const PLACEMENT_FIRST = "Play placement or keep your rank first";
 
 /** The longest a timer may wait (setTimeout's limit). */
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -215,6 +220,7 @@ export function openGames(deps: GamesDeps): Games {
   let dueRevision = 0;
   let suppressChanged = 0;
   let gameFileQueue: Promise<unknown> = Promise.resolve();
+  let choiceQueue: Promise<unknown> = Promise.resolve();
   let cachedGame: CachedGameParts | null = null;
   let cachedAnswers: { folder: string; gameId: string; answers: (Answer | null)[] } | null = null;
   let cachedSeen: { folder: string; at: number } | null = null;
@@ -238,6 +244,16 @@ export function openGames(deps: GamesDeps): Games {
       cachedDue = null;
     }
     return folder;
+  }
+
+  /**
+   * Runs game starts and placement declines one at a time, so a double click cannot start two
+   * games, or decline while a probe starts.
+   */
+  function serializeChoice<T>(task: () => Promise<T>): Promise<T> {
+    const run = choiceQueue.then(task);
+    choiceQueue = run.catch(() => undefined);
+    return run;
   }
 
   function serializeGameFile<T>(task: () => Promise<T>): Promise<T> {
@@ -587,7 +603,11 @@ export function openGames(deps: GamesDeps): Games {
     return found;
   }
 
-  /** What a track offers at `at`, from the state with its weekly drops applied. */
+  /**
+   * What a track offers at `at`, from the state with its weekly drops applied. While placement is
+   * on offer it comes first: the promotion game and the rank defence wait until the player has
+   * played placement to its end or declined it. The weekly drop does not wait.
+   */
   function trackRanked(
     state: LadderState,
     track: Track,
@@ -599,19 +619,24 @@ export function openGames(deps: GamesDeps): Games {
     const closed = track === "system-design" && !systemDesignOpen(state.ranks.dsa);
     const order = PLACEMENT_TIERS[track];
     const placement =
-      games.placementNext && !closed
+      games.placementOffer && !closed
         ? {
-            tier: games.placementNext,
-            probes: order.slice(order.indexOf(games.placementNext)),
+            tier: games.placementOffer,
+            probes: order.slice(order.indexOf(games.placementOffer)),
             minutes: GAMES.placement.minutes,
             passPercent: PASS_PERCENT,
           }
         : null;
     const elsewhere = openId !== null && games.open?.id !== openId;
     const blocked = (kind: GameKind) =>
-      elsewhere ? "A game is in progress" : gameBlocked(state, track, kind, rank.tier, at);
+      elsewhere
+        ? "A game is in progress"
+        : placement
+          ? PLACEMENT_FIRST
+          : gameBlocked(state, track, kind, rank.tier, at);
     const promotionBlocked = blocked("promotion");
-    const cooling = rank.subtier === 3 && rank.rr >= 100 && !games.open && at < games.cooldownUntil;
+    const cooling =
+      !placement && rank.subtier === 3 && rank.rr >= 100 && !games.open && at < games.cooldownUntil;
     const dropAt = nextDropAt(games);
     return {
       placement,
@@ -634,7 +659,10 @@ export function openGames(deps: GamesDeps): Games {
               minutes: GAMES.defence.minutes,
               passPercent: PASS_PERCENT,
             }
-          : { state: "closed", opensAt: dropAt === null ? null : dropAt - DEFENCE_WINDOW_MS },
+          : {
+              state: "closed",
+              opensAt: dropAt === null || placement ? null : dropAt - DEFENCE_WINDOW_MS,
+            },
       drops,
       placedTier: games.placedTier,
     };
@@ -753,59 +781,76 @@ export function openGames(deps: GamesDeps): Games {
     handlers: {
       getRanked: status,
 
-      async startGame(trackInput, kindInput) {
-        deps.assertCanWrite();
-        const track = TrackSchema.parse(trackInput);
-        const kind = GameKindSchema.parse(kindInput);
-        await settle();
-        if (await openGame()) throw new Error("A ranked game is already in progress");
-        const { state } = stateAt((await ladder.current()).state, now());
-        const tier =
-          kind === "placement" ? state.games[track].placementNext : state.ranks[track].tier;
-        if (!tier) throw new Error("Placement is not offered in this track");
-        const blocked = gameBlocked(state, track, kind, tier, now());
-        if (blocked) throw new Error(blocked);
-        const seed = randomInt(2 ** 31);
-        const content = await gameContent(track, tier, kind !== "placement");
-        const plan = planGame(kind, track, tier, seed, content);
-        if (!plan.ok) throw new Error(plan.why);
-        const judged = plan.parts.some((part, i) => {
-          const item = plan.items[i];
-          return (
-            part.category === "defence" ||
-            (item !== undefined && item !== null && isJudged(item.item))
+      startGame: (trackInput, kindInput) =>
+        serializeChoice(async () => {
+          deps.assertCanWrite();
+          const track = TrackSchema.parse(trackInput);
+          const kind = GameKindSchema.parse(kindInput);
+          await settle();
+          if (await openGame()) throw new Error("A ranked game is already in progress");
+          const at = now();
+          const { state: before } = stateAt((await ladder.current()).state, at);
+          const offer = before.games[track].placementOffer;
+          if (kind !== "placement" && offer) throw new Error(PLACEMENT_FIRST);
+          const tier = kind === "placement" ? offer : before.ranks[track].tier;
+          if (!tier) throw new Error("Placement is not offered in this track");
+          // A probe the old rule would refuse (the player has played since) is chosen first.
+          const choice: Attempt | null =
+            kind === "placement" && before.games[track].placementNext !== tier
+              ? {
+                  id: randomUUID(),
+                  at,
+                  contentVersion: "",
+                  kind: "placement-choice",
+                  track,
+                  choice: "play",
+                }
+              : null;
+          const state = choice ? applyAttempt(before, choice).state : before;
+          const blocked = gameBlocked(state, track, kind, tier, at);
+          if (blocked) throw new Error(blocked);
+          const seed = randomInt(2 ** 31);
+          const content = await gameContent(track, tier, kind !== "placement");
+          const plan = planGame(kind, track, tier, seed, content);
+          if (!plan.ok) throw new Error(plan.why);
+          const judged = plan.parts.some((part, i) => {
+            const item = plan.items[i];
+            return (
+              part.category === "defence" ||
+              (item !== undefined && item !== null && isJudged(item.item))
+            );
+          });
+          if (judged) {
+            const ready = await claude.detect();
+            if (ready.state !== "ready")
+              throw new Error(`Claude Code is not ready (${ready.state})`);
+          }
+          const gameId = randomUUID();
+          await saveAnswers(
+            gameId,
+            plan.parts.map(() => null),
           );
-        });
-        if (judged) {
-          const ready = await claude.detect();
-          if (ready.state !== "ready") throw new Error(`Claude Code is not ready (${ready.state})`);
-        }
-        const gameId = randomUUID();
-        await saveAnswers(
-          gameId,
-          plan.parts.map(() => null),
-        );
-        const start: Attempt = {
-          id: gameId,
-          at: now(),
-          contentVersion: hash(plan.parts),
-          kind,
-          phase: "start",
-          gameId,
-          track,
-          tier,
-          seed,
-          durationMs: GAMES[kind].minutes * 60_000,
-          parts: plan.parts,
-        };
-        const recorded = await ladder.record([start]);
-        const open = recorded.steps[0]?.state.games[track].open;
-        if (open?.id !== gameId) throw new Error("The game could not start");
-        openId = gameId;
-        if (track === "dsa") engine().warm();
-        changed();
-        return gameView(track, open);
-      },
+          const start: Attempt = {
+            id: gameId,
+            at,
+            contentVersion: hash(plan.parts),
+            kind,
+            phase: "start",
+            gameId,
+            track,
+            tier,
+            seed,
+            durationMs: GAMES[kind].minutes * 60_000,
+            parts: plan.parts,
+          };
+          const recorded = await ladder.record(choice ? [choice, start] : [start]);
+          const open = recorded.steps.at(-1)?.state.games[track].open;
+          if (open?.id !== gameId) throw new Error("The game could not start");
+          openId = gameId;
+          if (track === "dsa") engine().warm();
+          changed();
+          return gameView(track, open);
+        }),
 
       async getGame() {
         await settle();
@@ -890,6 +935,26 @@ export function openGames(deps: GamesDeps): Games {
         }
         changed();
       },
+
+      declinePlacement: (trackInput) =>
+        serializeChoice(async () => {
+          deps.assertCanWrite();
+          const track = TrackSchema.parse(trackInput);
+          await settle();
+          if (await openGame()) throw new Error("A ranked game is in progress");
+          if (!(await ladder.current()).state.games[track].placementOffer) return;
+          await ladder.record([
+            {
+              id: randomUUID(),
+              at: now(),
+              contentVersion: "",
+              kind: "placement-choice",
+              track,
+              choice: "decline",
+            },
+          ]);
+          changed();
+        }),
 
       async markDropsSeen() {
         const folder = syncFolder();

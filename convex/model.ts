@@ -75,13 +75,19 @@ export const attempt = v.union(
     phase: v.literal("end"),
     results: v.array(v.object({ got: v.number(), of: v.number() })),
   }),
+  v.object({
+    ...stamp,
+    kind: v.literal("placement-choice"),
+    track,
+    choice: v.union(v.literal("play"), v.literal("decline")),
+  }),
 );
 
-/** A track's game state (TrackGames), private to the player. */
-export const storedTrackGames = v.object({
+const trackGamesFields = {
   track,
   weekFrom: v.union(v.number(), v.null()),
   cooldownUntil: v.number(),
+  placementOffer: v.union(tier, v.null()),
   placementNext: v.union(tier, v.null()),
   placedTier: tier,
   open: v.union(
@@ -95,6 +101,16 @@ export const storedTrackGames = v.object({
     }),
     v.null(),
   ),
+};
+/** A track's game state (TrackGames), private to the player. */
+export const storedTrackGames = v.object(trackGamesFields);
+/**
+ * TrackGames as playerState may hold it: rows written before 0.2.1 have no placementOffer, and
+ * attempts.submit rebuilds them from the log (see gamesOf).
+ */
+export const storedTrackGamesAnyVersion = v.object({
+  ...trackGamesFields,
+  placementOffer: v.optional(trackGamesFields.placementOffer),
 });
 /** Each track's weekly clock (weekClock), on partner-visible standings for weekly drops. */
 export const weekClock = v.object({ track, at: v.union(v.number(), v.null()) });

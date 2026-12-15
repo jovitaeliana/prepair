@@ -249,6 +249,17 @@ const mastery = (id: string, subconceptId: string, at: number): Attempt => ({
   voided: false,
 });
 
+/** Placement declined in both tracks at `at`, as a player who kept their rank has done. */
+const declined = (prefix: string, at: number): Attempt[] =>
+  (["dsa", "system-design"] as const).map((track) => ({
+    id: `${prefix}-decline-${track}`,
+    at,
+    contentVersion: "",
+    kind: "placement-choice",
+    track,
+    choice: "decline",
+  }));
+
 /** Writes a solo player's attempt log before their first launch, as an earlier version did. */
 function seedLog(player: Player, attempts: Attempt[]): void {
   mkdirSync(player.userData, { recursive: true });
@@ -412,7 +423,7 @@ after(async () => {
 
 test("an old log folds as before", async () => {
   // Ten masteries and a drill from before games existed, with a three-week gap between them: they
-  // fold to Gold 3 at 100 RR, as they did, and placement is not offered.
+  // fold to Gold 3 at 100 RR, as they did. Placement is offered now (0.2.1), and comes first.
   const old = solo("old");
   const at = Date.UTC(2026, 10, 2);
   seedLog(old, [
@@ -423,13 +434,17 @@ test("an old log folds as before", async () => {
   const snapshot = await ladderOf(old);
   assert.equal(rankText(snapshot), "gold 3 100");
   const status = await ranked(old);
-  assert.equal(status.tracks.dsa.placement, null);
-  assert.equal(status.tracks.dsa.promotion.state, "available");
+  assert.equal(status.tracks.dsa.placement?.tier, "bronze");
+  assert.deepEqual(status.tracks.dsa.promotion, {
+    state: "locked",
+    tier: "gold",
+    why: "Play placement or keep your rank first",
+  });
   assert.equal(status.tracks.dsa.drops.length, 0);
   await quit(old);
   passed(
     "old log",
-    "items and recall matches with a three-week gap before 16 Dec 2026 fold to Gold 3 100, no placement, no drops",
+    "items and recall matches with a three-week gap before 16 Dec 2026 fold to Gold 3 100 with no drops; placement is offered and the promotion game waits for it",
   );
 });
 
@@ -525,13 +540,134 @@ test("placement", async () => {
   );
 });
 
+test("placement after play", async () => {
+  // A player from 0.2.0: Gold 3 at 100 RR from masteries an hour before T, and one drill solved.
+  // Eight days on, the weekly drop has run while placement was on offer.
+  const p = solo("replace");
+  loadAnswers(["dsa.arrays.hash-tracking"]);
+  const drill = Object.entries(played["dsa.arrays.hash-tracking"] ?? {}).find(([ref]) =>
+    ref.startsWith("drills/"),
+  );
+  assert.ok(drill);
+  const [, itemId = ""] = drill[0].split("/");
+  seedLog(p, [
+    ...goldThree("replace"),
+    {
+      id: "replace-drill",
+      at: T - 30 * MINUTE,
+      subconceptId: "dsa.arrays.hash-tracking",
+      contentVersion: "e2e",
+      kind: "item",
+      section: "drills",
+      itemId,
+      got: 1,
+      of: 1,
+      correct: true,
+      complete: true,
+    },
+  ]);
+  await start(p, T + 8 * DAY);
+  const page = pageOf(p);
+  let status = await ranked(p);
+  assert.equal(rankText(await ladderOf(p)), "gold 2 50", "a week without ranked work dropped one");
+  assert.equal(status.tracks.dsa.drops.length, 1);
+  assert.equal(status.tracks.dsa.placement?.tier, "bronze");
+  assert.equal(status.tracks.dsa.promotion.state, "locked");
+  assert.deepEqual(status.tracks.dsa.defence, { state: "closed", opensAt: null });
+  await assert.rejects(startGame(p, "dsa", "defence"), /Play placement or keep your rank first/);
+  const offer = page.getByTestId("offer-dsa");
+  assert.equal(await offer.locator(".sub").textContent(), "Placement, Bronze probe, 10 min");
+  assert.deepEqual(await offer.getByRole("button").allTextContents(), ["Start", "Keep Gold 2"]);
+  await shot(p, "today-placement-after-play");
+
+  // A double click starts one game: the "play" choice and the probe's start, once each.
+  await offer.getByRole("button", { name: "Start" }).dblclick();
+  await page.getByTestId("game").waitFor();
+  const choices = logOf(p).filter((a) => a.kind === "placement-choice");
+  assert.deepEqual(
+    choices.map((a) => a.kind === "placement-choice" && a.choice),
+    ["play"],
+  );
+  assert.equal(logOf(p).filter((a) => "phase" in a && a.phase === "start").length, 1);
+  await shot(p, "place-after-play-probe");
+
+  // Ended blank: the probe fails, and its result replaces Gold 2, 50 RR with Bronze 1, 0 RR.
+  await endGameNow(p);
+  assert.equal(await outcome(p), "placed");
+  const result = (await ranked(p)).lastResult;
+  assert.deepEqual(result?.before, { tier: "gold", subtier: 2, rr: 50 });
+  assert.deepEqual(result?.after, { tier: "bronze", subtier: 1, rr: 0 });
+  await shot(p, "place-after-play-result");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+  status = await ranked(p);
+  assert.equal(status.tracks.dsa.placement, null, "placement is over");
+  assert.equal(status.tracks.dsa.placedTier, "bronze");
+  assert.equal(rankText(await ladderOf(p)), "bronze 1 0");
+
+  // The drill solved before still pays nothing, and the mastered subconcepts stay mastered.
+  const again = await page.evaluate(
+    (a) =>
+      window.prepair.submitDrillAttempt({
+        subconceptId: "dsa.arrays.hash-tracking",
+        ref: { section: "drills", id: a.itemId },
+        answer: a.answer,
+        durationMs: 500,
+      }),
+    { itemId, answer: drill[1].right },
+  );
+  assert.equal(again.correct, true);
+  const after = await ladderOf(p);
+  assert.equal(rankText(after), "bronze 1 0");
+  assert.equal(after.me.subconceptsMastered, GOLD.length);
+  await quit(p);
+
+  // A 0.2.0 player who left a promotion game open: placement is still offered, but neither it nor
+  // a decline can start while the game runs.
+  const q = solo("replace-open");
+  const parts: GamePart[] = [
+    { category: "trace", subconceptId: GOLD[0], section: "drills", itemId: "x", weight: 100 },
+  ];
+  seedLog(q, [
+    ...goldThree("replace-open"),
+    {
+      id: "replace-open-g",
+      at: T - 5 * MINUTE,
+      contentVersion: "e2e",
+      kind: "promotion",
+      phase: "start",
+      gameId: "replace-open-g",
+      track: "dsa",
+      tier: "gold",
+      seed: 1,
+      durationMs: 45 * MINUTE,
+      parts,
+    },
+  ]);
+  await start(q, T, "window");
+  const open = await ranked(q);
+  assert.equal(open.game?.kind, "promotion");
+  assert.equal(open.tracks.dsa.placement?.tier, "bronze");
+  await assert.rejects(startGame(q, "dsa", "placement"), /in progress/);
+  await assert.rejects(
+    pageOf(q).evaluate(() => window.prepair.declinePlacement("dsa")),
+    /in progress/,
+  );
+  assert.equal(logOf(q).filter((a) => a.kind === "placement-choice").length, 0);
+  await quit(q);
+  passed(
+    "placement after play",
+    "a 0.2.0 player at Gold 3 100 was offered placement, dropped to Gold 2 50 a week on while it was offered, could not defend first; a double-clicked Start recorded one play choice and one probe, whose result replaced Gold 2 50 with Bronze 1 0; a drill solved before paid nothing; with a promotion game open, neither placement nor a decline started",
+  );
+});
+
 /** Ten gold masteries an hour before T: Gold 3 at 100 RR. */
 const goldThree = (prefix: string) =>
   GOLD.map((id, i) => mastery(`${prefix}-m${i}`, id, T - HOUR + i * 1000));
 
 test("promotion pass", async () => {
   const p = solo("promote");
-  seedLog(p, goldThree("promote"));
+  seedLog(p, [...goldThree("promote"), ...declined("promote", T - 30 * MINUTE)]);
   await start(p, T);
   const page = pageOf(p);
   let status = await ranked(p);
@@ -652,7 +788,7 @@ test("promotion miss", async () => {
   // and never locked in; the app quits again and the time runs out with it closed. The typed answer counts,
   // and with the defence blank the score stays at 80 percent at most.
   const p = solo("miss");
-  seedLog(p, goldThree("miss"));
+  seedLog(p, [...goldThree("miss"), ...declined("miss", T - 30 * MINUTE)]);
   await start(p, T);
   const view = await startGame(p, "dsa", "promotion");
   const parts = partsOf(p, view.id);
@@ -745,7 +881,7 @@ test("promotion miss", async () => {
 
 test("promotion demote", async () => {
   const p = solo("demote");
-  seedLog(p, goldThree("demote"));
+  seedLog(p, [...goldThree("demote"), ...declined("demote", T - 30 * MINUTE)]);
   await start(p, T);
   const page = pageOf(p);
   await page.getByTestId("offer-dsa").getByRole("button", { name: "Play" }).click();
@@ -794,6 +930,7 @@ test("cooling down", async () => {
   const base = { contentVersion: "e2e", gameId: "cool-g", track: "dsa" as const };
   seedLog(p, [
     ...goldThree("cool"),
+    ...declined("cool", T - 40 * MINUTE),
     {
       ...base,
       id: "cool-g",
@@ -845,7 +982,7 @@ test("cooling down", async () => {
 test("Claude Code not ready", async () => {
   // Claude Code pointed at an empty profile folder: a game with an oral defence does not start.
   const p = solo("nojudge");
-  seedLog(p, goldThree("nojudge"));
+  seedLog(p, [...goldThree("nojudge"), ...declined("nojudge", T - 30 * MINUTE)]);
   const folder = join(work, "nojudge-claude");
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(p.userData, "claude-folder.json"), JSON.stringify({ configDir: folder }));
@@ -976,7 +1113,7 @@ test("option order, concurrent answers and immediate drill", async () => {
 test("weekly drops and the rank defence", async () => {
   // One mastery at T: Gold 1, 30 RR, and the week's clock starts.
   const p = solo("weekly");
-  seedLog(p, [mastery("weekly-m0", "dsa.arrays.hash-tracking", T)]);
+  seedLog(p, [mastery("weekly-m0", "dsa.arrays.hash-tracking", T), ...declined("weekly", T)]);
   await start(p, T + 4 * DAY);
   let status = await ranked(p);
   const track = status.tracks.dsa;
@@ -1424,6 +1561,28 @@ test("one account, two computers", async () => {
   passed(
     "one account, two computers",
     "a placement probe started on one computer resumed and finished on the other; the server holds its start and end once and the same rank as both computers",
+  );
+
+  // Gus declines system design placement on the active computer: the server keeps the choice,
+  // and the other computer stops offering it, also after a restart.
+  assert.equal((await ranked(M1)).tracks["system-design"].placement?.tier, "gold");
+  await pageOf(M2).evaluate(() => window.prepair.declinePlacement("system-design"));
+  assert.equal((await ranked(M2)).tracks["system-design"].placement, null);
+  assert.equal((await ranked(M2)).tracks.dsa.placement?.tier, "silver", "only that track");
+  await untilCondition(
+    async () => (await ranked(M1)).tracks["system-design"].placement === null,
+    "M1 to see the decline",
+  );
+  await quit(M1);
+  await start(M1);
+  assert.equal((await ranked(M1)).tracks["system-design"].placement, null);
+  const choices = table("attempts").filter(
+    (a) => a.player === gus._id && (a.attempt as Attempt).kind === "placement-choice",
+  );
+  assert.equal(choices.length, 1);
+  passed(
+    "decline follows the account",
+    "a decline on one computer reached the server once and the other computer, which offered no system design placement after a restart",
   );
 
   // Replaying the log under the rules gives the same state and standing.

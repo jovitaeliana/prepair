@@ -65,6 +65,7 @@ const api = {
   runDueCode: (dueId, program, entry) => invoke("runDueCode", dueId, program, entry),
   submitDue: (dueId, answer) => invoke("submitDue", dueId, answer),
   markDropsSeen: () => invoke("markDropsSeen"),
+  declinePlacement: (track) => invoke("declinePlacement", track),
   // Settings (src/main/sync.ts and src/main/ai.ts).
   setLeetcode: (username) => invoke("setLeetcode", username),
   getClaudeFolder: () => invoke("getClaudeFolder"),

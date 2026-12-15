@@ -11,7 +11,7 @@ import {
   attempt,
   character,
   recentRrBucket,
-  storedTrackGames,
+  storedTrackGamesAnyVersion,
   storedTrackRank,
   track,
   weekClock,
@@ -51,9 +51,10 @@ export default defineSchema({
     mastered: v.array(v.string()),
     /**
      * Games, placement and rank defence per track (TrackGames). Missing on players from before
-     * games existed: attempts.submit rebuilds it from their log once.
+     * games existed, and without placementOffer on players from before 0.2.1: attempts.submit
+     * rebuilds it from their log once.
      */
-    games: v.optional(v.array(storedTrackGames)),
+    games: v.optional(v.array(storedTrackGamesAnyVersion)),
   }).index("by_player", ["player"]),
 
   /**

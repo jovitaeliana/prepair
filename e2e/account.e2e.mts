@@ -232,7 +232,7 @@ test("signed out: setup, Today, Pair and the optional sign-in", async () => {
   assert.equal(await page.getByLabel("Partner's code").count(), 0, "no code field without sign-in");
   await capture(P, "setup-pair-step");
   await page.getByRole("button", { name: "Next" }).click();
-  await page.getByRole("button", { name: /^Skip, start at / }).click();
+  await page.getByRole("button", { name: "Skip placement" }).click();
   await heading(page, "Today");
   await untilCondition(
     () => existsSync(join(P.userData, "identity.json")),

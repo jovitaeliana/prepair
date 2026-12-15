@@ -227,8 +227,10 @@ export type GameOffer =
 /** What ranked play a track offers now. */
 export interface TrackRanked {
   /**
-   * The next placement probe, offered until the player plays anything else in the track:
-   * `probes` are it and the probes above it, in order.
+   * The next placement probe, offered until the player has finished placement in the track or
+   * declined it (declinePlacement): `probes` are it and the probes above it, in order. A probe's
+   * result replaces the rank held. While it is offered, the promotion game is locked and the
+   * defence closed (opensAt null).
    */
   placement: { tier: Tier; probes: Tier[]; minutes: number; passPercent: number } | null;
   /** The promotion game out of the tier held. */
@@ -508,6 +510,12 @@ export interface PrepairInvoke {
   submitDue(dueId: string, answer: Answer): Promise<DueResult>;
   /** The weekly drops in RankedStatus have been shown: they leave `drops`. */
   markDropsSeen(): Promise<void>;
+  /**
+   * Declines placement in the track for good: the player keeps the rank held, and no computer
+   * of the account offers it again. Does nothing when placement is not on offer. Fails on an
+   * inactive computer and while a game is in progress.
+   */
+  declinePlacement(track: Track): Promise<void>;
   /**
    * Saves the LeetCode username where name and character are kept ("" clears it), then asks
    * LeetCode whether the user exists. The username is saved whatever LeetCode answers. Fails like

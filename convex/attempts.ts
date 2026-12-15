@@ -16,6 +16,7 @@ import {
   loadRanks,
   paidKey,
   recordRecentRr,
+  type StoredTrackGames,
   storeGames,
   storeRanks,
   type TrackGames,
@@ -67,6 +68,8 @@ function checkAttempt(a: Attempt): void {
       ok &&= short(a.subconceptId, 200) && finite(a.percent) && a.percent >= 0;
       ok &&= a.percent <= 100;
       break;
+    case "placement-choice":
+      break;
     default:
       ok &&= short(a.gameId, 60);
       if (a.phase === "start") {
@@ -103,15 +106,20 @@ function sameRows<T extends { track: Track }>(a: readonly T[], b: readonly T[]):
   return a.length === b.length && a.every((row, i) => b[i] !== undefined && key(row) === key(b[i]));
 }
 
+/** True when every stored track has the fields of this build's TrackGames. */
+const current = (rows: NonNullable<Doc<"playerState">["games"]>): rows is StoredTrackGames[] =>
+  rows.every((row) => row.placementOffer !== undefined);
+
 /**
- * The player's game state. A player from before games existed has none stored: it is rebuilt
- * once by folding their whole log, so the server agrees with the app, which folds the same log.
+ * The player's game state. A player from before games existed has none stored, and one from
+ * before 0.2.1 has no placementOffer: it is rebuilt once by folding their whole log, so the server
+ * agrees with the app, which folds the same log.
  */
 async function gamesOf(
   ctx: MutationCtx,
   state: Doc<"playerState">,
 ): Promise<Record<Track, TrackGames>> {
-  if (state.games) return loadGames(state.games);
+  if (state.games && current(state.games)) return loadGames(state.games);
   if (state.lastSeq === 0) return initialLadder().games;
   const rows = await ctx.db
     .query("attempts")

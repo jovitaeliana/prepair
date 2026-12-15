@@ -3557,14 +3557,16 @@ p.err {
 .rcard .act {
   grid-column: 1 / -1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s10);
   margin-top: var(--s12);
   padding-top: var(--s12);
   border-top: 1px solid var(--line);
 }
+/* The line keeps room to read; the buttons move under it on a narrow card. */
 .rcard .act .sub {
-  margin-right: auto;
+  flex: 1 1 18ch;
 }
 .sub.err {
   color: var(--bad);

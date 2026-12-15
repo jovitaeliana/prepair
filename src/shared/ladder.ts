@@ -26,7 +26,7 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 export const DAY_MS = 24 * HOUR;
 
-/** Where a player starts in each track when they skip placement or have played already. */
+/** Where a player starts in each track, until placement places them. */
 export const START_RANK: Readonly<Record<Track, TrackRank>> = {
   dsa: { tier: "gold", subtier: 1, rr: 0 },
   "system-design": { tier: "gold", subtier: 1, rr: 0 },
@@ -191,7 +191,12 @@ export type Attempt =
   /** A spaced review: a problem from a mastered subconcept, shown without its label. */
   | (SubconceptStamp & Marks & { kind: "review" })
   | (GameStamp & { phase: "start"; seed: number; durationMs: number; parts: GamePart[] })
-  | (GameStamp & { phase: "end"; results: PartScore[] });
+  | (GameStamp & { phase: "end"; results: PartScore[] })
+  /**
+   * The player's answer to placement on offer in a track (0.2.1 on): "play" ahead of a probe the
+   * old rule would refuse (see TrackGames.placementNext), "decline" to keep the rank held for good.
+   */
+  | (Stamp & { kind: "placement-choice"; track: Track; choice: "play" | "decline" });
 
 export type GameAttempt = Extract<Attempt, { phase: "start" | "end" }>;
 
@@ -311,7 +316,16 @@ export interface TrackGames {
   weekFrom: number | null;
   /** No promotion game before this. */
   cooldownUntil: number;
-  /** The next placement probe while placement is still offered, else null. */
+  /**
+   * The probe placement offers next, until the player has finished placement in the track (a
+   * probe failed, or the top one passed) or declined it. Other attempts in the track leave it.
+   */
+  placementOffer: Tier | null;
+  /**
+   * The probe a placement start is accepted at. Any other attempt in the track clears it, the rule
+   * logs from before 0.2.1 were written under, so they fold as they did; a "play" choice sets it
+   * to placementOffer again.
+   */
   placementNext: Tier | null;
   /** The tier placement (or the start rank) put the player in: tiers below were not cleared. */
   placedTier: Tier;
@@ -370,6 +384,7 @@ function initialGames(): Record<Track, TrackGames> {
   const one = (track: Track): TrackGames => ({
     weekFrom: null,
     cooldownUntil: 0,
+    placementOffer: PLACEMENT_TIERS[track][0] ?? null,
     placementNext: PLACEMENT_TIERS[track][0] ?? null,
     placedTier: START_RANK[track].tier,
     open: null,
@@ -649,8 +664,10 @@ function endGame(
       const order = PLACEMENT_TIERS[track];
       const next = order[order.indexOf(open.tier) + 1] ?? null;
       const placed = passed ? (next ?? open.tier) : open.tier;
+      // The result replaces the rank held, whatever it was.
       after = { tier: placed, subtier: 1, rr: 0 };
-      games.placementNext = passed ? next : null;
+      games.placementOffer = passed ? next : null;
+      games.placementNext = games.placementOffer;
       games.placedTier = placed;
       break;
     }
@@ -743,21 +760,41 @@ function advance(
 }
 
 /**
+ * A placement choice. Ignored while a game is open in the track, so it cannot change that game's
+ * result; "play" does nothing once placement is over.
+ */
+function applyChoice(
+  state: LadderState,
+  attempt: Extract<Attempt, { kind: "placement-choice" }>,
+): Applied {
+  const { track } = attempt;
+  const games = state.games[track];
+  if (games.open) return nothing(state, track);
+  const next: Partial<TrackGames> =
+    attempt.choice === "decline"
+      ? { placementOffer: null, placementNext: null }
+      : { placementNext: games.placementOffer };
+  return nothing(withGames(state, track, next), track);
+}
+
+/**
  * Applies one attempt to a player's state, after what time alone did by then (advance).
  * - An item pays the first time it is answered all right. A recall match pays its percentage of
  *   RECALL_RR, less what earlier matches on the subconcept paid, plus MASTERY_RR when it passes;
  *   nothing on a subconcept already mastered. A reimplementation pays REIMPLEMENT_RR once per
  *   exercise. A passed review pays nothing; a failed one costs REVIEW_FAIL_RR.
- * - Any attempt in a track ends its placement. Earning RR, or ending a ranked game, is the
- *   track's ranked work and restarts its weekly clock.
- * - Games: see applyGame and endGame.
+ * - Any other attempt in a track clears placementNext, not placementOffer. Earning RR, or ending a
+ *   ranked game, is the track's ranked work and restarts its weekly clock.
+ * - Games: see applyGame and endGame. Placement choices: see applyChoice.
  * - An attempt on a subconcept this build does not list is kept and changes nothing (it counts
  *   once the curriculum lists it and the log is replayed).
  */
 export function applyAttempt(state: LadderState, attempt: Attempt): Applied {
-  if (isGameAttempt(attempt)) {
-    const before = advance(state, attempt.at, attempt.gameId);
-    const step = applyGame(before.state, attempt);
+  if (isGameAttempt(attempt) || attempt.kind === "placement-choice") {
+    const before = advance(state, attempt.at, isGameAttempt(attempt) ? attempt.gameId : null);
+    const step = isGameAttempt(attempt)
+      ? applyGame(before.state, attempt)
+      : applyChoice(before.state, attempt);
     return { ...step, rr: before.rr + step.rr, events: [...before.events, ...step.events] };
   }
   const track = places.get(attempt.subconceptId)?.track;
@@ -775,11 +812,11 @@ export function applyAttempt(state: LadderState, attempt: Attempt): Applied {
   };
 }
 
-/** What an item, recall, reimplement or review attempt pays, before the defence rule. */
+/** What an item, recall, reimplement or review attempt pays. */
 function applyPlay(
   state: LadderState,
   track: Track,
-  attempt: Exclude<Attempt, GameAttempt>,
+  attempt: Extract<Attempt, { subconceptId: string }>,
 ): Applied {
   const subconcept = places.get(attempt.subconceptId)?.name ?? attempt.subconceptId;
   switch (attempt.kind) {

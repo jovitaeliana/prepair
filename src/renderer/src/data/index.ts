@@ -402,6 +402,11 @@ export async function startRankedGame(track: Track, kind: GameKind): Promise<voi
   patchRanked({ game });
 }
 
+/** Declines placement in the track for good; main's rankedChanged follows. Throws what main throws. */
+export function declinePlacement(track: Track): Promise<void> {
+  return window.prepair.declinePlacement(track);
+}
+
 /** Ends the game; its result takes the window. Throws what main throws. */
 export async function finishRankedGame(gameId: string): Promise<void> {
   const result = await window.prepair.finishGame(gameId);
