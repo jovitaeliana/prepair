@@ -119,19 +119,19 @@ function AddPartner({
 }
 
 /**
- * The update waiting to install, under Settings: its version and what the click does, restart
- * into it or open the download page (main's installUpdate, the update dialog's own action).
- * Nothing shows when there is no update. In the rail it is the icon alone.
+ * The update waiting to install, an icon at the end of the Settings row. Its click restarts into
+ * the update or opens the download page (main's installUpdate, the update dialog's own action),
+ * and its tooltip says which. Nothing shows when there is no update.
  */
-function UpdateRow({ collapsed, locked }: { collapsed: boolean; locked: string | null }) {
+function UpdateButton({ locked }: { locked: string | null }) {
   const update = useUpdateStatus();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!update) return null;
-  const ready = update.state === "ready";
-  const label = ready
-    ? `Restart to update to ${update.version}`
-    : `Download prepair ${update.version}`;
+  const label =
+    update.state === "ready"
+      ? `Restart to update to ${update.version}`
+      : `Download prepair ${update.version}`;
   function install() {
     setBusy(true);
     setError(null);
@@ -147,21 +147,15 @@ function UpdateRow({ collapsed, locked }: { collapsed: boolean; locked: string |
   return (
     <button
       type="button"
-      className="nav-item update-entry"
+      className={error ? "ibtn sm update-entry failed" : "ibtn sm update-entry"}
       aria-label={label}
-      title={locked ?? error ?? (collapsed ? label : undefined)}
+      title={locked ?? error ?? label}
       disabled={locked !== null || busy}
-      data-testid="update-row"
+      data-testid="update-button"
       data-state={update.state}
       onClick={install}
     >
       <Icon name="update" />
-      {!collapsed && (
-        <>
-          <span>{update.version}</span>
-          <span className="end">{error ? "Failed" : ready ? "Restart" : "Download"}</span>
-        </>
-      )}
     </button>
   );
 }
@@ -258,23 +252,25 @@ export function Sidebar({
             onClick={() => openAccountSheet("invite")}
           />
         )}
-        <button
-          type="button"
-          className="nav-item settings-entry"
-          aria-label={collapsed ? "Settings" : undefined}
-          title={locked ? locked : problem ? status : collapsed ? "Settings" : undefined}
-          disabled={locked !== null}
-          onClick={() => openSettings(problem ? "claude" : "profile")}
-        >
-          <Icon name="settings" />
-          {!collapsed && "Settings"}
-          {problem && (
-            <span className="dot problem" data-testid="settings-problem">
-              <span className="hidden">{status}</span>
-            </span>
-          )}
-        </button>
-        <UpdateRow collapsed={collapsed} locked={locked} />
+        <div className="side-foot">
+          <button
+            type="button"
+            className="nav-item settings-entry"
+            aria-label={collapsed ? "Settings" : undefined}
+            title={locked ? locked : problem ? status : collapsed ? "Settings" : undefined}
+            disabled={locked !== null}
+            onClick={() => openSettings(problem ? "claude" : "profile")}
+          >
+            <Icon name="settings" />
+            {!collapsed && "Settings"}
+            {problem && (
+              <span className="dot problem" data-testid="settings-problem">
+                <span className="hidden">{status}</span>
+              </span>
+            )}
+          </button>
+          <UpdateButton locked={locked} />
+        </div>
       </div>
     </nav>
   );

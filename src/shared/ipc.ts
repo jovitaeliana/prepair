@@ -362,7 +362,7 @@ export interface DueResult {
 }
 
 /**
- * A downloaded update waiting to be installed, as the sidebar's update row shows it. "ready": it
+ * A downloaded update waiting to be installed, as the sidebar's update button shows it. "ready": it
  * is staged (macOS) or downloaded (Windows), and installUpdate restarts into it. "download": the
  * app cannot replace itself (outside Applications, or on a read-only disk), so installUpdate opens
  * the download page. Null when there is no update, while checking or downloading, and in builds
@@ -534,7 +534,7 @@ export interface PrepairInvoke {
   /** The update waiting to be installed (src/main/updates.ts), or null. */
   getUpdateStatus(): Promise<UpdateStatus>;
   /**
-   * The update row's action, the same as the update dialog's: restarts into a ready update, or
+   * The update button's action, the same as the update dialog's: restarts into a ready update, or
    * opens the download page. Fails while a recall match or a ranked game runs. Does nothing when
    * there is no update or an install has begun; a staged update that has gone is dropped.
    */

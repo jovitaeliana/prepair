@@ -359,7 +359,7 @@ A failure leaves the installed app as it was.
 The one unguarded moment is between the installer's two renames, a few microseconds: if the installer is killed exactly then, prepair is missing from Applications and `.prepair-old.app` next to it is the old app.
 Tests build with `MAIN_VITE_UPDATE_FEED` to point the app at a local server.
 
-A downloaded update also shows as a row under Settings at the foot of the sidebar (`getUpdateStatus`, `updateStatusChanged`): the version and Restart, or Download when the app cannot replace itself.
+A downloaded update also shows as an icon at the end of the Settings row at the foot of the sidebar (`getUpdateStatus`, `updateStatusChanged`): a click restarts into it, or opens the download page when the app cannot replace itself, and its tooltip says which.
 Its click is the dialog's own action (`installUpdate`), so it stays after Later until the app restarts; it is locked with the rest of the sidebar, and main refuses it, while a recall match or a ranked game runs.
 A staged update removed before the click is dropped and downloaded again by a later check.
 Nothing shows while there is no update, while checking or downloading, or in a build that does not update.

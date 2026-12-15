@@ -84,7 +84,7 @@ let checking = false;
 let relaunch = false;
 /** True once the row's button has begun an install, so a second click does nothing. */
 let installing = false;
-/** What the sidebar's update row shows. */
+/** What the sidebar's update button shows. */
 let status: UpdateStatus = null;
 /** Versions already offered by a background check this session: each is offered once. */
 const offered = new Set<string>();
@@ -370,7 +370,7 @@ async function cleanUp(): Promise<void> {
 }
 
 /**
- * The update row's handlers. `busy` says why a restart would interrupt something (a recall match
+ * The update button's handlers. `busy` says why a restart would interrupt something (a recall match
  * or a ranked game), or null.
  */
 export function updateHandlers(

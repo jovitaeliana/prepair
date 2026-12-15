@@ -17,13 +17,13 @@
 // - The old bundle cannot be moved aside at install time: the update is dropped and A relaunches.
 // - The installer is killed mid-install, while copying the update next to the app (user data on
 //   another volume makes that a slow copy): A stays, and the next launch removes the leftovers.
-// - The sidebar's update row: it shows once an update is staged and stays after Later; in the
+// - The sidebar's update button: it shows once an update is staged and stays after Later; in the
 //   unwritable and read-only cases it leads to the download page; a staged update removed before
-//   the click is dropped and the row goes, leaving A running; a double click installs once. A build
+//   the click is dropped and the button goes, leaving A running; a double click installs once. A build
 //   without an update feed shows no row (e2e/games.e2e.mts). A click during a recall match or a
-//   ranked game cannot happen: the row is locked with the rest of the sidebar, and main refuses
+//   ranked game cannot happen: the button is locked with the rest of the sidebar, and main refuses
 //   it (installUpdate's guard); neither is driven here, as a packaged game needs Claude Code.
-// Then the happy path: Later, then the update row's Restart replaces A with B in place and
+// Then the happy path: Later, then the update button's Restart replaces A with B in place and
 // relaunches it as B, with no quarantine flag, and B opens again through Launch Services as Finder
 // would open it.
 import assert from "node:assert/strict";
@@ -284,10 +284,10 @@ function answer(electron: ElectronApplication, response: number): Promise<void> 
 }
 
 /**
- * The sidebar's update row, once it shows in the given state. A new profile opens on Setup,
+ * The sidebar's update button, once it shows in the given state. A new profile opens on Setup,
  * which has no sidebar, so setup is marked done first.
  */
-async function updateRow(electron: ElectronApplication, state: "ready" | "download") {
+async function updateButton(electron: ElectronApplication, state: "ready" | "download") {
   const page = await electron.firstWindow();
   if ((await page.getByRole("navigation", { name: "Main" }).count()) === 0) {
     await page.evaluate(() =>
@@ -296,7 +296,7 @@ async function updateRow(electron: ElectronApplication, state: "ready" | "downlo
     await page.reload();
     await page.getByRole("navigation", { name: "Main" }).waitFor();
   }
-  const row = page.locator(`[data-testid="update-row"][data-state="${state}"]`);
+  const row = page.locator(`[data-testid="update-button"][data-state="${state}"]`);
   await row.waitFor({ timeout: 90_000 });
   return row;
 }
@@ -334,11 +334,11 @@ async function expectNoInstall(
     if (shown) await answer(electron, 1);
     if (!shown) assert.deepEqual(await dialogs(electron), []);
     if (setup.row) {
-      // After Later, the row stays and leads to the download page.
-      const row = await updateRow(electron, "download");
-      assert.match((await row.textContent()) ?? "", /^1\.0\.1Download$/);
+      // After Later, the button stays and leads to the download page.
+      const row = await updateButton(electron, "download");
+      assert.equal(await row.getAttribute("aria-label"), "Download prepair 1.0.1");
       await (await electron.firstWindow()).screenshot({
-        path: join(artifactDir, `${scenario}-update-row.png`),
+        path: join(artifactDir, `${scenario}-update-button.png`),
       });
       await row.click();
       let opened: string[] = [];
@@ -346,11 +346,11 @@ async function expectNoInstall(
         await new Promise((resolve) => setTimeout(resolve, 100));
         opened = await electron.evaluate(() => globalThis.openedUrls ?? []);
       }
-      assert.equal(opened.length, 1, "the row opened the download page");
+      assert.equal(opened.length, 1, "the button opened the download page");
       assert.match(opened[0] ?? "", /\/releases\/latest$/);
     } else {
       assert.equal(
-        await (await electron.firstWindow()).locator('[data-testid="update-row"]').count(),
+        await (await electron.firstWindow()).locator('[data-testid="update-button"]').count(),
         0,
       );
     }
@@ -518,7 +518,7 @@ test("if the app is killed once the update is staged, nothing is installed", asy
   assertAIntact();
 });
 
-test("a staged update removed before the row is clicked is dropped, and A keeps running", async () => {
+test("a staged update removed before the button is clicked is dropped, and A keeps running", async () => {
   installA();
   manifest = real;
   const userData = profile("staged-removed");
@@ -526,12 +526,12 @@ test("a staged update removed before the row is clicked is dropped, and A keeps 
   try {
     await untilDialog(electron, /prepair 1\.0\.1 is ready/);
     await answer(electron, 1);
-    const row = await updateRow(electron, "ready");
+    const row = await updateButton(electron, "ready");
     rmSync(join(userData, "updates"), { recursive: true, force: true });
     await row.click();
     await untilLog(userData, /the staged 1\.0\.1 has gone; dropped it/);
     await (await electron.firstWindow())
-      .locator('[data-testid="update-row"]')
+      .locator('[data-testid="update-button"]')
       .waitFor({ state: "detached" });
     assert.equal(await electron.evaluate(({ app }) => app.getVersion()), "1.0.0");
     manifest = { ...real, version: "1.0.0" };
@@ -628,7 +628,7 @@ test("if the installer is killed while copying the update next to the app, A sta
   }
 });
 
-test("the update row's Restart replaces A with B in place and relaunches it as B", async () => {
+test("the update button's Restart replaces A with B in place and relaunches it as B", async () => {
   installA();
   manifest = real;
   const userData = profile("happy-path");
@@ -638,13 +638,12 @@ test("the update row's Restart replaces A with B in place and relaunches it as B
   await (await electron.firstWindow()).screenshot({
     path: join(artifactDir, "happy-1-a-before.png"),
   });
-  // Later: the row stays at the foot of the sidebar, and restarts into the update.
+  // Later: the button stays at the foot of the sidebar, and restarts into the update.
   await answer(electron, 1);
-  const row = await updateRow(electron, "ready");
-  assert.match((await row.textContent()) ?? "", /^1\.0\.1Restart$/);
+  const row = await updateButton(electron, "ready");
   assert.equal(await row.getAttribute("aria-label"), "Restart to update to 1.0.1");
   await (await electron.firstWindow()).screenshot({
-    path: join(artifactDir, "happy-2-update-row.png"),
+    path: join(artifactDir, "happy-2-update-button.png"),
   });
   rmSync(join(userData, "DevToolsActivePort"), { force: true });
   // A double click installs once.

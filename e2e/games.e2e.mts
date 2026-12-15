@@ -478,7 +478,7 @@ test("placement", async () => {
   await page.getByTestId("game").waitFor();
   assert.equal(await page.getByTestId("game").getAttribute("data-kind"), "placement");
   assert.equal(await page.getByRole("navigation", { name: "Main" }).count(), 0, "no sidebar");
-  assert.equal(await page.getByTestId("update-row").count(), 0, "no update row without a feed");
+  assert.equal(await page.getByTestId("update-button").count(), 0, "no update row without a feed");
   await shot(p, "place-probe");
 
   const view = await pageOf(p).evaluate(() => window.prepair.getGame());

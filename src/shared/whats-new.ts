@@ -50,7 +50,7 @@ export const WHATS_NEW: readonly ReleaseNotes[] = [
       },
       {
         title: "Updates",
-        body: "Once an update has downloaded, a row under Settings in the sidebar restarts prepair into it.",
+        body: "Once an update has downloaded, the sidebar shows it next to Settings, and a click restarts prepair into it.",
       },
     ],
   },
@@ -70,6 +70,15 @@ export const WHATS_NEW: readonly ReleaseNotes[] = [
         title: "What's new",
         body: "This walkthrough follows each update, and Settings opens it again.",
         action: { kind: "settings", section: "profile", label: "Open Settings" },
+      },
+    ],
+  },
+  {
+    version: "0.2.2",
+    steps: [
+      {
+        title: "Update button",
+        body: "A downloaded update now shows as an icon at the end of the Settings row in the sidebar. Click it to restart into the new version.",
       },
     ],
   },

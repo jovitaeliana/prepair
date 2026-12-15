@@ -3733,12 +3733,29 @@ p.err {
   color: var(--ink);
 }
 
-/* The update waiting to install, under Settings. */
-.update-entry .end {
-  margin-left: auto;
-  color: var(--primary);
-  font-weight: 500;
+/* The sidebar's last row: Settings, and at its end the update waiting to install. In the rail
+   the two stack. */
+.side-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--s8);
+  margin-top: var(--s4);
 }
-.side.rail .update-entry {
+.side-foot .settings-entry {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+}
+.side.rail .side-foot {
+  flex-direction: column;
+}
+.side.rail .side-foot .settings-entry {
+  flex: none;
+}
+.update-entry {
+  flex: none;
   color: var(--primary);
+}
+.update-entry.failed {
+  color: var(--warn);
 }
