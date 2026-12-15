@@ -1,14 +1,12 @@
 // Sample data for what is not built yet: lessons read, recall matches passed and notes nudges (in
-// memory), the subconcepts placed as mastered, RR for rows with no rule yet, due work, the
-// partner and their activity until the player is paired, the partner's notes, subskill levels and
-// placement. Ranks, RR and the player's activity come from the ladder snapshot main derives
+// memory), the subconcepts placed as mastered, RR for rows with no rule yet, due work, subskill
+// levels, placement and the content version. There is no sample partner. Ranks, RR and the player's activity come from the ladder snapshot main derives
 // (src/main/ladder.ts); drills, exercises and questions are complete when the drill engine's
 // attempt log says so (SubconceptCompletion). data/index.ts is the only importer.
 import { CURRICULUM_MAP } from "../../../content/map";
 import type { ItemRef, SubconceptCompletion } from "../../../shared/ipc";
 import { DRILL_RR, MASTERY_RR, PRACTICE_RR, RECALL_RR } from "../../../shared/ladder";
 import {
-  type ActivityItem,
   type DueItem,
   type ItemContent,
   type LadderTier,
@@ -17,7 +15,6 @@ import {
   type NextStep,
   type PlacementView,
   type PlayerStanding,
-  type ProfileView,
   SECTION_IDS,
   type SectionId,
   type SubconceptPage,
@@ -26,9 +23,6 @@ import {
   type Tier,
   type Track,
 } from "../../../shared/view-models";
-
-const HOUR = 3_600_000;
-const loadedAt = Date.now();
 
 export const HASH_TRACKING_ID = "dsa.arrays.hash-tracking";
 
@@ -83,44 +77,6 @@ export const initialState: SampleState = {
     [HASH_TRACKING_ID]: { sections: ["learn"], items: [] },
   },
   nudges: {},
-};
-
-/** Stands in for the partner until the player is paired. */
-export const partner: PlayerStanding = {
-  name: "Jun",
-  character: "turtle",
-  tracks: {
-    dsa: {
-      state: "ranked",
-      rank: { tier: "silver", subtier: 3, rr: 88 },
-      rrToday: 0,
-      defenceInDays: null,
-    },
-    "system-design": { state: "locked", opensAt: { tier: "gold", subtier: 1 } },
-  },
-  overall: { rank: { tier: "silver", subtier: 3 }, cap: null },
-  subconceptsMastered: 17,
-  reviewStreakDays: 6,
-};
-
-export const partnerActivity: ActivityItem[] = [
-  {
-    id: "p-1",
-    actor: "partner",
-    at: loadedAt - 2 * HOUR,
-    event: { kind: "mastered", subconcept: "Inheritance and Polymorphism", rr: 24 },
-  },
-  { id: "p-2", actor: "partner", at: loadedAt - 9 * HOUR, event: { kind: "review-passed" } },
-  { id: "p-3", actor: "partner", at: loadedAt - 26 * HOUR, event: { kind: "streak", days: 6 } },
-];
-
-export const partnerLatestNotes = {
-  subconcept: "Inheritance and Polymorphism",
-  body: `Method lookup goes instance, then class, then parents in MRO order.
-
-super().__init__() runs the parent's init on the same object.
-
-A default argument that is a list is made once, so every call shares it.`,
 };
 
 export const due: DueItem[] = [
@@ -300,7 +256,7 @@ export function ladder(
   state: SampleState,
   pages: Pages,
   me: PlayerStanding,
-  partner: PlayerStanding,
+  partner: PlayerStanding | null,
   track: Track,
 ): LadderView {
   const map = CURRICULUM_MAP[track];
@@ -308,7 +264,7 @@ export function ladder(
   const currentTier: Tier | null = own.state === "ranked" ? own.rank.tier : null;
   const currentIndex = map.findIndex((t) => t.tier === currentTier);
   const tiers = map.map(({ tier, patterns }, i): LadderTier => {
-    const players = [me, partner].flatMap((player) => {
+    const players = (partner ? [me, partner] : [me]).flatMap((player) => {
       const standing = player.tracks[track];
       return standing.state === "ranked" && standing.rank.tier === tier
         ? [{ name: player.name, character: player.character, rank: standing.rank }]
@@ -398,11 +354,7 @@ export function dismissNudge(state: SampleState, id: string): SampleState {
   return { ...state, nudges };
 }
 
-export const profileMeta: Omit<ProfileView, "partner"> = {
-  pairedAt: new Date(2026, 11, 2).getTime(),
-  pairCode: "KRAB-7Q4M",
-  contentVersion: "2026.12.1",
-};
+export const contentVersion = "2026.12.1";
 
 export const placement: PlacementView = {
   track: "dsa",

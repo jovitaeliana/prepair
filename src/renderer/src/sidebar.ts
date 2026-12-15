@@ -27,7 +27,19 @@ export interface ThreadTab {
   threadId: string;
 }
 
-export type SidebarTab = NoteTab | ThreadTab;
+/**
+ * The partner's notes, read only: their tree while path is null or folder is set, else one note.
+ * There is one per page at most.
+ */
+export interface PartnerTab {
+  kind: "partner";
+  id: string;
+  path: string | null;
+  /** The folder in view while browsing; null shows the note. */
+  folder: string | null;
+}
+
+export type SidebarTab = NoteTab | ThreadTab | PartnerTab;
 
 export interface PageTabs {
   tabs: SidebarTab[];
@@ -201,6 +213,51 @@ export function showNoteIn(
   const tab = page?.tabs.find((t) => t.id === id);
   const reveal = tab?.kind === "note" ? tab.reveal + 1 : 0;
   updateNoteTab(key, id, { path, folder: null, line: null, reveal, ...change });
+}
+
+/** Opens the sidebar on a note of the page, giving the page its first tab if it has none. */
+export function openNoteOnPage(key: string, phase: AssistantPhase, path: string): void {
+  if (state.pages[key]) openNote(key, path);
+  else {
+    const tab = noteTab(path);
+    setPage(key, { tabs: [tab], active: tab.id, phase });
+  }
+  setOpen(true);
+}
+
+/** Changes the partner tab in place. */
+export function updatePartnerTab(
+  key: string,
+  id: string,
+  change: Partial<Pick<PartnerTab, "path" | "folder">>,
+): void {
+  const page = state.pages[key];
+  if (!page) return;
+  const tabs = page.tabs.map((t) =>
+    t.id === id && t.kind === "partner" ? { ...t, ...change } : t,
+  );
+  setPage(key, { ...page, tabs });
+}
+
+/**
+ * Opens the sidebar on the partner's notes: the page's partner tab if it has one, else a new
+ * one browsing the whole tree. A page with no tabs yet starts with just this tab.
+ */
+export function openPartnerNotes(key: string, phase: AssistantPhase): void {
+  const page = state.pages[key];
+  const existing = page?.tabs.find((t) => t.kind === "partner");
+  const tab: PartnerTab = { kind: "partner", id: tabId(), path: null, folder: "" };
+  if (!page) setPage(key, { tabs: [tab], active: tab.id, phase });
+  else if (existing) setPage(key, { ...page, active: existing.id });
+  else addTab(key, tab);
+  setOpen(true);
+}
+
+/** Closes every partner tab, on every page: there is no partner to show any more. */
+export function closePartnerTabs(): void {
+  for (const [key, page] of Object.entries(state.pages)) {
+    for (const tab of page.tabs) if (tab.kind === "partner") closeTab(key, tab.id);
+  }
 }
 
 /** Closes a tab and ends its thread. The left neighbour takes over; the last closes the sidebar. */

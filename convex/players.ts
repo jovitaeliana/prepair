@@ -66,17 +66,30 @@ export const update = mutation({
 });
 
 /**
- * The caller's single-document sync cursor, watched by every online device of this account.
- * Returns null when signed out or before `players.ensure`.
+ * The caller's single-document sync cursor and live account identity, watched by every online
+ * device of this account. Returns null when signed out or before `players.ensure`.
  */
 export const watchHead = query({
   args: {},
-  returns: v.union(v.object({ attemptsSeq: v.number(), notesTs: v.commitTs() }), v.null()),
+  returns: v.union(
+    v.object({
+      attemptsSeq: v.number(),
+      notesTs: v.commitTs(),
+      name: v.string(),
+      character,
+    }),
+    v.null(),
+  ),
   handler: async (ctx) => {
     const player = await getPlayer(ctx);
     if (!player) return null;
     const head = await syncHeadOf(ctx, player._id);
     if (!head) return null;
-    return { attemptsSeq: head.attemptsSeq, notesTs: head.notesTs };
+    return {
+      attemptsSeq: head.attemptsSeq,
+      notesTs: head.notesTs,
+      name: player.name,
+      character: player.character,
+    };
   },
 });

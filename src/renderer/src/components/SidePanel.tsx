@@ -1,7 +1,8 @@
 // The right sidebar: a strip when closed, else tabs of two kinds, notes and assistant threads,
 // for the page in view. Resized from its left edge. During a recall match it is a locked strip
 // and every tab is hidden. "+" or Cmd T (Ctrl T on Windows) opens the new-tab menu: N for a note,
-// T for a thread.
+// T for a thread. The partner's notes open in a read-only tab of their own, from the left
+// sidebar's standings.
 import {
   type KeyboardEvent,
   lazy,
@@ -15,7 +16,10 @@ import {
 } from "react";
 import { assistantPhase } from "../../../ai-host/phase";
 import type { AssistantContext } from "../../../shared/ipc";
+import type { PlayerIdentity } from "../../../shared/view-models";
+import { characterArt } from "../art";
 import { useAssistantContext, useThread } from "../assistant";
+import { sessionBlocked, useAccountState } from "../data";
 import { stepLabel } from "../format";
 import { baseName, dirOf, type NoteTarget, useNotesTree } from "../notes";
 import { IS_MAC, shortcutKey } from "../platform";
@@ -25,6 +29,7 @@ import {
   addTab,
   changePhase,
   clampWidth,
+  closePartnerTabs,
   closeTab,
   MAX_WIDTH,
   MIN_WIDTH,
@@ -32,6 +37,7 @@ import {
   noteTab,
   openNote,
   openPage,
+  type PartnerTab,
   pageKey,
   type SidebarTab,
   setOpen,
@@ -48,6 +54,9 @@ const loadAssistant = () => import("./Assistant");
 const loadNote = () => import("./Note");
 const ThreadView = lazy(() => loadAssistant().then((m) => ({ default: m.ThreadView })));
 const NoteTabView = lazy(() => loadNote().then((m) => ({ default: m.NoteTabView })));
+const PartnerNotesView = lazy(() =>
+  import("./PartnerNotes").then((m) => ({ default: m.PartnerNotesView })),
+);
 
 function preloadSidebarViews(): void {
   void loadNote();
@@ -91,8 +100,20 @@ function ThreadTabLabel({ threadId }: { threadId: string }) {
   );
 }
 
+/** The partner tab's label: their avatar, then their name or the note open. */
+function PartnerTabLabel({ tab, partner }: { tab: PartnerTab; partner: PlayerIdentity | null }) {
+  const title = tab.path && tab.folder === null ? baseName(tab.path) : (partner?.name ?? "Partner");
+  return (
+    <>
+      {partner && <img className="ic av" src={characterArt[partner.character]} alt="" />}
+      <span className="name">{title}</span>
+    </>
+  );
+}
+
 function tabTitle(tab: SidebarTab): string {
   if (tab.kind === "thread") return "thread";
+  if (tab.kind === "partner") return "partner notes";
   return tab.path && !tab.folder ? baseName(tab.path) : "folder";
 }
 
@@ -113,6 +134,7 @@ function NewTabMenu({
   }, []);
   useEffect(() => {
     function onKey(event: globalThis.KeyboardEvent) {
+      if (sessionBlocked()) return;
       const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
       const key = event.key.toLowerCase();
       if (event.key === "Escape") onClose();
@@ -217,6 +239,13 @@ export function SidePanel({
   const title = pageTitle(context);
   const [menu, setMenu] = useState(false);
   const shown = sidebar.open && !locked;
+  const pair = useAccountState().pair;
+  const partner = pair ? { name: pair.partner.name, character: pair.partner.character } : null;
+  const paired = pair !== null;
+  // Signed out, unpaired, or another account signed in: the partner's notes tabs go.
+  useEffect(() => {
+    if (!paired) closePartnerTabs();
+  }, [paired]);
 
   // Opened on a page without tabs: its note and a thread on a subconcept, else one thread.
   useLayoutEffect(() => {
@@ -239,7 +268,7 @@ export function SidePanel({
       return;
     }
     function onKey(event: globalThis.KeyboardEvent) {
-      if (!shortcutKey(event) || event.altKey || event.shiftKey) return;
+      if (sessionBlocked() || !shortcutKey(event) || event.altKey || event.shiftKey) return;
       if (event.key.toLowerCase() !== "t") return;
       event.preventDefault();
       event.stopPropagation();
@@ -313,6 +342,8 @@ export function SidePanel({
               >
                 {tab.kind === "note" ? (
                   <NoteTabLabel tab={tab} />
+                ) : tab.kind === "partner" ? (
+                  <PartnerTabLabel tab={tab} partner={partner} />
                 ) : (
                   <ThreadTabLabel threadId={tab.threadId} />
                 )}
@@ -354,6 +385,14 @@ export function SidePanel({
       </div>
       <Suspense fallback={null}>
         {active?.kind === "note" && <NoteTabView key={active.id} pageKey={key} tab={active} />}
+        {active?.kind === "partner" && (
+          <PartnerNotesView
+            key={active.id}
+            pageKey={key}
+            tab={active}
+            partner={partner?.name ?? "Partner"}
+          />
+        )}
         {active?.kind === "thread" && (
           <ThreadView
             key={active.id}

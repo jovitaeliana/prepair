@@ -61,6 +61,7 @@ function broadcast<E extends EventChannel>(channel: E, payload: PrepairEvents[E]
 export function aiHandlers(
   notes: NotesBundle,
   ladder: Ladder,
+  assertCanWrite?: () => void,
 ): { handlers: AiHandlers; claude: MainClaude } {
   const host = createAiHost();
   let cachedReady: { status: ReadyClaude; at: number } | null = null;
@@ -173,6 +174,7 @@ export function aiHandlers(
       // Explicit UI checks consume the launch probe once, then always probe fresh.
       detectClaude: () => detect(true),
       async startMatch(subconceptId) {
+        assertCanWrite?.();
         const subconcept = await subconceptContent(subconceptId);
         if (!subconcept) throw new Error(`No content for subconcept ${subconceptId}`);
         const ready = await readyClaude();

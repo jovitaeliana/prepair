@@ -14,9 +14,11 @@ import {
 import type { Grade } from "../../ai-host/grade";
 import { clearThreads } from "./assistant";
 import { recheckClaude } from "./claude";
+import { AccountSheet } from "./components/AccountSheet";
+import { SessionCover } from "./components/SessionCover";
 import { Sidebar } from "./components/Sidebar";
 import { SidePanel } from "./components/SidePanel";
-import { recallOutcome } from "./data";
+import { recallOutcome, sessionBlocked, sessionBlocks, useSessionStatus } from "./data";
 import { shortcutKey } from "./platform";
 import { useProfile } from "./profile";
 import { type Route, sameRoute, sidebarEntry } from "./routes";
@@ -119,8 +121,8 @@ export function App() {
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      // History is locked during a match.
-      if (!shortcutKey(event) || running) return;
+      // History is locked during a match and under the session cover.
+      if (!shortcutKey(event) || running || sessionBlocked()) return;
       if (event.key === "[") back();
       else if (event.key === "]") forward();
       else return;
@@ -182,12 +184,16 @@ export function App() {
   const entry = sidebarEntry(shown);
   const layout = !entry ? "app focus" : ["app", railed && "rail"].filter(Boolean).join(" ");
   const right = sidePanel.open && !running ? `${sidePanel.width}px` : "var(--side-strip)";
+  // Under the session cover the app stays mounted, so work in progress keeps its state, but
+  // takes no focus, clicks or keys.
+  const covered = sessionBlocks(useSessionStatus());
 
   return (
     <AppShellContext.Provider value={shell}>
-      <div className={layout} style={{ "--right": right }}>
+      <div className={layout} style={{ "--right": right }} inert={covered}>
         {entry && (
           <Sidebar
+            route={shown}
             current={entry}
             go={go}
             collapsed={railed}
@@ -211,6 +217,12 @@ export function App() {
         </main>
         {entry && <SidePanel route={shown} locked={running !== null} />}
       </div>
+      {entry && !running && (
+        <div inert={covered}>
+          <AccountSheet route={shown} />
+        </div>
+      )}
+      <SessionCover />
     </AppShellContext.Provider>
   );
 }

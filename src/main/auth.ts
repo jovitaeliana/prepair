@@ -1,10 +1,11 @@
 /// <reference types="vite/client" />
 // WorkOS AuthKit sign-in for the desktop app, in the main process.
-// Sign-in opens the system browser at AuthKit's hosted page as a public client: PKCE (S256) and
-// `state`, no client secret. AuthKit returns to a one-shot listener on http://127.0.0.1:<random
-// port>/callback (registered as http://127.0.0.1:*/callback), the address WorkOS allows native
-// apps in production; it needs no OS registration, so it works the same unsigned, packaged or in
-// development, on macOS and Windows, and in several app instances at once.
+// Sign-in opens the system browser at Google's account page, through WorkOS, as a public
+// client: PKCE (S256) and `state`, no client secret. AuthKit returns to a one-shot listener on
+// http://127.0.0.1:<random port>/callback (registered as http://127.0.0.1:*/callback), the
+// address WorkOS allows native apps in production; it needs no OS registration, so it works the
+// same unsigned, packaged or in development, on macOS and Windows, and in several app instances
+// at once.
 // The refresh token is the session: it is kept encrypted with the OS keychain (async safeStorage)
 // in session.json, rotated on every refresh, and written before the new access token is used. The
 // access token lives in memory only. A refresh WorkOS refuses (`invalid_grant`) signs out; local
@@ -335,7 +336,8 @@ export async function openAuth(config: WorkosConfig | null): Promise<Auth> {
       client_id: config.clientId,
       redirect_uri: `http://127.0.0.1:${port}/callback`,
       response_type: "code",
-      provider: "authkit",
+      // Straight to Google's account page, skipping AuthKit's hosted chooser.
+      provider: "GoogleOAuth",
       code_challenge: challenge,
       code_challenge_method: "S256",
       state,

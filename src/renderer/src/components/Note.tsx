@@ -1,13 +1,24 @@
 // A note tab of the sidebar: the note's path as a breadcrumb, its properties, and its body
 // rendered or as editable source. A folder crumb turns the same tab into a folder view, which
-// searches and browses the bundle and creates new notes.
-import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+// searches and browses the bundle and creates new notes. Conflict copies and notes too large to
+// sync are marked in the tree and say so at the top of the note.
+import {
+  type FormEvent,
+  Fragment,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   type NoteEntry,
   type NoteTree,
   parseProperties,
   splitFrontmatter,
 } from "../../../shared/notes";
+import { isConflictCopy, kb, originalOf, oversizedOf } from "../account";
+import { useNotesSyncStatus } from "../data";
 import {
   baseName,
   dirOf,
@@ -131,7 +142,7 @@ function lineCount(frontmatter: string): number {
 }
 
 /** The path as crumbs from the bundle root: folders are buttons, the deepest is current. */
-function Crumbs({
+export function Crumbs({
   bundle,
   path,
   current,
@@ -176,7 +187,7 @@ function Crumbs({
   );
 }
 
-function Properties({ frontmatter }: { frontmatter: string }) {
+export function Properties({ frontmatter }: { frontmatter: string }) {
   const [open, setOpen] = useState(false);
   const props = parseProperties(frontmatter);
   if (props.length === 0) return null;
@@ -219,6 +230,8 @@ function NoteView({ pageKey, tab, path, bundle }: NoteViewProps & { path: string
     [pageKey, tab.id],
   );
   const ready = file.status === "ready";
+  const oversized = oversizedOf(useNotesSyncStatus()).get(path);
+  const conflict = isConflictCopy(path);
 
   // A cited line: scroll its block into view and mark it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs for each reveal of a line
@@ -277,6 +290,24 @@ function NoteView({ pageKey, tab, path, bundle }: NoteViewProps & { path: string
           </button>
         </span>
       </div>
+      {conflict && (
+        <div className="notice" data-testid="conflict-notice">
+          Conflict copy of {baseName(originalOf(path))}
+          <button
+            type="button"
+            className="btn xs"
+            onClick={() => showNoteIn(pageKey, tab.id, originalOf(path))}
+          >
+            Open original
+          </button>
+        </div>
+      )}
+      {oversized && (
+        <div className="notice" data-testid="oversized-notice">
+          {kb(oversized.bytes)}, over the {kb(oversized.limitBytes)} sync limit: it stays on this
+          computer.
+        </div>
+      )}
       <div className="sbody note" ref={body}>
         {file.status === "loading" && null}
         {file.status === "missing" && <p className="muted">No note at {path}.</p>}
@@ -358,55 +389,22 @@ function FolderView({ pageKey, tab, bundle, tree }: NoteViewProps & { tree: Note
     }
   }
 
-  function rows(entries: NoteEntry[], depth: number): ReactNode[] {
-    return entries.flatMap((entry) => {
-      const pad = { paddingLeft: `${8 + depth * 16}px` };
-      if (entry.kind === "note") {
-        const meta =
-          entry.name === "index.md" ? "" : entry.words ? `${entry.words} words` : "empty";
-        return [
-          <button
-            key={entry.path}
-            type="button"
-            className="trow"
-            style={pad}
-            aria-current={entry.path === tab.path ? "true" : undefined}
-            onClick={() => showNoteIn(pageKey, tab.id, entry.path)}
-          >
-            <Icon name="note" className="ic doc" />
-            <span className="name">{entry.name}</span>
-            <span className="meta">{meta}</span>
-          </button>,
-        ];
-      }
-      const open = searching !== "" || expanded.has(entry.path);
-      const toggle = () => {
-        setExpanded((set) => {
-          const next = new Set(set);
-          if (next.has(entry.path) && entry.path === folder) next.delete(entry.path);
-          else next.add(entry.path);
-          return next;
-        });
-        setFolder(entry.path);
-      };
-      return [
-        <button
-          key={entry.path}
-          type="button"
-          className="trow"
-          style={pad}
-          aria-expanded={open}
-          data-here={entry.path === folder ? "" : undefined}
-          onClick={toggle}
-        >
-          <Icon name={open ? "down" : "right"} className="ic chev" />
-          <span className="name">{entry.name}</span>
-          <span className="meta">{entry.notes === 1 ? "1 note" : `${entry.notes} notes`}</span>
-        </button>,
-        ...(open ? rows(entry.children, depth + 1) : []),
-      ];
+  const oversized = oversizedOf(useNotesSyncStatus());
+  const toggle = (entry: Extract<NoteEntry, { kind: "folder" }>) => {
+    setExpanded((set) => {
+      const next = new Set(set);
+      if (next.has(entry.path) && entry.path === folder) next.delete(entry.path);
+      else next.add(entry.path);
+      return next;
     });
-  }
+    setFolder(entry.path);
+  };
+  const meta = (entry: Extract<NoteEntry, { kind: "note" }>) => {
+    const big = oversized.get(entry.path);
+    if (big) return { text: `${kb(big.bytes)}, not synced`, warn: true };
+    if (isConflictCopy(entry.path)) return { text: "conflict copy", warn: true };
+    return null;
+  };
 
   return (
     <>
@@ -449,12 +447,98 @@ function FolderView({ pageKey, tab, bundle, tree }: NoteViewProps & { tree: Note
           />
         </label>
         <div className="tree">
-          {rows(shown, 0)}
+          <TreeRows
+            entries={shown}
+            open={(path) => searching !== "" || expanded.has(path)}
+            folder={folder}
+            current={tab.path}
+            onFolder={toggle}
+            onNote={(path) => showNoteIn(pageKey, tab.id, path)}
+            meta={meta}
+          />
           {searching && shown.length === 0 && <p className="muted">No note matches.</p>}
         </div>
       </div>
     </>
   );
+}
+
+type NoteRow = Extract<NoteEntry, { kind: "note" }>;
+type FolderRow = Extract<NoteEntry, { kind: "folder" }>;
+
+/** Rows of a notes tree: folders open and close, notes open. Shared with the partner's notes. */
+export function TreeRows({
+  entries,
+  open,
+  folder,
+  current,
+  onFolder,
+  onNote,
+  meta,
+  depth = 0,
+}: {
+  entries: NoteEntry[];
+  open(path: string): boolean;
+  /** The folder in view, highlighted. */
+  folder: string;
+  /** The note in view. */
+  current: string | null;
+  onFolder(entry: FolderRow): void;
+  onNote(path: string): void;
+  /** A row's own meta text in place of its word count, marked as a warning when it is one. */
+  meta?: ((entry: NoteRow) => { text: string; warn: boolean } | null) | undefined;
+  depth?: number;
+}): ReactNode {
+  return entries.map((entry) => {
+    const pad = { paddingLeft: `${8 + depth * 16}px` };
+    if (entry.kind === "note") {
+      const own = meta?.(entry) ?? null;
+      const words = entry.name === "index.md" ? "" : entry.words ? `${entry.words} words` : "empty";
+      return (
+        <button
+          key={entry.path}
+          type="button"
+          className="trow"
+          style={pad}
+          aria-current={entry.path === current ? "true" : undefined}
+          onClick={() => onNote(entry.path)}
+        >
+          <Icon name="note" className="ic doc" />
+          <span className="name">{entry.name}</span>
+          <span className={own?.warn ? "meta warn" : "meta"}>{own?.text ?? words}</span>
+        </button>
+      );
+    }
+    const shown = open(entry.path);
+    return (
+      <Fragment key={entry.path}>
+        <button
+          type="button"
+          className="trow"
+          style={pad}
+          aria-expanded={shown}
+          data-here={entry.path === folder ? "" : undefined}
+          onClick={() => onFolder(entry)}
+        >
+          <Icon name={shown ? "down" : "right"} className="ic chev" />
+          <span className="name">{entry.name}</span>
+          <span className="meta">{entry.notes === 1 ? "1 note" : `${entry.notes} notes`}</span>
+        </button>
+        {shown && (
+          <TreeRows
+            entries={entry.children}
+            open={open}
+            folder={folder}
+            current={current}
+            onFolder={onFolder}
+            onNote={onNote}
+            meta={meta}
+            depth={depth + 1}
+          />
+        )}
+      </Fragment>
+    );
+  });
 }
 
 interface NoteViewProps {

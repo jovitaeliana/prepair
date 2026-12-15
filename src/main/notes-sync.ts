@@ -213,10 +213,14 @@ export interface NotesSync {
   handlers: NotesSyncHandlers;
   /** Called by `watchNotes` when an external editor modifies or deletes notes on disk. */
   onExternalChange(paths: string[] | null): void;
-  /** Called when the player returns to the app (window focus or OS resume): pulls before pushing. */
-  onReturn(): void;
-  /** Flushes any debounced dirty notes right away (window blur or app quit). */
+  /** Number of dirty notes currently waiting to upload (for handoff progress). */
+  pendingCount(): number;
+  /** Pulls latest remote notes to completion (used on session takeover). */
+  pullNow(): Promise<void>;
+  /** Flushes any debounced or in-flight note uploads right away (handoff, blur, quit). */
   flushNow(): Promise<void>;
+  /** Sets whether this computer may queue new edits for upload (false while inactive). */
+  setCanPush(check: (() => boolean) | null): void;
   /** Detaches listeners and timers on app quit. */
   close(): void;
 }
@@ -235,6 +239,8 @@ export function openNotesSync(bundle: NotesBundle, session: SyncSession): NotesS
   let sessionEpoch = 0;
   let syncingEpoch: number | null = null;
   let syncAgain = false;
+  let inFlightSync: Promise<void> | null = null;
+  let canPushCheck: (() => boolean) | null = null;
   let activePlayer: SignedInPlayer | null = null;
   let activeDir: string | null = null;
   let pausedDifferentAccount = false;
@@ -902,15 +908,17 @@ export function openNotesSync(bundle: NotesBundle, session: SyncSession): NotesS
     return true;
   }
 
-  async function runSync(): Promise<void> {
+  function runSync(): Promise<void> {
     const epoch = sessionEpoch;
     const c = session.client();
     const owner = activePlayer;
     const dir = activeDir;
-    if (!c || !owner || !dir || pausedDifferentAccount || !session.connected()) return;
+    if (!c || !owner || !dir || pausedDifferentAccount || !session.connected()) {
+      return Promise.resolve();
+    }
     if (syncingEpoch === epoch) {
       syncAgain = true;
-      return;
+      return inFlightSync ?? Promise.resolve();
     }
     syncingEpoch = epoch;
     const stillValid = () =>
@@ -921,55 +929,62 @@ export function openNotesSync(bundle: NotesBundle, session: SyncSession): NotesS
       !pausedDifferentAccount;
 
     broadcastStatus();
-    try {
-      do {
-        syncAgain = false;
-        while (stillValid() && session.connected()) {
-          // 1. Always pull before pushing (active session + multi-device convergence).
-          if (needPull || serverNotesTs > localNotesTs) {
-            await pullChanges(c, dir, epoch);
-            continue;
+    const run = (async () => {
+      try {
+        do {
+          syncAgain = false;
+          while (stillValid() && session.connected()) {
+            // 1. Always pull before pushing (takeover + multi-device convergence).
+            if (needPull || serverNotesTs > localNotesTs) {
+              await pullChanges(c, dir, epoch);
+              continue;
+            }
+            // 2. Reconcile disk once after startup/reconnect to pick up offline/external edits.
+            if (needReconcile) {
+              await reconcileDisk(epoch);
+              needReconcile = false;
+              continue;
+            }
+            // 3. Push dirty notes once their debounce has elapsed or been flushed.
+            if (dirty.size > 0 && pushReady) {
+              const pushed = await pushOneBatch(c, dir, epoch);
+              if (!pushed && dirty.size === 0) pushReady = false;
+              continue;
+            }
+            break;
           }
-          // 2. Reconcile disk once after startup/return to pick up external edits.
-          if (needReconcile) {
-            await reconcileDisk(epoch);
-            needReconcile = false;
-            continue;
-          }
-          // 3. Push dirty notes once their debounce has elapsed or been flushed.
-          if (dirty.size > 0 && pushReady) {
-            const pushed = await pushOneBatch(c, dir, epoch);
-            if (!pushed && dirty.size === 0) pushReady = false;
-            continue;
-          }
-          break;
-        }
-      } while (syncAgain && stillValid() && session.connected());
+        } while (syncAgain && stillValid() && session.connected());
 
-      if (stillValid()) {
-        lastError = null;
-        retryAttempt = 0;
-        if (retryTimer) {
-          clearTimeout(retryTimer);
-          retryTimer = null;
+        if (stillValid()) {
+          lastError = null;
+          retryAttempt = 0;
+          if (retryTimer) {
+            clearTimeout(retryTimer);
+            retryTimer = null;
+          }
         }
+      } catch (error) {
+        if (!stillValid()) return;
+        lastError = serverError(error).message;
+        console.error("Notes sync failed:", error);
+        if (!retryTimer) {
+          const delay = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** retryAttempt);
+          retryAttempt += 1;
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            if (epoch === sessionEpoch) void runSync();
+          }, delay);
+        }
+      } finally {
+        if (syncingEpoch === epoch) {
+          syncingEpoch = null;
+          inFlightSync = null;
+        }
+        if (epoch === sessionEpoch) broadcastStatus();
       }
-    } catch (error) {
-      if (!stillValid()) return;
-      lastError = serverError(error).message;
-      console.error("Notes sync failed:", error);
-      if (!retryTimer) {
-        const delay = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** retryAttempt);
-        retryAttempt += 1;
-        retryTimer = setTimeout(() => {
-          retryTimer = null;
-          if (epoch === sessionEpoch) void runSync();
-        }, delay);
-      }
-    } finally {
-      if (syncingEpoch === epoch) syncingEpoch = null;
-      if (epoch === sessionEpoch) broadcastStatus();
-    }
+    })();
+    inFlightSync = run;
+    return run;
   }
 
   async function onPlayerChanged(next: SignedInPlayer | null): Promise<void> {
@@ -977,6 +992,7 @@ export function openNotesSync(bundle: NotesBundle, session: SyncSession): NotesS
     const epoch = sessionEpoch;
     syncingEpoch = null;
     syncAgain = false;
+    inFlightSync = null;
     clearTimers();
     dirty.clear();
     oversized.clear();
@@ -1063,6 +1079,8 @@ export function openNotesSync(bundle: NotesBundle, session: SyncSession): NotesS
   return {
     onExternalChange(paths) {
       if (!activePlayer || pausedDifferentAccount) return;
+      // An inactive computer never originates new pushes from external edits while passive.
+      if (canPushCheck && !canPushCheck()) return;
       if (paths === null) {
         needReconcile = true;
         pushReady = true;
@@ -1072,21 +1090,25 @@ export function openNotesSync(bundle: NotesBundle, session: SyncSession): NotesS
       for (const rel of paths) markDirty(rel, false);
     },
 
-    onReturn() {
+    pendingCount: () => dirty.size,
+
+    async pullNow() {
       if (!activePlayer || pausedDifferentAccount) return;
       needPull = true;
-      needReconcile = true;
-      void runSync();
+      await runSync();
     },
 
     async flushNow() {
       if (!activePlayer || pausedDifferentAccount) return;
-      if (dirty.size === 0) return;
       if (debounceTimer) clearTimeout(debounceTimer);
       if (maxWaitTimer) clearTimeout(maxWaitTimer);
       debounceTimer = maxWaitTimer = null;
-      pushReady = true;
-      await runSync();
+      if (dirty.size > 0) pushReady = true;
+      if (dirty.size > 0 || inFlightSync) await runSync();
+    },
+
+    setCanPush(check) {
+      canPushCheck = check;
     },
 
     close() {

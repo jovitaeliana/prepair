@@ -103,14 +103,59 @@ export interface WriteNoteResult {
   conflictPath: string | null;
 }
 
+/** A computer registered for the signed-in account. */
+export interface SessionDevice {
+  id: string;
+  /** OS host name (trimmed of `.local`), shown as "active on Mac mini". */
+  name: string;
+}
+
+/**
+ * Explicit active-session state for the signed-in account.
+ * - `solo`: signed out; no active-computer concept applies.
+ * - `checking`: just connected while another computer was recorded active; waiting briefly to
+ *   see if it is still alive before taking over automatically. Writes are blocked.
+ * - `active`: this computer owns the session and may record attempts and write notes.
+ * - `inactive`: another live computer owns the session; writes are blocked and the player may
+ *   call `takeOverSession()` ("use this computer").
+ * - `handing-off`: another computer requested takeover; input is blocked while pending attempts
+ *   and notes flush to the server before releasing.
+ * - `taking-over`: this computer requested takeover; waiting for the previous computer to flush
+ *   and release (`waiting`), then pulling the latest attempts and notes (`syncing`) before
+ *   becoming `active`.
+ */
+export type SessionStatus =
+  | { state: "solo" }
+  | { state: "checking"; otherDevice: SessionDevice }
+  | { state: "active"; device: SessionDevice }
+  | { state: "inactive"; device: SessionDevice; activeDevice: SessionDevice }
+  | {
+      state: "handing-off";
+      device: SessionDevice;
+      toDevice: SessionDevice;
+      pendingAttempts: number;
+      pendingNotes: number;
+    }
+  | {
+      state: "taking-over";
+      device: SessionDevice;
+      fromDevice: SessionDevice;
+      phase: "waiting" | "syncing";
+    };
+
 /** The ladder as main derives it (src/main/ladder.ts) and syncs it (src/main/sync.ts). */
 export interface LadderSnapshot {
   /** The local player, folded from the local attempt log, so it shows offline and unpaired. */
   me: Standing;
   /** The local player's activity, newest first. */
   myActivity: ActivityItem[];
-  /** The signed-in account, or null when signed out. */
+  /** The signed-in account, or null when signed out. Its name and character are the account's. */
   account: (PlayerIdentity & { email: string }) | null;
+  /**
+   * This computer's own name and character (userData/identity.json), used while signed out and to
+   * seed a brand-new account at its first sign-in. Null until first-run setup saves one.
+   */
+  local: PlayerIdentity | null;
   /** The partner as the server has them, or null until paired and synced once. */
   pair: {
     partner: PlayerStanding;
@@ -220,6 +265,10 @@ export interface PrepairInvoke {
   createInvite(): Promise<{ code: string }>;
   /** Joins the pair an invite code belongs to. Fails offline. */
   joinPair(code: string): Promise<void>;
+  /** Current active-session state for this computer. */
+  getSessionStatus(): Promise<SessionStatus>;
+  /** Requests graceful handoff to make this computer the active session ("use this computer"). */
+  takeOverSession(): Promise<void>;
 }
 
 export interface PrepairEvents {
@@ -235,6 +284,8 @@ export interface PrepairEvents {
   ladderChanged: LadderData;
   /** Connection, sign-in or pending upload state changed. */
   syncStatusChanged: SyncStatus;
+  /** Active-computer session state changed (solo, checking, active, inactive, handing-off, taking-over). */
+  sessionStatusChanged: SessionStatus;
   /** Synced attempts or an account switch changed drill completion for these subconcepts (null = all). */
   completionsChanged: { subconceptIds: string[] | null };
 }

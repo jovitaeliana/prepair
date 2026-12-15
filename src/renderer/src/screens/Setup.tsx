@@ -1,5 +1,7 @@
-// First-run setup, full window: Claude Code check, name and character, pair code, placement.
-// Also reachable from Profile. Finishing saves the profile and marks setup complete.
+// First-run setup, full window: Claude Code check, name and character, where pairing lives,
+// placement.
+// Also reachable from Profile. Finishing saves the name and character (the account's when signed
+// in, this computer's otherwise, so a later first sign-in starts from them) and marks setup done.
 import { useState } from "react";
 import type { CharacterId } from "../../../shared/view-models";
 import { appIcon } from "../art";
@@ -7,8 +9,8 @@ import { recheckClaude, useClaudeStatus } from "../claude";
 import { CharacterPicker } from "../components/CharacterPicker";
 import { ClaudeChecks, ClaudeGuidance } from "../components/Claude";
 import { Emblem } from "../components/Rank";
-import { usePlacement, useProfileMeta } from "../data";
-import { saveProfile, useProfile } from "../profile";
+import { saveIdentity, useAccountState, usePlacement } from "../data";
+import { saveProfile } from "../profile";
 import { tierLabel, trackLabel } from "../rank";
 import { useAppShell } from "../shell";
 
@@ -16,17 +18,19 @@ const STEPS = ["Claude Code", "Character", "Pair", "Placement"] as const;
 
 export function Setup() {
   const { go } = useAppShell();
-  const profile = useProfile();
+  const { account, local } = useAccountState();
+  const saved = account ?? local;
   const claude = useClaudeStatus();
-  const meta = useProfileMeta();
   const placement = usePlacement();
   const [step, setStep] = useState(0);
-  const [name, setName] = useState(profile?.name ?? "");
-  const [character, setCharacter] = useState<CharacterId>(profile?.character ?? "crab");
-  const [partnerCode, setPartnerCode] = useState("");
+  const [name, setName] = useState(saved?.name ?? "");
+  const [character, setCharacter] = useState<CharacterId>(saved?.character ?? "crab");
 
   function finish() {
-    saveProfile({ name: name.trim(), character, setupComplete: true });
+    saveIdentity({ name: name.trim(), character }).catch((e: unknown) =>
+      console.error("The name from setup did not save:", e),
+    );
+    saveProfile({ setupComplete: true });
     go({ screen: "today" });
   }
 
@@ -104,19 +108,9 @@ export function Setup() {
           <div className="step">
             <h1>Pair with a friend</h1>
             <p>
-              Send your code to your partner, or enter theirs. You both get the same content and see
-              each other's rank.
+              Paired, you see each other's rank, activity and notes. It needs a Google sign-in and
+              can wait: use Add partner in the sidebar whenever you like.
             </p>
-            <span className="code-in">{meta.pairCode}</span>
-            <div className="field">
-              <label htmlFor="setup-partner-code">Partner's code</label>
-              <input
-                id="setup-partner-code"
-                placeholder="XXXX-XXXX"
-                value={partnerCode}
-                onChange={(e) => setPartnerCode(e.target.value)}
-              />
-            </div>
             {next}
           </div>
         )}

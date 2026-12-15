@@ -2,11 +2,13 @@
 // Ranks, RR and activity come from the ladder data main derives from the local attempt log and
 // syncs with the partner (getLadder, ladderChanged). Sync connection status arrives separately
 // (syncStatusChanged) and hooks subscribe to the slice they read, so partner activity or a sync
-// status flip does not re-render an open drill or subconcept view. Until the player is paired,
-// the partner is sample data, as are lessons read, recall matches passed and the rest of
-// ./sample.ts. A subconcept's rows come from main (getSubconceptPage), drills, exercises and
-// questions from the drill engine (getDrills), and their completion from the synced ladder log
-// (getDrillCompletion, completionsChanged). Content files never reach the renderer.
+// status flip does not re-render an open drill or subconcept view. The player's name and
+// character come from main too: the account's when signed in, this computer's when signed out.
+// Until the player is paired there is no partner (null), never a sample one. Lessons read, recall
+// matches passed and the rest of ./sample.ts are sample data. A subconcept's rows come from main
+// (getSubconceptPage), drills, exercises and questions from the drill engine (getDrills), and
+// their completion from the synced ladder log (getDrillCompletion, completionsChanged). Content
+// files never reach the renderer.
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { CURRICULUM_MAP } from "../../../content/map";
 import type {
@@ -15,6 +17,7 @@ import type {
   LadderData,
   NotesSyncStatus,
   PartnerLatestNote,
+  SessionStatus,
   SubconceptCompletion,
   SubconceptDrills,
   SyncStatus,
@@ -25,7 +28,6 @@ import type {
   PairView,
   PlacementView,
   PlayerIdentity,
-  ProfileView,
   RecallOutcome,
   ShellView,
   SubconceptPlace,
@@ -33,8 +35,11 @@ import type {
   TodayView,
   Track,
 } from "../../../shared/view-models";
-import { useProfile } from "../profile";
+import { legacyIdentity } from "../profile";
 import * as sample from "./sample";
+
+/** The content release the curriculum comes from. */
+export { contentVersion } from "./sample";
 
 /** A subconcept's drill views, or why they could not load. */
 export type DrillsLoad = { drills: SubconceptDrills } | { error: string };
@@ -50,6 +55,8 @@ interface Store extends sample.Pages {
   notesSync: NotesSyncStatus | null;
   /** The partner's latest written note, subscribed only while the Pair screen is mounted. */
   partnerLatest: PartnerLatestNote | null;
+  /** Which computer is active for the signed-in account. Null until main first answers. */
+  session: SessionStatus | null;
 }
 
 let store: Store = {
@@ -61,6 +68,7 @@ let store: Store = {
   sync: null,
   notesSync: null,
   partnerLatest: null,
+  session: null,
 };
 const listeners = new Set<() => void>();
 
@@ -130,6 +138,13 @@ window.prepair.on("ladderChanged", (ladder) => set({ ...store, ladder }));
 window.prepair.on("syncStatusChanged", (sync) => set({ ...store, sync }));
 window.prepair.on("notesSyncStatusChanged", (notesSync) => set({ ...store, notesSync }));
 window.prepair.on("partnerLatestChanged", (partnerLatest) => set({ ...store, partnerLatest }));
+window.prepair.on("sessionStatusChanged", (session) => set({ ...store, session }));
+void window.prepair.getSessionStatus().then(
+  (session) => {
+    if (store.session === null) set({ ...store, session });
+  },
+  (e: unknown) => console.error(`The session status did not load: ${message(e)}`),
+);
 window.prepair.on("completionsChanged", ({ subconceptIds }) => {
   void refreshLoadedCompletions(subconceptIds);
 });
@@ -221,8 +236,63 @@ function useEnsureCompletions(ids: readonly string[]): void {
   }, [key]);
 }
 
-/** Before setup has saved a profile, the local player shows with placeholder identity. */
+/** Before setup has saved a name, the local player shows with placeholder identity. */
 const fallbackIdentity: PlayerIdentity = { name: "You", character: "crab" };
+
+/**
+ * Hands a name and character an earlier version kept in localStorage to main, once, while signed
+ * out (signed in, updateAccount would rename the account instead).
+ */
+let legacyHandled = false;
+function adoptLegacyIdentity(ladder: LadderData): void {
+  if (legacyHandled || ladder.account) return;
+  legacyHandled = true;
+  const legacy = legacyIdentity();
+  if (ladder.local || !legacy) return;
+  window.prepair.updateAccount(legacy).catch((e: unknown) => {
+    console.error(`The saved name did not move to this computer's identity: ${message(e)}`);
+  });
+}
+subscribe(() => {
+  if (store.ladder) adoptLegacyIdentity(store.ladder);
+});
+
+/** This player's name and character: the account's when signed in, else this computer's own. */
+export function useIdentity(): PlayerIdentity {
+  const account = useSelect((s) => s.ladder?.account ?? null);
+  const local = useSelect((s) => s.ladder?.local ?? null);
+  const source = account ?? local ?? fallbackIdentity;
+  return useMemo(
+    () => ({ name: source.name, character: source.character }),
+    [source.name, source.character],
+  );
+}
+
+/**
+ * Saves a name and character: the account's when signed in, which the partner and the account's
+ * other computers see live, else this computer's own. Throws what main throws (inactive, offline).
+ */
+export function saveIdentity(identity: PlayerIdentity): Promise<void> {
+  return window.prepair.updateAccount(identity);
+}
+
+/** Which computer is active for the signed-in account. Null until main first answers. */
+export function useSessionStatus(): SessionStatus | null {
+  return useSelect((s) => s.session);
+}
+
+/** A session state in which main refuses writes on this computer. */
+export type BlockingSession = Exclude<SessionStatus, { state: "solo" } | { state: "active" }>;
+
+/** True while another computer holds the session or a switch is under way: main refuses writes. */
+export function sessionBlocks(status: SessionStatus | null): status is BlockingSession {
+  return status !== null && status.state !== "solo" && status.state !== "active";
+}
+
+/** For key handlers outside React: whether the session cover is up. */
+export function sessionBlocked(): boolean {
+  return sessionBlocks(store.session);
+}
 
 /** The standing shown before main's first snapshot arrives: the start of the ladder. */
 const startStanding = playerStanding(fallbackIdentity, START_RANK, 0, {
@@ -232,25 +302,18 @@ const startStanding = playerStanding(fallbackIdentity, START_RANK, 0, {
 
 /** Both players: the local one from the ladder snapshot and profile, the partner once paired. */
 function usePlayers() {
-  const profile = useProfile();
   const ladder = useSelect((s) => s.ladder);
-  const name = profile?.name || fallbackIdentity.name;
-  const character = profile?.character ?? fallbackIdentity.character;
+  const { name, character } = useIdentity();
   const me = useMemo(
     () => ({ ...(ladder?.me ?? startStanding), name, character }),
     [ladder, name, character],
   );
   const pair = ladder?.pair ?? null;
-  const account = ladder?.account ?? null;
-  // The partner sees the name and character set up on this machine.
-  useEffect(() => {
-    if (account && profile?.setupComplete) pushIdentity(account, profile);
-  }, [account, profile]);
   return {
     me,
-    partner: pair?.partner ?? sample.partner,
+    partner: pair?.partner ?? null,
     myActivity: ladder?.myActivity ?? [],
-    partnerActivity: pair?.partnerActivity ?? sample.partnerActivity,
+    partnerActivity: pair?.partnerActivity ?? [],
     pair,
   };
 }
@@ -258,6 +321,18 @@ function usePlayers() {
 /** Sync connection and pending outbox status, subscribed separately from ladder data. */
 export function useSyncStatus(): SyncStatus | null {
   return useSelect((s) => s.sync);
+}
+
+/** The signed-in account, this computer's own identity and the pair, null until main says so. */
+export function useAccountState(): {
+  account: LadderData["account"];
+  local: LadderData["local"];
+  pair: LadderData["pair"];
+} {
+  const account = useSelect((s) => s.ladder?.account ?? null);
+  const local = useSelect((s) => s.ladder?.local ?? null);
+  const pair = useSelect((s) => s.ladder?.pair ?? null);
+  return { account, local, pair };
 }
 
 /** Notes sync status, oversized-note warnings and conflict copy list. */
@@ -404,40 +479,11 @@ export function usePair(): PairView {
     me,
     partner,
     activity: [...myActivity, ...partnerActivity].sort((a, b) => b.at - a.at),
-    partnerNotes: paired
-      ? partnerLatest
+    partnerNotes:
+      paired && partnerLatest
         ? { subconcept: partnerLatest.title, body: partnerLatest.body }
-        : null
-      : sample.partnerLatestNotes,
+        : null,
   };
-}
-
-export function useProfileMeta(): ProfileView {
-  const { partner, pair } = usePlayers();
-  return {
-    ...sample.profileMeta,
-    ...(pair && { pairedAt: pair.pairedAt, pairCode: pair.code }),
-    partner: { name: partner.name, character: partner.character },
-  };
-}
-
-/** The account and identity last sent, so each change is sent once however many hooks see it. */
-let pushed = "";
-
-function pushIdentity(account: PlayerIdentity & { email: string }, profile: PlayerIdentity): void {
-  const name = profile.name.trim();
-  if (!name || (account.name === name && account.character === profile.character)) return;
-  const key = `${account.email}|${name}|${profile.character}`;
-  if (key === pushed) return;
-  pushed = key;
-  syncIdentity({ name, character: profile.character });
-}
-
-/** Sends a changed name or character to the partner. Does nothing without an account. */
-export function syncIdentity(identity: PlayerIdentity): void {
-  window.prepair.updateAccount(identity).catch((e: unknown) => {
-    console.error(`The new name did not reach the server: ${message(e)}`);
-  });
 }
 
 export function usePlacement(): PlacementView {

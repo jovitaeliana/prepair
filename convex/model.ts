@@ -87,6 +87,7 @@ export type ErrorCode =
   | "no-player"
   | "bad-input"
   | "note-too-large"
+  | "handoff-in-progress"
   | "invite-not-found"
   | "invite-used"
   | "own-invite"

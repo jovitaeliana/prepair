@@ -100,16 +100,17 @@ export interface NextStep {
   rrUpTo: number;
 }
 
-/** The two players and the sidebar badge. */
+/** The two players and the sidebar badge. The partner is null until the player is paired. */
 export interface ShellView {
   me: PlayerStanding;
-  partner: PlayerStanding;
+  partner: PlayerStanding | null;
   dueCount: number;
 }
 
 export interface TodayView {
   me: PlayerStanding;
-  partner: PlayerStanding;
+  /** Null until the player is paired. */
+  partner: PlayerStanding | null;
   due: DueItem[];
   next: NextStep | null;
   /** The partner's recent activity, newest first. */
@@ -277,18 +278,11 @@ export interface SubconceptView extends SubconceptPlace {
 
 export interface PairView {
   me: PlayerStanding;
-  partner: PlayerStanding;
+  /** Null until the player is paired. */
+  partner: PlayerStanding | null;
   /** Both players' activity, newest first. */
   activity: ActivityItem[];
   partnerNotes: { subconcept: string; body: string } | null;
-}
-
-export interface ProfileView {
-  partner: PlayerIdentity;
-  /** Epoch milliseconds. */
-  pairedAt: number;
-  pairCode: string;
-  contentVersion: string;
 }
 
 export interface PlacementView {

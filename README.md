@@ -16,11 +16,12 @@ bun run build      # bundle main, preload and renderer into out/
 bun run start      # build, then launch the built app
 bun run typecheck
 bun run lint       # Biome lint and format check; `bun run format` fixes
-bun run test:e2e   # runs drills and host in parallel, then app, then pair; spends subscription quota
+bun run test:e2e   # runs drills and host in parallel, then app, then pair, then account; spends subscription quota
 bun run test:e2e:drills # the drill engine over every content item, plus its failure modes (about 1.5 to 2 min)
 bun run test:e2e:host   # two recall matches and one assistant question straight through the AI host
 bun run test:e2e:app    # builds, then drives the app window: setup, every screen, the sidebar, drills, one match
 bun run test:e2e:pair   # builds, then app windows sign in, pair and sync over a local Convex backend and the WorkOS emulator
+bun run test:e2e:account # builds, then drives the account screens and the active-computer cover against the same
 bun run package         # builds prepair.app, prepair.dmg, the update zip and latest.json into release/
 bun run test:packaged   # packages, then opens the app as Finder would and plays a drill
 bun run package:win     # Windows only: release/prepair-setup.exe and latest.yml
@@ -37,11 +38,12 @@ Recall matches need [Claude Code](https://code.claude.com) installed and signed 
 The AI host test writes transcripts and grades to `artifacts/e2e/<timestamp>/`.
 The app test uses a temporary notes folder and a fresh attempt log, plays an item of every drill kind (free-text parts go to the real judge), checks the sidebar notes and assistant, and writes a screenshot of each distinct screen and state, the match transcript and the assistant transcript to `artifacts/e2e-app/<timestamp>/`.
 It runs under Node's test runner because Playwright's Electron launch hangs under Bun.
-The pair test starts the open-source Convex backend binary on free ports with a temporary database (downloading it into the Convex CLI's cache the first time), pushes `convex/` to it, runs app instances with separate user data folders, and deletes the backend when done.
+The pair and account tests share `e2e/cloud.mts`, which starts the open-source Convex backend binary on free ports with a temporary database (downloading it into the Convex CLI's cache the first time), pushes `convex/` to it, runs app instances with separate user data folders, and deletes the backend when done.
 It runs the WorkOS emulator (`@workos/emulate`) in its own process, with every player it signs in seeded, and sets the backend's `WORKOS_API_URL` to it.
 Each window signs in through its own main process: the test replaces `shell.openExternal` there with a browser stand-in that asks the emulator to sign in a player (`login_hint`) and follows the redirect into the app's loopback listener.
 Player A connects through a TCP proxy the test cuts to play offline.
-It writes screenshots of both windows, the server's attempt rows and `result.json` to `artifacts/e2e-pair/<timestamp>/`.
+The pair test checks sync through main's typed IPC and writes screenshots of both windows, the server's attempt rows and `result.json` to `artifacts/e2e-pair/<timestamp>/`.
+The account test drives the same through the screens only, clicking and typing, and writes a screenshot of every account and active-computer state to `artifacts/e2e-account/<timestamp>/`.
 
 ## Drill engine
 
@@ -126,7 +128,7 @@ The player's own rank, RR today, activity and drill completions (`getDrillComple
 
 ### Sign-in
 
-Accounts are WorkOS AuthKit users; the sign-in page offers what the WorkOS environment enables, Google among them.
+Accounts are WorkOS AuthKit users, and sign-in goes straight to Google (`provider=GoogleOAuth`), so Google must be enabled in the WorkOS environment.
 `src/main/auth.ts` signs in through the system browser as a public client: PKCE (S256) and `state`, no client secret, and no API key anywhere in the app.
 AuthKit returns to a one-shot listener on `http://127.0.0.1:<random port>/callback`, registered with WorkOS as `http://127.0.0.1:*/callback`, the one plain HTTP address WorkOS allows native apps in production.
 It needs no protocol registration, so it works the same unsigned, packaged or in development, on macOS and Windows, and in several app instances at once.
@@ -136,7 +138,14 @@ Access tokens (5 minutes) stay in memory; one refresh runs at a time.
 A refresh WorkOS refuses (`invalid_grant`) signs the machine out; a refresh that fails for a passing reason keeps the session and is tried again.
 Without a working OS keychain, sign-in fails with `keychain` and the app stays solo; a saved session the keychain can no longer open is dropped, and the machine is signed out.
 Signing out, by the player or by WorkOS, keeps the account's folder, so unsent attempts upload at the next sign-in.
-Until the account screens exist, development builds have Sign In, Cancel Sign-In and Sign Out under Develop in the app menu.
+
+Signing in is optional: the app works fully signed out, and sign-in is only for keeping rank and notes on every computer and for pairing.
+The player's own standing in the left sidebar opens the account sheet (`AccountSheet.tsx`), and a short line under it gives the sync state: "Sign in", "Signing in", "Synced", "Syncing" or "Offline" with the count waiting, "Notes paused", "N notes to check" or "Sync error".
+Signed out, the sheet says what sign-in is for and offers "Sign in with Google" and "Not now"; while the browser is open it offers "Open the page again" and "Cancel".
+Signed in, it shows the account and the sync of attempts and notes, lists conflict copies and notes too large to sync with a way to open each, and signs out, asking again when changes have not uploaded.
+"Add partner" sits in the partner's place in the sidebar until the player is paired; it opens the sheet on its Invite tab (a single-use code to copy) or Join tab, after sign-in when needed.
+Today shows no partner card and Pair an empty partner slot until there is a real partner: nothing shown is sample people or activity.
+Once paired, the partner's standing opens their notes, read only, in the right sidebar.
 
 ### Sync
 
@@ -150,19 +159,36 @@ The server orders a player's attempts by arrival (`seq`) and dates each at the d
 Main coalesces and diffs updates before pushing `ladderChanged`, `syncStatusChanged` and `completionsChanged` separately to the renderer, where hooks subscribe by store slice so partner activity or sync status changes do not re-render open drills or subconcept views.
 
 Sync states: `signed-out` (solo), `signing-in`, `offline`, `syncing` and `synced`.
-Until the player has signed in and paired, the partner shown is sample data.
-The screens for signing in, inviting, joining and sync state wait on a pick of the mocks in `design/mocks/sign-in/`; meanwhile `signIn`, `cancelSignIn`, `signOut`, `createInvite`, `joinPair` and `updateAccount` are typed IPC calls.
-The name and character the partner sees are the ones set up on the machine (`identity.json`), sent to the account when they differ.
-`openSync` also returns a `SyncSession` for multi-device sync: the authenticated client, the signed-in player with a listener for sign-out and account switches, the shared `watchHead` cursor and connection listeners, a random per-install id (`device.json`) and the account's folder.
+The name and character are the account's, not the computer's.
+While signed out, this computer's own name and character live in `identity.json` (sent to the renderer as `local` in the ladder data) and seed a new account on first sign-in; first-run setup saves them there.
+Once signed in, `players.name` and `players.character` on Convex are the truth across every computer (kept live through `players.watchHead` and cached in `accounts/<key>/account.json`, sent as `account`), and `updateAccount` writes to the server.
+The renderer shows `account` when signed in and `local` otherwise, and Profile is the one editor: it calls `updateAccount`, which main applies to whichever is current, so a second computer signing in shows the account's name and never renames it.
+Signing out shows this computer's own name again.
+The renderer keeps only whether setup is done in `localStorage`; a name and character an earlier version kept there move to `identity.json` once, while signed out.
+`openSync` also returns a `SyncSession` for multi-device sync: the authenticated client, the signed-in player with a listener for sign-out and account switches, the shared `watchHead` cursor and connection listeners, a random per-install id and OS host name (`device.json`) and the account's folder.
+
+### Active computer
+
+`src/main/session.ts` enforces one active computer per signed-in account through `playerSessions` (`convex/sessions.ts`), leaving signed-out solo play unchanged (`state: "solo"`).
+A lone computer becomes active immediately with zero idle heartbeats.
+When a second computer connects while another is recorded active, it sends a short liveness probe; a live holder acknowledges it immediately and the arriving computer stays inactive showing the holder's computer name, while a crashed or sleeping holder times out and the arriving computer becomes active automatically.
+An inactive computer blocks writes in the main process (drills, recall matches, notes and account changes) and lets the player choose "use this computer" (`takeOverSession`).
+Takeover is a graceful handoff: the previous computer enters `handing-off`, allows a short grace window for an in-flight 500 ms note save debounce, flushes pending attempts and dirty notes, and calls `sessions.releaseHandoff`; the new computer pulls attempts and notes before becoming `active`.
+If the previous computer stalls or drops offline during handoff, the new computer takes over after the handoff timeout, and whatever the old computer had unsynced merges or writes conflict copies when it reconnects.
+Normal quit, sign-out and OS suspend release the active claim cleanly.
+
+The renderer covers the window whenever main blocks writes (`SessionCover.tsx`): the app stays mounted underneath but inert, so an open drill, a running match or a note keeps its state, and its key shortcuts stop.
+Inactive, it reads "prepair is active on <computer>" with one action, "Use this computer", and a short line when a takeover cannot start (offline); this is both what a second computer sees when it starts and what the first sees after a switch, so switching back is the same action.
+Handing off, it reads "Moving to <computer>" with the attempts and notes still saving; taking over, "Waiting for <computer> to save your work", then "Getting the latest from <computer>".
+`checking` blocks input from its start, as main does, but draws nothing for its first second, so a probe a live computer answers never flashes; after that it reads "Checking for prepair on <computer>".
 
 ### Notes sync
 
 `src/main/notes-sync.ts` syncs Markdown notes through Convex using `SyncSession` while keeping the notes folder a plain folder of Markdown files on disk.
 All sync bookkeeping stays outside the notes folder, in `accounts/<key>/notes-sync.json` and `userData/notes-owner.json`.
 Untouched generated starter notes are never uploaded, and deleting a synced curriculum note resets it to the blank starter on other devices.
-The active device uploads edited notes after a 4-second quiet debounce (capped at 30 seconds while typing, and flushed on blur and quit) in batches of up to 20 notes through `notes.upsertBatch`.
-Other online devices follow live through `players.watchHead`, pulling metadata deltas from `notes.changes` by commit timestamp and fetching only changed bodies from `notes.getBodies`.
-Returning to a device (window focus, wake or reconnect) pulls the latest changes before uploading anything, and an active-session check keeps a stale open tab from overwriting a newer remote revision.
+The active computer uploads edited notes after a 4-second quiet debounce (capped at 30 seconds while typing, and flushed on blur, handoff and quit) in batches of up to 20 notes through `notes.upsertBatch`.
+Other online computers follow live through `players.watchHead`, pulling metadata deltas from `notes.changes` by commit timestamp and fetching only changed bodies from `notes.getBodies`.
 Offline divergence uses optimistic `expectedRev` checks: the server copy keeps the canonical path and the local draft is saved beside it as `<name>.conflict-YYYY-MM-DD-<device>.md` and synced to every device.
 Idempotent retries match on content hash and deleted state before checking `expectedRev`, so a dropped response never creates a false conflict.
 Synced notes are capped at 512 KiB; larger files stay intact locally and are listed in `getNotesSyncStatus()` (`notesSyncStatusChanged`).
@@ -170,8 +196,8 @@ On a shared machine, the first account that signs in claims the machine's notes 
 Paired partners read each other's synced notes on demand (`notes.partnerLatest` while the Pair screen is open, plus `listPartnerNotes` and `readPartnerNote`) and cannot write them.
 `notesChanged` carries `{ paths, treeChanged }` so only the affected open note tab reloads and the sidebar tree refreshes only when files or word counts change.
 
-Convex (`convex/`): `players` (the WorkOS identity's `tokenIdentifier`, name and character), `playerStandings` (partner-visible ranks, mastery count and 15-minute `recentRr` buckets), `playerState` (private fold state and `lastSeq`), `solvedItems` (O(1) solved item keys), `syncHeads` (per-player sync cursor for attempts and notes), `noteMeta` (small indexed note metadata and soft-delete tombstones), `noteBodies` (unindexed note text), `groups`, `memberships`, `invites`, `attempts` and `activity`.
-Public functions: `players.ensure`, `players.update`, `players.watchHead`, `pairs.createInvite`, `pairs.join`, `pairs.view`, `attempts.submit`, `attempts.mine`, `notes.upsertBatch`, `notes.changes`, `notes.getBodies`, `notes.partnerLatest`, `notes.partnerList`, `notes.partnerRead`; `attempts.recompute` (with its scheduled `recomputeStep`) is internal and replays a player's log in bounded batches.
+Convex (`convex/`): `players` (the WorkOS identity's `tokenIdentifier`, name and character), `playerStandings` (partner-visible ranks, mastery count and 15-minute `recentRr` buckets), `playerState` (private fold state and `lastSeq`), `solvedItems` (O(1) solved item keys), `syncHeads` (per-player sync cursor for attempts and notes), `playerSessions` (active computer, liveness probe and handoff state), `noteMeta` (small indexed note metadata and soft-delete tombstones), `noteBodies` (unindexed note text), `groups`, `memberships`, `invites`, `attempts` and `activity`.
+Public functions: `players.ensure`, `players.update`, `players.watchHead`, `sessions.watch`, `sessions.enter`, `sessions.ackProbe`, `sessions.claimAfterProbe`, `sessions.requestTakeover`, `sessions.releaseHandoff`, `sessions.completeTakeover`, `sessions.release`, `pairs.createInvite`, `pairs.join`, `pairs.view`, `attempts.submit`, `attempts.mine`, `notes.upsertBatch`, `notes.changes`, `notes.getBodies`, `notes.partnerLatest`, `notes.partnerList`, `notes.partnerRead`; `attempts.recompute` (with its scheduled `recomputeStep`) is internal and replays a player's log in bounded batches.
 `pairs.view` takes no time cutoff, reads only the partner's standing and recent feed, and does not re-run on the caller's own devices or on attempts that change nothing visible.
 Functions learn who is calling only from the WorkOS token: `requirePlayer` in `convex/model.ts` looks the caller up by `tokenIdentifier` (`getPlayer` when signed out is allowed).
 `convex/auth.config.ts` accepts tokens whose issuer is `WORKOS_API_URL/user_management/WORKOS_CLIENT_ID`, both deployment env values declared in `convex/convex.config.ts`.

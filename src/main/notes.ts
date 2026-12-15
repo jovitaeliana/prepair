@@ -901,12 +901,25 @@ export function watchNotes(
   return watcher;
 }
 
+export interface NotesWriteGuard {
+  assertCanWrite(): void;
+  assertCanWriteNote(): void;
+}
+
 /** The notes channels of the IPC contract. Arguments are checked here, not trusted. */
 export function notesHandlers(
   bundle: NotesBundle,
+  guard?: NotesWriteGuard,
 ): Pick<IpcHandlers, "listNotes" | "readNote" | "writeNote" | "createNote"> {
   // A save sent while the page unloads: synchronous, so it lands before the window goes.
   ipcMain.on(SAVE_NOTE_NOW, (event, path: unknown, content: unknown) => {
+    try {
+      guard?.assertCanWriteNote();
+    } catch (error) {
+      console.error("Refused note save on unload (session not active):", error);
+      event.returnValue = false;
+      return;
+    }
     bundle.write(NotePath.parse(path), NoteContent.parse(content)).then(
       () => {
         event.returnValue = true;
@@ -920,12 +933,17 @@ export function notesHandlers(
   return {
     listNotes: () => bundle.list(),
     readNote: (path) => bundle.read(NotePath.parse(path)),
-    writeNote: (path, content, expectedBase) =>
-      bundle.write(
+    writeNote: (path, content, expectedBase) => {
+      guard?.assertCanWriteNote();
+      return bundle.write(
         NotePath.parse(path),
         NoteContent.parse(content),
         expectedBase === undefined ? undefined : NoteContent.parse(expectedBase),
-      ),
-    createNote: (folder, name) => bundle.create(FolderPath.parse(folder), NoteName.parse(name)),
+      );
+    },
+    createNote: (folder, name) => {
+      guard?.assertCanWrite();
+      return bundle.create(FolderPath.parse(folder), NoteName.parse(name));
+    },
   };
 }

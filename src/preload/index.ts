@@ -49,6 +49,8 @@ const api = {
   updateAccount: (identity) => invoke("updateAccount", identity),
   createInvite: () => invoke("createInvite"),
   joinPair: (code) => invoke("joinPair", code),
+  getSessionStatus: () => invoke("getSessionStatus"),
+  takeOverSession: () => invoke("takeOverSession"),
   saveNoteNow(path, content) {
     ipcRenderer.sendSync(SAVE_NOTE_NOW, path, content);
   },

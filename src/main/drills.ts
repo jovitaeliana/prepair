@@ -61,7 +61,11 @@ export function pyodideCacheDir(): string {
  * ladder log so checkmarks, best scores and section unlocks follow the player across devices.
  * Each submitted attempt is appended directly to the ladder log before the result is returned.
  */
-export function drillHandlers(claude: MainClaude, ladder: Ladder): DrillHandlers {
+export function drillHandlers(
+  claude: MainClaude,
+  ladder: Ladder,
+  assertCanWrite?: () => void,
+): DrillHandlers {
   let host: DrillHost | null = null;
   const engine = (): DrillHost => {
     if (host) return host;
@@ -99,6 +103,7 @@ export function drillHandlers(claude: MainClaude, ladder: Ladder): DrillHandlers
   return {
     getDrills: (subconceptId) => engine().drills(SubconceptId.parse(subconceptId)),
     submitDrillAttempt: async (request) => {
+      assertCanWrite?.();
       const result = await engine().submit(AttemptRequestSchema.parse(request));
       const subconcept = await subconceptContent(result.subconceptId);
       const item = subconcept ? findItem(subconcept, result.ref) : undefined;

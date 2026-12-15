@@ -142,4 +142,34 @@ export default defineSchema({
     player: v.id("players"),
     content: v.string(),
   }),
+
+  /** Explicit active-computer ownership, liveness probe and handoff state (one doc per player). */
+  playerSessions: defineTable({
+    player: v.id("players"),
+    /** Bumped on every active-device change. */
+    epoch: v.number(),
+    activeDeviceId: v.optional(v.string()),
+    activeDeviceName: v.optional(v.string()),
+    /** Server ms when activeDeviceId last proved liveness (enter, ackProbe, takeover). */
+    lastAliveAt: v.number(),
+    /** Liveness probe from a newly arrived computer checking if activeDeviceId is awake. */
+    probe: v.optional(
+      v.object({
+        id: v.string(),
+        byDeviceId: v.string(),
+        byDeviceName: v.string(),
+        sentAt: v.number(),
+      }),
+    ),
+    /** Graceful handoff requested by another computer waiting for activeDeviceId to flush. */
+    handoff: v.optional(
+      v.object({
+        id: v.string(),
+        fromDeviceId: v.string(),
+        toDeviceId: v.string(),
+        toDeviceName: v.string(),
+        requestedAt: v.number(),
+      }),
+    ),
+  }).index("by_player", ["player"]),
 });

@@ -8,18 +8,16 @@ import { openLadder } from "./ladder";
 import { notesHandlers, notesRoot, openNotesBundle, watchNotes } from "./notes";
 import { type NotesSync, openNotesSync } from "./notes-sync";
 import { pageHandlers } from "./page";
-import { openSync, type Sync } from "./sync";
+import { openSessionManager, type SessionManager } from "./session";
+import { openSync } from "./sync";
 import { startUpdates, updateMenuItems } from "./updates";
 
 /**
  * Replaces Electron's default menu, which binds Cmd+R to reload: a reload would wipe a running
- * recall match. Developer tools, and sign-in and sign-out until the account screens exist, stay
- * in development only. Nothing here binds Cmd+T: the renderer owns it for the sidebar's new tab,
+ * recall match. Developer tools stay in development only. Nothing here binds Cmd+T: the renderer owns it for the sidebar's new tab,
  * in text fields too.
  */
-function appMenu(sync: Sync): Menu {
-  const report = (action: void | Promise<void>) =>
-    void Promise.resolve(action).catch((error: unknown) => console.error("Account menu:", error));
+function appMenu(): Menu {
   const template: MenuItemConstructorOptions[] = [
     // The standard app menu, with "Check for Updates…" under About in the packaged app. Windows
     // has no Services or Hide.
@@ -48,13 +46,7 @@ function appMenu(sync: Sync): Menu {
       : [
           {
             label: "Develop",
-            submenu: [
-              { role: "toggleDevTools" as const },
-              { type: "separator" as const },
-              { label: "Sign In", click: () => report(sync.handlers.signIn()) },
-              { label: "Cancel Sign-In", click: () => report(sync.handlers.cancelSignIn()) },
-              { label: "Sign Out", click: () => report(sync.handlers.signOut()) },
-            ],
+            submenu: [{ role: "toggleDevTools" as const }],
           },
         ]),
     { role: "windowMenu" },
@@ -62,7 +54,7 @@ function appMenu(sync: Sync): Menu {
   return Menu.buildFromTemplate(template);
 }
 
-function createWindow(notesSync: NotesSync): void {
+function createWindow(notesSync: NotesSync, sessionManager: SessionManager): void {
   const window = new BrowserWindow({
     // The renderer is laid out for 1280 by 800 and stays usable down to the minimum.
     width: 1280,
@@ -81,9 +73,10 @@ function createWindow(notesSync: NotesSync): void {
   });
 
   window.once("ready-to-show", () => window.show());
-  // Active session rule: pull latest notes on return, flush pending edits when leaving.
-  window.on("focus", () => notesSync.onReturn());
-  window.on("blur", () => void notesSync.flushNow());
+  // Flush debounced note edits when switching away while this computer holds the active session.
+  window.on("blur", () => {
+    if (sessionManager.canWrite()) void notesSync.flushNow();
+  });
 
   // External links (LeetCode, Hello Interview) open in the default browser, never in the app.
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -109,9 +102,20 @@ void app.whenReady().then(async () => {
   const notes = await openNotesBundle(root);
   // The ladder log behind rank and sync; drill attempts and graded matches are added to it.
   const ladder = openLadder();
-  const ai = aiHandlers(notes, ladder);
   const sync = await openSync(ladder);
   const notesSync = openNotesSync(notes, sync.session);
+  const sessionManager = openSessionManager(sync.session, {
+    pendingAttempts: () => ladder.pendingCount(),
+    pendingNotes: () => notesSync.pendingCount(),
+    flushAttempts: () => sync.session.flushAttempts(),
+    pullAttempts: () => sync.session.pullAttempts(),
+    flushNotes: () => notesSync.flushNow(),
+    pullNotes: () => notesSync.pullNow(),
+  });
+  sync.session.setBeforeSignOut(() => sessionManager.releaseBeforeSignOut());
+  sync.session.setWriteGuard(() => sessionManager.assertCanWriteWhenReady());
+  notesSync.setCanPush(() => sessionManager.canWrite());
+  const ai = aiHandlers(notes, ladder, () => sessionManager.assertCanWrite());
   registerIpcHandlers({
     getAppInfo: () => ({
       name: app.getName(),
@@ -119,24 +123,34 @@ void app.whenReady().then(async () => {
       electronVersion: process.versions.electron,
     }),
     ...ai.handlers,
-    ...notesHandlers(notes),
+    ...notesHandlers(notes, sessionManager),
     ...notesSync.handlers,
+    ...sessionManager.handlers,
     ...pageHandlers(),
-    ...drillHandlers(ai.claude, ladder),
+    ...drillHandlers(ai.claude, ladder, () => sessionManager.assertCanWrite()),
     ...sync.handlers,
   });
-  Menu.setApplicationMenu(appMenu(sync));
-  createWindow(notesSync);
+  Menu.setApplicationMenu(appMenu());
+  createWindow(notesSync, sessionManager);
   startUpdates();
   let watcher: FSWatcher | null = null;
   let quitting = false;
-  app.on("before-quit", () => {
-    void notesSync.flushNow();
+  let quitReleased = false;
+  app.on("before-quit", (event) => {
+    if (quitReleased) return;
+    if (!sessionManager.needsReleaseOnQuit()) {
+      void notesSync.flushNow();
+      return;
+    }
+    event.preventDefault();
+    quitReleased = true;
+    void sessionManager.releaseOnQuit().finally(() => app.quit());
   });
   app.on("will-quit", () => {
     quitting = true;
     watcher?.close();
     watcher = null;
+    sessionManager.close();
     notesSync.close();
   });
   void notes.ready.then(
@@ -147,6 +161,6 @@ void app.whenReady().then(async () => {
     (error: unknown) => console.error("Notes bundle generation failed:", error),
   );
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow(notesSync);
+    if (BrowserWindow.getAllWindows().length === 0) createWindow(notesSync, sessionManager);
   });
 });

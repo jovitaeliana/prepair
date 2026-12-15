@@ -1,7 +1,9 @@
 import type {
+  ActivityItem,
   DueItem,
   NextStep,
   OverallStanding,
+  PlayerStanding,
   TrackStanding,
 } from "../../../shared/view-models";
 import { characterArt } from "../art";
@@ -98,12 +100,47 @@ function nextDetail(next: NextStep): string {
   return `${next.pattern}, step ${stepNumber(next.step)} of 7`;
 }
 
+/** The partner's standing and recent activity. Shown only when paired. */
+function PartnerCard({ partner, activity }: { partner: PlayerStanding; activity: ActivityItem[] }) {
+  const partnerDsa = partner.tracks.dsa;
+  return (
+    <div className="panel partner-card">
+      <div className="head">
+        <img className="av" src={characterArt[partner.character]} alt="" />
+        <div>
+          <b>{partner.name}</b>
+          {partnerDsa.state === "ranked" && (
+            <span className="sub">
+              {rankLabel(partnerDsa.rank)}, {partnerDsa.rank.rr} RR. {100 - partnerDsa.rank.rr} RR
+              from {nextGoal(partnerDsa.rank)}.
+            </span>
+          )}
+        </div>
+        <Emblem rank={partner.overall.rank} />
+      </div>
+      <ul className="list">
+        {activity.map((item) => {
+          const rr = activityRr(item.event);
+          return (
+            <li key={item.id}>
+              <div>{activityText(item.event)}</div>
+              <span className={rr ? "num plus" : "num muted"}>
+                {rr === null ? "" : rr > 0 ? `+${rr}` : rr}
+              </span>
+              <span className="num muted">{ago(item.at)}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export function Today() {
   const { go } = useAppShell();
   const { me, partner, due, next, partnerActivity } = useToday();
   const [featured, ...rest] = due;
   const openNext = next ? () => go({ screen: "subconcept", id: next.subconceptId }) : undefined;
-  const partnerDsa = partner.tracks.dsa;
 
   return (
     <section className="screen">
@@ -119,7 +156,8 @@ export function Today() {
         <OverallCard overall={me.overall} />
       </div>
 
-      <div className="two">
+      {/* With no partner the sidebar's "Add partner" is the only prompt, and next work takes the row. */}
+      <div className={partner ? "two" : undefined}>
         <div className="panel up">
           {featured ? (
             <>
@@ -179,35 +217,7 @@ export function Today() {
           )}
         </div>
 
-        <div className="panel partner-card">
-          <div className="head">
-            <img className="av" src={characterArt[partner.character]} alt="" />
-            <div>
-              <b>{partner.name}</b>
-              {partnerDsa.state === "ranked" && (
-                <span className="sub">
-                  {rankLabel(partnerDsa.rank)}, {partnerDsa.rank.rr} RR. {100 - partnerDsa.rank.rr}{" "}
-                  RR from {nextGoal(partnerDsa.rank)}.
-                </span>
-              )}
-            </div>
-            <Emblem rank={partner.overall.rank} />
-          </div>
-          <ul className="list">
-            {partnerActivity.map((item) => {
-              const rr = activityRr(item.event);
-              return (
-                <li key={item.id}>
-                  <div>{activityText(item.event)}</div>
-                  <span className={rr ? "num plus" : "num muted"}>
-                    {rr === null ? "" : rr > 0 ? `+${rr}` : rr}
-                  </span>
-                  <span className="num muted">{ago(item.at)}</span>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
+        {partner && <PartnerCard partner={partner} activity={partnerActivity} />}
       </div>
     </section>
   );

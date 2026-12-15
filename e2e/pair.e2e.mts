@@ -1,15 +1,10 @@
-// End-to-end test of sign-in and pair sync: built app instances, each with its own user data
-// folder, against an isolated Convex backend (the open-source local backend binary, started here
-// on free ports with a temporary database and removed afterwards; nothing touches the dev
-// deployment) and the WorkOS emulator (@workos/emulate, in this process), which stands in for
-// WorkOS AuthKit. Player A connects to Convex through a TCP proxy the test can cut, to play
-// offline.
-// Each window signs in the way a player does, through its main process: the test replaces
-// shell.openExternal in that process with a browser stand-in that asks the emulator to sign in a
-// seeded player (login_hint) and follows the redirect into the app's loopback listener. Invites
-// and joins go through the typed IPC calls (their screens wait on the owner's pick of the mocks in
-// design/mocks/sign-in); drills are marked by the real drill engine; what player B sees is read
-// from B's window. Players with no window get their access tokens from the emulator directly.
+// End-to-end test of sign-in and pair sync, at the level of main's typed IPC: built app
+// instances, each with its own user data folder, against the isolated Convex backend and WorkOS
+// emulator of ./cloud.mts. Player A connects to Convex through a TCP proxy the test can cut, to
+// play offline. Windows sign in through the browser stand-in of ./cloud.mts; invites, joins and
+// most sign-ins go through the typed IPC calls (account.e2e.mts drives the same through the
+// screens); drills are marked by the real drill engine; what player B sees is read from B's
+// window. Players with no window get their access tokens from the emulator directly.
 // Screenshots, the server's attempt rows and a result file go to artifacts/e2e-pair/<timestamp>/.
 //
 // Ways sign-in and pair sync can fail, and the step that covers each:
@@ -59,166 +54,89 @@
 // - Offline edits to the same note on two machines lose one player's text, fail to sync the
 //   conflict copy to both devices, or an idempotent retry after a dropped response creates a
 //   false conflict: "offline note conflict creates a synced conflict copy, and idempotent retry makes no false conflict".
-// - A machine left with a stale open note overwrites a newer revision when the player returns:
-//   "active session rule prevents a stale open note from overwriting a newer revision".
+// - A machine left with a stale open note overwrites a newer revision when the player takes over:
+//   "offline note conflict creates a synced conflict copy, and idempotent retry makes no false conflict".
 // - A note over 512 KiB uploads anyway, is truncated or deleted locally, or fails to report its
 //   oversized warning in sync status: "a note over 512 KiB stays intact locally, does not upload, and reports oversized status".
 // - A partner cannot see real synced notes on the Pair screen or via list/read, can write the
 //   other player's notes, or a signed-out caller reads private notes:
 //   "partner lists and reads notes live on Pair screen, cannot write them, and signed-out callers get nothing".
+// - A lone computer fails to become active immediately, a second live computer fails to stay
+//   inactive naming the holder, or main allows writes (drills, matches, notes, account, pair)
+//   from an inactive computer: "active session: sole computer, write blocking, graceful handoff, switch back, normal quit, and crash recovery".
+// - Takeover drops a debounced note edit or pending attempt, skips intermediate handoff states,
+//   fails to switch back, hangs on normal quit, or leaves a crashed computer holding the session:
+//   the same test.
+// - Two computers starting simultaneously end with 0 or 2 active computers, simultaneous takeovers
+//   from 2 of 3 computers diverge, takeover mid-upload loses or duplicates work, a network drop
+//   mid-handoff stalls takeover or loses offline work on reconnect, or signing out / switching
+//   accounts mid-handoff leaves a stuck handoff or leaks data:
+//   "active session races: simultaneous start, three computers, simultaneous takeover, mid-upload, network drop, and sign-out".
+// - First sign-in fails to seed from local identity, a second computer overwrites the account name
+//   with its own local name, a live rename fails to reach another computer without reload, or
+//   signing out fails to restore the local solo identity:
+//   "account identity: first sign-in seeds from local identity, live rename syncs across computers, sign-out restores local".
 //
 // Runs under Node's test runner, like app.e2e.mts. Run with `bun run test:e2e:pair`, which
 // builds first. Needs the network once, to download the backend binary into the Convex CLI's cache.
 import assert from "node:assert/strict";
-import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import {
-  chmodSync,
-  copyFileSync,
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { createServer, type Server, type Socket, connect as tcpConnect } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { createEmulator, type Emulator } from "@workos/emulate";
 import { ConvexClient, ConvexHttpClient } from "convex/browser";
 import { makeFunctionReference } from "convex/server";
-import { _electron, type ElectronApplication, type Page } from "playwright-core";
 import { api } from "../convex/_generated/api.js";
-import type { Answer, LadderSnapshot, NotesSyncStatus, PrepairApi } from "../src/shared/ipc";
+import type { Answer, LadderSnapshot, SessionStatus } from "../src/shared/ipc";
 import type { Attempt } from "../src/shared/ladder";
 import type { PlayedAnswers } from "./answers";
+import {
+  backendUrl,
+  baseEnv,
+  browser,
+  CLIENT_ID,
+  convexCli,
+  crashApp,
+  createProxy,
+  email,
+  emulator,
+  ladder,
+  launch,
+  notesFolderOf,
+  notesSyncStatus,
+  type Person,
+  type Player,
+  pageOf,
+  quit,
+  root,
+  sessionStatus,
+  signIn,
+  startCloud,
+  stopCloud,
+  type TcpProxy,
+  table,
+  takeOver,
+  tokenFor,
+  untilCondition,
+  untilLadder,
+  untilNotesSync,
+  untilSession,
+  work,
+  workosUrl,
+} from "./cloud.mts";
 
-declare global {
-  interface Window {
-    readonly prepair: PrepairApi;
-  }
-}
-
-const root = join(import.meta.dirname, "..");
 const artifactDir = join(
   root,
   "artifacts",
   "e2e-pair",
   new Date().toISOString().replace(/[:.]/g, "-"),
 );
-const work = mkdtempSync(join(tmpdir(), "prepair-e2e-pair-"));
 const HASH_TRACKING = "dsa.arrays.hash-tracking";
 const checks: { name: string; detail: string }[] = [];
 
 function passed(name: string, detail: string): void {
   checks.push({ name, detail });
-}
-
-const freePort = () =>
-  new Promise<number>((resolve, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      server.close(() =>
-        typeof address === "object" && address ? resolve(address.port) : reject(new Error("port")),
-      );
-    });
-  });
-
-/**
- * The environment children start with: this process's, without the WorkOS secrets `bun run` loads
- * from .env.local. The app never reads them; no child gets them.
- */
-function baseEnv(): NodeJS.ProcessEnv {
-  const {
-    WORKOS_API_KEY: _key,
-    WORKOS_CLAIM_TOKEN: _claim,
-    WORKOS_COOKIE_PASSWORD: _cookie,
-    ...rest
-  } = process.env;
-  return rest;
-}
-
-// ---------------------------------------------------------------------------------------------
-// WorkOS, emulated
-
-/** The test's WorkOS client. Only its shape matters to the emulator. */
-const CLIENT_ID = "client_01PREPAIRTEST000000000000000";
-/** Everyone the test signs in. The emulator signs in only users it knows. */
-const PEOPLE = [
-  "ada",
-  "bo",
-  "cy",
-  "carol",
-  "dan",
-  "eve",
-  "fay",
-  "gus",
-  "hal",
-  "ivy",
-  "jay",
-] as const;
-type Person = (typeof PEOPLE)[number];
-const email = (person: Person) => `${person}@prepair.test`;
-
-let emulator: Emulator;
-let workosUrl = "";
-
-async function startWorkos(): Promise<void> {
-  const port = await freePort();
-  workosUrl = `http://127.0.0.1:${port}`;
-  emulator = await createEmulator({
-    port,
-    // The issuer Convex checks and fetches the JWKS from: the emulator itself.
-    issuer: workosUrl,
-    seed: {
-      users: PEOPLE.map((person) => ({
-        email: email(person),
-        first_name: person.charAt(0).toUpperCase() + person.slice(1),
-        email_verified: true,
-      })),
-    },
-  });
-}
-
-/** An access token for a person, by the same PKCE exchange the app makes, without a window. */
-async function tokenFor(person: Person): Promise<{ token: string; userId: string }> {
-  const verifier = randomBytes(32).toString("base64url");
-  const authorize = new URL(`${workosUrl}/user_management/authorize`);
-  authorize.search = new URLSearchParams({
-    client_id: CLIENT_ID,
-    redirect_uri: "http://127.0.0.1:9/callback",
-    response_type: "code",
-    provider: "authkit",
-    code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-    code_challenge_method: "S256",
-    state: "test",
-    login_hint: email(person),
-  }).toString();
-  const redirect = await fetch(authorize, { redirect: "manual" });
-  const code = new URL(redirect.headers.get("location") ?? "").searchParams.get("code") ?? "";
-  const response = await fetch(`${workosUrl}/user_management/authenticate`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      client_id: CLIENT_ID,
-      grant_type: "authorization_code",
-      code,
-      code_verifier: verifier,
-    }),
-  });
-  const body: unknown = await response.json();
-  assert.equal(response.status, 200, `${person} signs in: ${JSON.stringify(body)}`);
-  assert.ok(typeof body === "object" && body && "access_token" in body && "user" in body);
-  const { access_token: token, user } = body as { access_token: string; user: { id: string } };
-  return { token, userId: user.id };
 }
 
 /** A signed-in client for a person with no window, and their player, made on first use. */
@@ -248,214 +166,10 @@ function forgedToken(userId: string): string {
   return `${body}.${sign("sha256", Buffer.from(body), privateKey).toString("base64url")}`;
 }
 
-// ---------------------------------------------------------------------------------------------
-// The isolated backend
-
-/** The backend release asset for this machine, as the Convex CLI names it. */
-function backendAsset(): string {
-  const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
-  if (process.platform === "darwin") return `convex-local-backend-${arch}-apple-darwin.zip`;
-  if (process.platform === "win32") return "convex-local-backend-x86_64-pc-windows-msvc.zip";
-  return `convex-local-backend-${arch}-unknown-linux-gnu.zip`;
-}
-
-/** The local backend binary, downloaded into the Convex CLI's cache the first time. */
-async function backendBinary(): Promise<string> {
-  const windows = process.platform === "win32";
-  const cache = join(
-    windows
-      ? (process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"))
-      : join(homedir(), ".cache"),
-    "convex",
-    "binaries",
-  );
-  const binary = (version: string) =>
-    join(cache, version, windows ? "convex-local-backend.exe" : "convex-local-backend");
-  let version: string | null = null;
-  try {
-    const response = await fetch("https://version.convex.dev/v1/local_backend_version");
-    const body: unknown = await response.json();
-    if (typeof body === "object" && body && "version" in body && typeof body.version === "string") {
-      version = body.version;
-    }
-  } catch {
-    // Offline: use the newest binary already downloaded.
-  }
-  if (!version) {
-    const cached = existsSync(cache) ? readdirSync(cache).sort() : [];
-    version = cached.findLast((v) => existsSync(binary(v))) ?? null;
-    if (!version) throw new Error("No Convex local backend binary, and no network to fetch one");
-  }
-  if (existsSync(binary(version))) return binary(version);
-  const url = `https://github.com/convex/convex-backend/releases/download/${version}/${backendAsset()}`;
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Downloading ${url} failed: ${response.status}`);
-  const zip = join(work, "backend.zip");
-  writeFileSync(zip, Buffer.from(await response.arrayBuffer()));
-  mkdirSync(join(cache, version), { recursive: true });
-  // bsdtar reads zip files, and ships with macOS and Windows 10 and later.
-  execFileSync("tar", ["-xf", zip, "-C", join(cache, version)]);
-  if (!windows) chmodSync(binary(version), 0o755);
-  return binary(version);
-}
-
-let backend: ChildProcess | null = null;
-let backendUrl = "";
-let adminEnv: Record<string, string> = {};
-/**
- * The Convex CLI's environment: the local backend's URL and admin key, and never the dev
- * deployment (`bun run` loads .env.local, whose CONVEX_DEPLOYMENT the CLI would refuse beside them).
- */
-const cliEnv = () => {
-  const { CONVEX_DEPLOYMENT: _dev, ...rest } = baseEnv();
-  return { ...rest, ...adminEnv };
-};
-/** A project folder outside the repo for the Convex CLI, which writes .env.local where it runs. */
-const project = join(work, "project");
-
-async function startBackend(): Promise<void> {
-  const binary = await backendBinary();
-  const [port, sitePort] = [await freePort(), await freePort()];
-  const instanceName = "prepair-e2e";
-  const instanceSecret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
-  const adminKey = execFileSync(binary, [
-    "keygen",
-    "admin-key",
-    "--instance-name",
-    instanceName,
-    "--instance-secret",
-    instanceSecret,
-  ])
-    .toString()
-    .trim();
-  const data = join(work, "backend");
-  mkdirSync(data);
-  backend = spawn(
-    binary,
-    [
-      "--port",
-      String(port),
-      "--site-proxy-port",
-      String(sitePort),
-      "--instance-name",
-      instanceName,
-      "--instance-secret",
-      instanceSecret,
-      "--local-storage",
-      join(data, "storage"),
-      "--disable-beacon",
-      join(data, "db.sqlite3"),
-    ],
-    { stdio: "ignore", env: baseEnv() },
-  );
-  backendUrl = `http://127.0.0.1:${port}`;
-  for (let i = 0; ; i++) {
-    const up = await fetch(`${backendUrl}/version`).then(
-      (r) => r.ok,
-      () => false,
-    );
-    if (up) break;
-    if (i > 100) throw new Error("The local backend did not start");
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  adminEnv = { CONVEX_SELF_HOSTED_URL: backendUrl, CONVEX_SELF_HOSTED_ADMIN_KEY: adminKey };
-  mkdirSync(project);
-  // convex/ is copied: the CLI cannot bundle an app (convex.config.ts) through a link. Its imports
-  // of ../src resolve through a link. Junctions need no admin rights on Windows; elsewhere the
-  // type is ignored.
-  cpSync(join(root, "convex"), join(project, "convex"), { recursive: true });
-  symlinkSync(join(root, "src"), join(project, "src"), "junction");
-  symlinkSync(join(root, "node_modules"), join(project, "node_modules"), "junction");
-  copyFileSync(join(root, "package.json"), join(project, "package.json"));
-  // The deployment trusts the emulator's tokens for the test's client.
-  convexCli(["env", "set", "WORKOS_CLIENT_ID", CLIENT_ID]);
-  convexCli(["env", "set", "WORKOS_API_URL", workosUrl]);
-  convexCli(["dev", "--once", "--codegen", "disable", "--typecheck", "disable"]);
-}
-
-/** Runs the Convex CLI in the project folder with Node, which needs no shell on any platform. */
-function convexCli(args: string[]): string {
-  const cli = join(root, "node_modules", "convex", "bin", "main.js");
-  return execFileSync(process.execPath, [cli, ...args], {
-    cwd: project,
-    env: cliEnv(),
-    stdio: ["ignore", "pipe", "pipe"],
-  }).toString();
-}
-
-/** Every row of a table, read with the admin key. Int64 fields (commitTs) arrive with an `n` suffix. */
-function table(name: string): Record<string, unknown>[] {
-  const out = convexCli(["data", name, "--format", "jsonLines", "--limit", "10000"]);
-  return out
-    .split("\n")
-    .filter((line) => line.startsWith("{"))
-    .map((line) => JSON.parse(line.replace(/(:\s*)(-?\d+)n(?=[,}\]])/g, '$1"$2"')));
-}
-
-// ---------------------------------------------------------------------------------------------
-// Cuttable TCP proxies for simulating offline devices
-
-interface TcpProxy {
-  port: number;
-  url: () => string;
-  up: () => Promise<void>;
-  down: () => Promise<void>;
-}
-
-const proxies = new Set<TcpProxy>();
-
-async function createProxy(): Promise<TcpProxy> {
-  const port = await freePort();
-  let server: Server | null = null;
-  const sockets = new Set<Socket>();
-  const p: TcpProxy = {
-    port,
-    url: () => `http://127.0.0.1:${port}`,
-    up() {
-      const target = Number(new URL(backendUrl).port);
-      server = createServer((client) => {
-        const upstream = tcpConnect(target, "127.0.0.1");
-        for (const socket of [client, upstream]) {
-          sockets.add(socket);
-          socket.on("close", () => sockets.delete(socket));
-          socket.on("error", () => {
-            client.destroy();
-            upstream.destroy();
-          });
-        }
-        client.pipe(upstream).pipe(client);
-      });
-      return new Promise((resolve) => server?.listen(port, "127.0.0.1", resolve));
-    },
-    down() {
-      for (const socket of sockets) socket.destroy();
-      const s = server;
-      server = null;
-      return new Promise((resolve) => (s ? s.close(() => resolve()) : resolve()));
-    },
-  };
-  proxies.add(p);
-  return p;
-}
-
 const proxyA = await createProxy();
 const proxyUp = () => proxyA.up();
 const proxyDown = () => proxyA.down();
 
-// ---------------------------------------------------------------------------------------------
-// The players with windows
-
-interface Player {
-  name: string;
-  person: Person;
-  character: "crab" | "turtle";
-  userData: string;
-  url: () => string;
-  app?: ElectronApplication;
-  page?: Page;
-}
-
-const notesDir = join(work, "notes");
 const A: Player = {
   name: "Ada",
   person: "ada",
@@ -470,113 +184,6 @@ const B: Player = {
   userData: join(work, "b"),
   url: () => backendUrl,
 };
-
-/** Every app launched, so a failed test cannot leave one running. */
-const launched = new Set<ElectronApplication>();
-
-/** Launches a player's app with setup already done. */
-async function launch(player: Player, env: Record<string, string> = {}): Promise<Page> {
-  const app = await _electron.launch({
-    args: [root, `--user-data-dir=${player.userData}`, "--force-color-profile=srgb"],
-    cwd: root,
-    env: {
-      ...baseEnv(),
-      PREPAIR_NOTES_DIR: join(notesDir, player.name),
-      PREPAIR_NOTES_DEBOUNCE_MS: "250",
-      PREPAIR_CONVEX_URL: player.url(),
-      PREPAIR_WORKOS_API: workosUrl,
-      PREPAIR_WORKOS_CLIENT_ID: CLIENT_ID,
-      ...env,
-    },
-  });
-  launched.add(app);
-  const page = await app.firstWindow();
-  await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 800),
-  );
-  await page.waitForLoadState("domcontentloaded");
-  const profile = { name: player.name, character: player.character, setupComplete: true };
-  const saved = await page.evaluate(() => localStorage.getItem("prepair.profile.v1"));
-  if (!saved) {
-    await page.evaluate(
-      (p) => localStorage.setItem("prepair.profile.v1", JSON.stringify(p)),
-      profile,
-    );
-    await page.reload();
-  }
-  await page.getByRole("heading", { level: 1, name: "Today" }).waitFor();
-  player.app = app;
-  player.page = page;
-  return page;
-}
-
-function pageOf(player: Player): Page {
-  if (!player.page) throw new Error(`${player.name} is not running`);
-  return player.page;
-}
-
-function appOf(player: Player): ElectronApplication {
-  if (!player.app) throw new Error(`${player.name} is not running`);
-  return player.app;
-}
-
-async function quit(player: Player): Promise<void> {
-  await player.app?.close();
-  delete player.app;
-  delete player.page;
-}
-
-/**
- * What the system browser does when the app opens the sign-in page: sign in `person` (the
- * emulator signs in whoever `login_hint` names, then redirects to the app's listener), come back
- * with someone else's `state`, or nothing at all.
- */
-type BrowserStandIn =
-  { kind: "sign-in"; email: string } | { kind: "wrong-state"; email: string } | { kind: "nothing" };
-
-async function browser(player: Player, behaviour: BrowserStandIn): Promise<void> {
-  await appOf(player).evaluate(({ shell }, b) => {
-    shell.openExternal = async (url: string) => {
-      if (b.kind === "nothing") return;
-      const authorize = new URL(url);
-      authorize.searchParams.set("login_hint", b.email);
-      if (b.kind === "sign-in") {
-        void fetch(authorize);
-        return;
-      }
-      const redirect = await fetch(authorize, { redirect: "manual" });
-      const callback = new URL(redirect.headers.get("location") ?? "");
-      callback.searchParams.set("state", "not-the-one-the-app-made");
-      void fetch(callback);
-    };
-  }, behaviour);
-}
-
-/** Signs a player's window in as `person` (by default the player's own account). */
-async function signIn(player: Player, person: Person = player.person): Promise<void> {
-  await browser(player, { kind: "sign-in", email: email(person) });
-  await pageOf(player).evaluate(() => window.prepair.signIn());
-}
-
-const ladder = (player: Player) => pageOf(player).evaluate(() => window.prepair.getLadder());
-
-/** Waits until the player's ladder snapshot passes the check. */
-async function untilLadder(
-  player: Player,
-  check: (s: LadderSnapshot) => boolean,
-  what: string,
-  timeout = 60_000,
-): Promise<LadderSnapshot> {
-  const started = Date.now();
-  for (;;) {
-    const snapshot = await ladder(player);
-    if (check(snapshot)) return snapshot;
-    if (Date.now() - started > timeout) {
-      throw new Error(`${player.name}: timed out waiting for ${what}: ${JSON.stringify(snapshot)}`);
-    }
-    await new Promise((r) => setTimeout(r, 250));
-  }
-}
 
 const rrOf = (s: LadderSnapshot) =>
   s.me.tracks.dsa.state === "ranked" ? s.me.tracks.dsa.rank.rr : -1;
@@ -667,41 +274,6 @@ async function serverNotesOf(person: Person): Promise<Record<string, unknown>[]>
   return table("noteMeta").filter((n) => n.player === player._id);
 }
 
-const notesFolderOf = (player: Player) => join(notesDir, player.name);
-
-const notesSyncStatus = (player: Player) =>
-  pageOf(player).evaluate(() => window.prepair.getNotesSyncStatus());
-
-async function untilNotesSync(
-  player: Player,
-  check: (s: NotesSyncStatus) => boolean,
-  what: string,
-  timeout = 60_000,
-): Promise<NotesSyncStatus> {
-  const started = Date.now();
-  for (;;) {
-    const status = await notesSyncStatus(player);
-    if (check(status)) return status;
-    if (Date.now() - started > timeout) {
-      throw new Error(`${player.name}: timed out waiting for ${what}: ${JSON.stringify(status)}`);
-    }
-    await new Promise((r) => setTimeout(r, 200));
-  }
-}
-
-async function untilCondition(
-  check: () => boolean | Promise<boolean>,
-  what: string,
-  timeout = 30_000,
-): Promise<void> {
-  const started = Date.now();
-  for (;;) {
-    if (await check()) return;
-    if (Date.now() - started > timeout) throw new Error(`Timed out waiting for ${what}`);
-    await new Promise((r) => setTimeout(r, 150));
-  }
-}
-
 const feedLines = (player: Player, text: string) =>
   pageOf(player).locator(".feed .list li", { hasText: text });
 
@@ -709,22 +281,17 @@ const feedLines = (player: Player, text: string) =>
 
 before(async () => {
   mkdirSync(artifactDir, { recursive: true });
-  await startWorkos();
-  await startBackend();
+  await startCloud();
   await proxyUp();
   await Promise.all([launch(A), launch(B)]);
 });
 
 after(async () => {
-  await Promise.all([...launched].map((app) => app.close().catch(() => undefined)));
-  await Promise.all([...proxies].map((p) => p.down().catch(() => undefined)));
-  backend?.kill();
-  await emulator?.close();
   writeFileSync(
     join(artifactDir, "result.json"),
     `${JSON.stringify({ backend: backendUrl, workos: workosUrl, checks }, null, 2)}\n`,
   );
-  rmSync(work, { recursive: true, force: true });
+  await stopCloud();
 });
 
 let spareInvite = "";
@@ -735,7 +302,8 @@ test("a fresh launch is signed out and solo, with the player's own rank from the
   assert.equal(snapshot.account, null);
   assert.equal(snapshot.pair, null);
   assert.equal(rrOf(snapshot), 0);
-  passed("solo", "signed out, no pair, Gold 1 at 0 RR from an empty log");
+  assert.deepEqual(await sessionStatus(A), { state: "solo" });
+  passed("solo", "signed out, solo session, no pair, Gold 1 at 0 RR from an empty log");
 });
 
 test("sign-in failure modes: cancel, a callback with another state, and a timeout", async () => {
@@ -813,16 +381,13 @@ test("A and B sign in and pair; B's solo play joins B's account", async () => {
     /own-invite/,
   );
 
-  // B signs in from the development build's menu, which stands in for the screens until they exist.
+  // B signs in from the sidebar's own standing and the account sheet, as a player does.
   await browser(B, { kind: "sign-in", email: email("bo") });
-  const menu = await appOf(B).evaluate(({ Menu }) => {
-    const develop = Menu.getApplicationMenu()?.items.find((item) => item.label === "Develop");
-    const labels = develop?.submenu?.items.map((item) => item.label) ?? [];
-    develop?.submenu?.items.find((item) => item.label === "Sign In")?.click();
-    return labels;
-  });
-  for (const label of ["Sign In", "Cancel Sign-In", "Sign Out"]) assert.ok(menu.includes(label));
+  const sheet = pageOf(B).getByRole("dialog", { name: "Account" });
+  await pageOf(B).getByRole("button", { name: "Sign in", exact: true }).click();
+  await sheet.getByRole("button", { name: "Sign in with Google" }).click();
   const bSynced = await untilLadder(B, (s) => s.sync.state === "synced", "B synced");
+  await sheet.getByRole("button", { name: "Done" }).click();
   assert.equal(rrOf(bSynced), 2);
   assert.equal((await serverAttemptsOf("bo")).length, 1, "B's solo drill uploaded once");
   assert.equal(readFileSync(join(B.userData, "ladder-attempts.jsonl"), "utf8"), "");
@@ -834,7 +399,9 @@ test("A and B sign in and pair; B's solo play joins B's account", async () => {
   const bSide = await untilLadder(B, (s) => s.pair !== null, "B's pair");
   const aSide = await untilLadder(A, (s) => s.pair !== null, "A's pair");
   assert.equal(bSide.pair?.partner.name, A.name);
+  assert.equal(bSide.pair?.partner.character, "crab");
   assert.equal(aSide.pair?.partner.name, B.name);
+  assert.equal(aSide.pair?.partner.character, "turtle");
   assert.equal(aSide.pair?.code, first.code);
   passed(
     "pairing",
@@ -1562,14 +1129,18 @@ test("two machines on one account sync attempts and drill completion live", asyn
   proxyM2 = await createProxy();
   await Promise.all([proxyM1.up(), proxyM2.up()]);
   M1 = {
-    name: "Ivy-1",
+    name: "Ivy",
+    notesName: "Ivy-1",
+    deviceName: "Ivy Mac mini",
     person: "ivy",
     character: "crab",
     userData: join(work, "ivy-1"),
     url: () => proxyM1.url(),
   };
   M2 = {
-    name: "Ivy-2",
+    name: "Ivy",
+    notesName: "Ivy-2",
+    deviceName: "Ivy MacBook Pro",
     person: "ivy",
     character: "crab",
     userData: join(work, "ivy-2"),
@@ -1577,13 +1148,12 @@ test("two machines on one account sync attempts and drill completion live", asyn
   };
 
   await Promise.all([launch(M1), launch(M2)]);
-  await Promise.all([signIn(M1), signIn(M2)]);
-  await Promise.all([
-    untilLadder(M1, (s) => s.sync.state === "synced", "M1 synced"),
-    untilLadder(M2, (s) => s.sync.state === "synced", "M2 synced"),
-  ]);
+  await signIn(M1);
+  await untilLadder(M1, (s) => s.sync.state === "synced", "M1 synced");
+  await untilSession(M1, (s) => s.state === "active", "M1 active as sole computer");
 
-  // Open Hash Tracking and expand Drills on M2 before M1 plays anything.
+  // Open Hash Tracking and expand Drills on M2 while it is still signed out: once M2 signs in it is
+  // inactive, and the page stays open (and live) under the session cover, which takes no clicks.
   await pageOf(M2)
     .getByRole("button", { name: /Hash Tracking/ })
     .click();
@@ -1595,6 +1165,15 @@ test("two machines on one account sync attempts and drill completion live", asyn
   const firstRow = pageOf(M2).locator('.orow[data-ref="drills/first-repeat"]');
   await firstRow.waitFor();
   assert.notEqual(await firstRow.getAttribute("data-state"), "done");
+
+  await signIn(M2);
+  await untilLadder(M2, (s) => s.sync.state === "synced", "M2 synced");
+  await untilSession(
+    M2,
+    (s) => s.state === "inactive" && s.activeDevice.name === "Ivy Mac mini",
+    "M2 inactive naming M1",
+  );
+  await pageOf(M2).getByTestId("session-cover").waitFor();
   await pageOf(M2).evaluate(() => {
     (window as Window & { notReloaded?: true }).notReloaded = true;
   });
@@ -1635,7 +1214,9 @@ test("two machines on one account sync attempts and drill completion live", asyn
   assert.match(scratchM2.stdout, /unlocked-from-m1/);
   await capture(M2, "subconcept-live-completion");
 
-  // Reverse direction: M2 plays a drill, M1 pulls it live.
+  // Reverse direction: M2 takes over the active session, plays a drill, and M1 pulls it live.
+  await takeOver(M2);
+  await untilSession(M1, (s) => s.state === "inactive", "M1 inactive after M2 takeover");
   await playDrill(M2, "drills/set-operations");
   await untilLadder(
     M2,
@@ -1696,12 +1277,13 @@ test("two machines offline on one account converge in either reconnect order", a
     return serverRows;
   };
 
-  // Round 1: both offline, both solve the same drill plus a unique drill; M1 reconnects first, then M2.
-  await Promise.all([proxyM1.down(), proxyM2.down()]);
-  await Promise.all([
-    untilLadder(M1, (s) => s.sync.state === "offline", "M1 offline round 1"),
-    untilLadder(M2, (s) => s.sync.state === "offline", "M2 offline round 1"),
-  ]);
+  // Round 1: both diverge offline (M2 disconnects while active, M1 takes over via timeout and
+  // disconnects too). Both solve the same drill plus a unique drill; M1 reconnects first, then M2.
+  await proxyM2.down();
+  await untilLadder(M2, (s) => s.sync.state === "offline", "M2 offline round 1");
+  await takeOver(M1);
+  await proxyM1.down();
+  await untilLadder(M1, (s) => s.sync.state === "offline", "M1 offline round 1");
   await playDrill(M1, "drills/add-before-check");
   await playDrill(M1, "drills/unique-in-order");
   await playDrill(M2, "drills/add-before-check");
@@ -1729,14 +1311,16 @@ test("two machines offline on one account converge in either reconnect order", a
       90_000,
     ),
   ]);
+  await untilSession(M1, (s) => s.state === "active", "M1 remains active round 1");
+  await untilSession(M2, (s) => s.state === "inactive", "M2 ends inactive on reconnect round 1");
   await assertConverged(6, 10);
 
   // Round 2: opposite reconnect order (M2 first, then M1), again with a colliding drill.
-  await Promise.all([proxyM1.down(), proxyM2.down()]);
-  await Promise.all([
-    untilLadder(M1, (s) => s.sync.state === "offline", "M1 offline round 2"),
-    untilLadder(M2, (s) => s.sync.state === "offline", "M2 offline round 2"),
-  ]);
+  await proxyM1.down();
+  await untilLadder(M1, (s) => s.sync.state === "offline", "M1 offline round 2");
+  await takeOver(M2);
+  await proxyM2.down();
+  await untilLadder(M2, (s) => s.sync.state === "offline", "M2 offline round 2");
   await playDrill(M1, "drills/steps-until-repeat");
   await playDrill(M2, "drills/list-scan-cost");
   await playDrill(M2, "drills/steps-until-repeat");
@@ -1763,9 +1347,12 @@ test("two machines offline on one account converge in either reconnect order", a
       90_000,
     ),
   ]);
+  await untilSession(M2, (s) => s.state === "active", "M2 remains active round 2");
+  await untilSession(M1, (s) => s.state === "inactive", "M1 ends inactive on reconnect round 2");
   await assertConverged(9, 14);
 
   // Crash between server commit and local bookkeeping with both committed and uncommitted attempts.
+  await takeOver(M1);
   await proxyM1.down();
   await untilLadder(M1, (s) => s.sync.state === "offline", "M1 offline before crash");
   await playDrill(M1, "drills/sort-then-neighbours");
@@ -1819,12 +1406,17 @@ test("notes sync live across two machines, skip untouched starters, and do not l
   // None of the 136 untouched generated starter notes were uploaded.
   assert.equal((await serverNotesOf("ivy")).length, 0, "untouched starters are not uploaded");
 
-  // Open hash-tracking.md in M2's sidebar (M2 is already on the Hash Tracking page).
+  // Open hash-tracking.md in M2's sidebar (M2 is already on the Hash Tracking page). M2 is
+  // inactive, under the session cover, so it takes over to open the note, then hands back to M1;
+  // the note stays open under the cover.
+  await takeOver(M2);
   const sidebarM2 = pageOf(M2).getByRole("complementary", { name: "Sidebar" });
   const openBtn = sidebarM2.getByRole("button", { name: "Open sidebar" });
   if (await openBtn.count()) await openBtn.click();
   await sidebarM2.getByRole("tab", { name: "hash-tracking.md" }).click();
   await sidebarM2.getByTestId("note-rendered").waitFor();
+  await takeOver(M1);
+  await untilSession(M2, (s) => s.state === "inactive", "M2 inactive with the note open");
   await pageOf(M2).evaluate(() => {
     (window as Window & { notesNotReloaded?: true }).notesNotReloaded = true;
   });
@@ -1897,6 +1489,8 @@ test("external edits while closed, deletes, renames and curriculum reset sync cl
     "M2 received external edits made while M1 was closed",
   );
 
+  // M1 takes over before doing live external rename/deletes (passive machines ignore new fs pushes).
+  await takeOver(M1);
   // Rename custom note on disk on M1 -> propagates as delete + create on M2.
   renameSync(join(notesFolderOf(M1), customOld), join(notesFolderOf(M1), customNew));
   await untilCondition(
@@ -1951,18 +1545,20 @@ test("offline note conflict creates a synced conflict copy, and idempotent retry
     untilNotesSync(M2, (s) => s.state === "synced" && s.pending === 0, "M2 synced v1"),
   ]);
 
-  // Both machines go offline and edit the same note differently.
-  await Promise.all([proxyM1.down(), proxyM2.down()]);
-  await Promise.all([
-    untilNotesSync(M1, (s) => s.state === "offline", "M1 notes offline"),
-    untilNotesSync(M2, (s) => s.state === "offline", "M2 notes offline"),
-  ]);
+  // Both machines diverge offline (M1 disconnects while active, M2 takes over via timeout and
+  // disconnects too) and edit the same note differently.
+  await proxyM1.down();
+  await untilNotesSync(M1, (s) => s.state === "offline", "M1 notes offline");
+  await takeOver(M2);
+  await proxyM2.down();
+  await untilNotesSync(M2, (s) => s.state === "offline", "M2 notes offline");
   const m1Edit = "# Shared\n\nM1 offline version wins canonical path.\n";
   const m2Edit = "# Shared\n\nM2 offline version preserved in conflict copy.\n";
   await pageOf(M1).evaluate(([p, b]) => window.prepair.writeNote(p, b), [shared, m1Edit] as const);
   await pageOf(M2).evaluate(([p, b]) => window.prepair.writeNote(p, b), [shared, m2Edit] as const);
 
-  // M1 reconnects first (server copy becomes M1's edit at rev 2), then M2 reconnects.
+  // M1 reconnects first (probe to offline M2 times out -> M1 claims active and uploads rev 2),
+  // then M2 reconnects (ends inactive, pushes its conflict copy through expectedRev).
   await proxyM1.up();
   await untilNotesSync(
     M1,
@@ -1970,6 +1566,7 @@ test("offline note conflict creates a synced conflict copy, and idempotent retry
     "M1 synced rev 2",
     90_000,
   );
+  await untilSession(M1, (s) => s.state === "active", "M1 active after probe timeout");
   await proxyM2.up();
   await Promise.all([
     untilNotesSync(
@@ -1985,6 +1582,7 @@ test("offline note conflict creates a synced conflict copy, and idempotent retry
       90_000,
     ),
   ]);
+  await untilSession(M2, (s) => s.state === "inactive", "M2 ends inactive after conflict sync");
 
   const status1 = await notesSyncStatus(M1);
   const status2 = await notesSyncStatus(M2);
@@ -2024,11 +1622,13 @@ test("offline note conflict creates a synced conflict copy, and idempotent retry
   );
 });
 
-test("active session rule prevents a stale open note from overwriting a newer revision", async () => {
+test("stale-base guard preserves a newer revision when taking over with an open note", async () => {
   const shared = "custom/shared.md";
   const staleBase = readFileSync(join(notesFolderOf(M2), shared), "utf8");
 
-  // Open custom/shared.md in M2's Source mode, then cut M2's network while M1 updates it.
+  // Open custom/shared.md in M2's Source mode (M2 takes over to use its window, then hands back to
+  // M1, keeping the note open under the cover), then cut M2's network while active M1 updates it.
+  await takeOver(M2);
   const sidebarM2 = pageOf(M2).getByRole("complementary", { name: "Sidebar" });
   const crumbs = sidebarM2.getByRole("navigation", { name: "Path" });
   await crumbs.getByRole("button").first().click();
@@ -2041,6 +1641,8 @@ test("active session rule prevents a stale open note from overwriting a newer re
     async () => (await sourceM2.inputValue()).includes("M1 offline version"),
     "M2 opened shared.md in source mode",
   );
+  await takeOver(M1);
+  await untilSession(M2, (s) => s.state === "inactive", "M2 inactive with shared.md open");
 
   await proxyM2.down();
   await untilNotesSync(M2, (s) => s.state === "offline", "M2 offline before M1 active edit");
@@ -2049,20 +1651,18 @@ test("active session rule prevents a stale open note from overwriting a newer re
   await pageOf(M1).evaluate(([p, b]) => window.prepair.writeNote(p, b), [shared, newer] as const);
   await untilNotesSync(M1, (s) => s.state === "synced" && s.pending === 0, "M1 synced rev 3");
 
-  // Return to M2 (reconnect + focus): M2 pulls rev 3 and updates its open editor before writing.
+  // M2 reconnects and takes over: takeover pulls rev 3 into M2's open editor before activating.
   await proxyM2.up();
-  await appOf(M2).evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()[0]?.emit("focus");
-  });
   await untilNotesSync(
     M2,
     (s) => s.state === "synced" && s.pending === 0,
-    "M2 pulled on return",
+    "M2 reconnected",
     90_000,
   );
+  await takeOver(M2);
   await untilCondition(
     async () => (await sourceM2.inputValue()).includes("M1 newer active edit rev 3"),
-    "M2 open source editor updated to rev 3 on return",
+    "M2 open source editor updated to rev 3 on takeover",
   );
 
   // Even if a stale tab flushes a draft based on the old version, expectedBase protects rev 3.
@@ -2085,9 +1685,10 @@ test("active session rule prevents a stale open note from overwriting a newer re
   assert.equal(readFileSync(join(notesFolderOf(M1), shared), "utf8"), newer);
   assert.equal(readFileSync(join(notesFolderOf(M2), shared), "utf8"), newer);
   assert.equal(readFileSync(join(notesFolderOf(M2), writeRes.conflictPath), "utf8"), staleDraft);
+  await takeOver(M1);
   passed(
-    "notes-active-session",
-    "returning to M2 pulled rev 3 into its open editor; a stale-base save preserved rev 3 and saved the draft to a conflict copy",
+    "notes-stale-guard",
+    "takeover pulled rev 3 into M2's open editor; a stale-base save preserved rev 3 and saved the draft to a conflict copy",
   );
 });
 
@@ -2338,4 +1939,589 @@ test("signing out mid-sync and switching accounts leaks nothing", async () => {
     "mid-sync-switch",
     "signing out mid-sync and switching to Jay leaked nothing into Jay or Ivy; returning to Ivy synced its queued drill cleanly to both machines",
   );
+});
+
+test("active session: sole computer, write blocking, graceful handoff, switch back, normal quit, and crash recovery", async () => {
+  const K1: Player = {
+    name: "Kim",
+    notesName: "Kim-1",
+    deviceName: "Mac mini",
+    person: "kim",
+    character: "crab",
+    userData: join(work, "kim-1"),
+    url: () => backendUrl,
+  };
+  const K2: Player = {
+    name: "Kim",
+    notesName: "Kim-2",
+    deviceName: "MacBook Pro",
+    person: "kim",
+    character: "crab",
+    userData: join(work, "kim-2"),
+    url: () => backendUrl,
+  };
+
+  try {
+    await launch(K1);
+    const dev1 = JSON.parse(readFileSync(join(K1.userData, "device.json"), "utf8")) as {
+      id: string;
+      name: string;
+    };
+    assert.equal(dev1.name, "Mac mini");
+    assert.ok(dev1.id.length > 0);
+
+    // 1. Sole computer becomes active immediately with nothing shown.
+    await signIn(K1);
+    const k1Active = await untilSession(
+      K1,
+      (s) => s.state === "active",
+      "K1 active as sole computer",
+    );
+    assert.equal(k1Active.state, "active");
+    assert.equal(k1Active.device.name, "Mac mini");
+
+    // 2. Second live computer arrives -> inactive naming "Mac mini", all writes blocked in main.
+    await launch(K2);
+    await signIn(K2);
+    const k2Inactive = await untilSession(
+      K2,
+      (s) => s.state === "inactive",
+      "K2 inactive while K1 is live",
+    );
+    assert.equal(k2Inactive.state, "inactive");
+    assert.equal(k2Inactive.activeDevice.name, "Mac mini");
+
+    const blockedChecks: [string, () => Promise<unknown>][] = [
+      [
+        "submitDrillAttempt",
+        () =>
+          pageOf(K2).evaluate((req) => window.prepair.submitDrillAttempt(req), {
+            subconceptId: HASH_TRACKING,
+            ref: { section: "drills" as const, id: "first-repeat" },
+            answer: right("drills/first-repeat"),
+            durationMs: 10_000,
+          }),
+      ],
+      [
+        "startMatch",
+        () => pageOf(K2).evaluate((id) => window.prepair.startMatch(id), HASH_TRACKING),
+      ],
+      [
+        "writeNote",
+        () =>
+          pageOf(K2).evaluate(() => window.prepair.writeNote("custom/blocked.md", "# Blocked\n")),
+      ],
+      ["createNote", () => pageOf(K2).evaluate(() => window.prepair.createNote("", "blocked-new"))],
+      [
+        "updateAccount",
+        () =>
+          pageOf(K2).evaluate(() =>
+            window.prepair.updateAccount({ name: "Blocked Kim", character: "turtle" }),
+          ),
+      ],
+      ["createInvite", () => pageOf(K2).evaluate(() => window.prepair.createInvite())],
+      ["joinPair", () => pageOf(K2).evaluate(() => window.prepair.joinPair("AAAA-BBBB"))],
+    ];
+    for (const [label, call] of blockedChecks) {
+      await assert.rejects(call, /inactive/, `inactive K2 refused ${label}`);
+    }
+    assert.equal(existsSync(join(notesFolderOf(K2), "custom/blocked.md")), false);
+
+    // 3. Graceful handoff: K1 types into Note.tsx (real 500 ms debounce!) + plays a drill, then
+    //    K2 takes over. Both report intermediate states and K2 receives the debounced edit + drill.
+    await pageOf(K1)
+      .getByRole("button", { name: /Hash Tracking/ })
+      .click();
+    await pageOf(K1).getByRole("heading", { level: 1, name: "Hash Tracking" }).waitFor();
+    const sidebarK1 = pageOf(K1).getByRole("complementary", { name: "Sidebar" });
+    const openBtn = sidebarK1.getByRole("button", { name: "Open sidebar" });
+    if (await openBtn.count()) await openBtn.click();
+    await sidebarK1.getByRole("tab", { name: "hash-tracking.md" }).click();
+    const modeBtn = sidebarK1.getByRole("button", { name: "Source" });
+    if ((await modeBtn.getAttribute("aria-pressed")) !== "true") await modeBtn.click();
+    const sourceK1 = sidebarK1.getByLabel("Note source");
+    await sourceK1.waitFor();
+
+    // Record every sessionStatusChanged transition on both windows during handoff.
+    const installRecorder = (player: Player) =>
+      pageOf(player).evaluate(() => {
+        const w = window as Window & { __sessionLog?: SessionStatus[] };
+        w.__sessionLog = [];
+        window.prepair.on("sessionStatusChanged", (s) => {
+          w.__sessionLog?.push(s);
+        });
+      });
+    await Promise.all([installRecorder(K1), installRecorder(K2)]);
+
+    const debouncedLine = "Typed inside Note.tsx right before handoff!";
+    const prevNote = await sourceK1.inputValue();
+    // Play a drill and type into the debounced editor, then trigger K2 takeover IMMEDIATELY (inside
+    // Note.tsx's 500 ms debounce window) so the handoff grace window + flush must carry it over.
+    await playDrill(K1, "drills/first-repeat");
+    await sourceK1.fill(`${prevNote}\n${debouncedLine}\n`);
+    await pageOf(K2).evaluate(() => window.prepair.takeOverSession());
+
+    await Promise.all([
+      untilSession(K2, (s) => s.state === "active", "K2 active after graceful handoff"),
+      untilSession(
+        K1,
+        (s) => s.state === "inactive" && s.activeDevice.name === "MacBook Pro",
+        "K1 inactive naming MacBook Pro",
+      ),
+    ]);
+    const k1Log = await pageOf(K1).evaluate(
+      () => (window as Window & { __sessionLog?: SessionStatus[] }).__sessionLog ?? [],
+    );
+    const k2Log = await pageOf(K2).evaluate(
+      () => (window as Window & { __sessionLog?: SessionStatus[] }).__sessionLog ?? [],
+    );
+    assert.ok(
+      k1Log.some((s) => s.state === "handing-off" && s.toDevice.name === "MacBook Pro"),
+      `K1 reported handing-off state: ${JSON.stringify(k1Log)}`,
+    );
+    assert.ok(
+      k2Log.some((s) => s.state === "taking-over" && s.fromDevice.name === "Mac mini"),
+      `K2 reported taking-over state: ${JSON.stringify(k2Log)}`,
+    );
+    // By the time K2 became active, it already pulled K1's drill and debounced note.
+    assert.equal(rrOf(await ladder(K2)), 2, "K2 pulled K1's drill before activating");
+    assert.ok(
+      readFileSync(join(notesFolderOf(K2), HASH_NOTE), "utf8").includes(debouncedLine),
+      "K2 pulled K1's 500 ms debounced note before activating",
+    );
+
+    // 4. Switch back: K1 takes over from K2 cleanly.
+    await playDrill(K2, "drills/set-operations");
+    await takeOver(K1);
+    await untilSession(
+      K2,
+      (s) => s.state === "inactive" && s.activeDevice.name === "Mac mini",
+      "K2 inactive after K1 switch back",
+    );
+    assert.equal(rrOf(await ladder(K1)), 4, "K1 pulled K2's drill on switch back");
+
+    // 5. Normal quit releases immediately: K2 becomes active without calling takeOverSession.
+    await quit(K1);
+    await untilSession(K2, (s) => s.state === "active", "K2 auto-active after K1 normal quit");
+
+    // 6. Crash (SIGKILL, no normal quit) does not hold the session: K1 relaunches and auto-claims
+    //    after the probe times out without asking.
+    await crashApp(K2);
+    await launch(K1);
+    await untilSession(
+      K1,
+      (s) => s.state === "active",
+      "K1 auto-claimed after K2 crash via probe timeout",
+    );
+
+    writeFileSync(
+      join(artifactDir, "session-handoff.json"),
+      `${JSON.stringify({ k1Transitions: k1Log, k2Transitions: k2Log }, null, 2)}\n`,
+    );
+    passed(
+      "session-handoff",
+      "sole computer active; inactive blocked all 7 write IPCs; graceful handoff preserved 500 ms debounced note and drill with intermediate states; switch back, normal quit release, and SIGKILL crash recovery all succeeded",
+    );
+  } finally {
+    await Promise.all([quit(K1).catch(() => undefined), quit(K2).catch(() => undefined)]);
+  }
+});
+
+test("active session races: simultaneous start, three computers, simultaneous takeover, mid-upload, network drop, and sign-out", async () => {
+  const proxyL1 = await createProxy();
+  const proxyL2 = await createProxy();
+  const proxyL3 = await createProxy();
+  await Promise.all([proxyL1.up(), proxyL2.up(), proxyL3.up()]);
+  const L1: Player = {
+    name: "Leo",
+    notesName: "Leo-1",
+    deviceName: "Mac mini",
+    person: "leo",
+    character: "crab",
+    userData: join(work, "leo-1"),
+    url: () => proxyL1.url(),
+  };
+  const L2: Player = {
+    name: "Leo",
+    notesName: "Leo-2",
+    deviceName: "MacBook Pro",
+    person: "leo",
+    character: "crab",
+    userData: join(work, "leo-2"),
+    url: () => proxyL2.url(),
+  };
+  const L3: Player = {
+    name: "Leo",
+    notesName: "Leo-3",
+    deviceName: "Mac Studio",
+    person: "leo",
+    character: "crab",
+    userData: join(work, "leo-3"),
+    url: () => proxyL3.url(),
+  };
+  const all: { p: Player; proxy: TcpProxy }[] = [
+    { p: L1, proxy: proxyL1 },
+    { p: L2, proxy: proxyL2 },
+    { p: L3, proxy: proxyL3 },
+  ];
+
+  const settled = (s: SessionStatus) => s.state === "active" || s.state === "inactive";
+  const pickRoles = async (group: { p: Player; proxy: TcpProxy }[]) => {
+    const statuses = await Promise.all(
+      group.map(async (item) => ({
+        ...item,
+        status: await untilSession(item.p, settled, `${item.p.deviceName} settled`),
+      })),
+    );
+    const activeOnes = statuses.filter((s) => s.status.state === "active");
+    const inactiveOnes = statuses.filter((s) => s.status.state === "inactive");
+    assert.equal(
+      activeOnes.length,
+      1,
+      `exactly 1 active: ${JSON.stringify(statuses.map((s) => s.status))}`,
+    );
+    const [winner] = activeOnes;
+    assert.ok(winner, "winner exists");
+    for (const other of inactiveOnes) {
+      assert.equal(other.status.state, "inactive");
+      assert.equal(
+        other.status.activeDevice.name,
+        winner.p.deviceName,
+        `${other.p.deviceName} names winner ${winner.p.deviceName}`,
+      );
+    }
+    return { active: winner, inactive: inactiveOnes };
+  };
+
+  try {
+    // Race 1: Two computers start and sign in at the exact same moment.
+    await Promise.all([launch(L1), launch(L2), launch(L3)]);
+    await Promise.all([signIn(L1), signIn(L2)]);
+    await Promise.all([
+      untilLadder(L1, (s) => s.sync.state === "synced", "L1 synced"),
+      untilLadder(L2, (s) => s.sync.state === "synced", "L2 synced"),
+    ]);
+    const [entry1, entry2] = all;
+    assert.ok(entry1 && entry2);
+    const afterRace1 = await pickRoles([entry1, entry2]);
+
+    // Race 2: Third computer joins, then both inactive computers request takeover simultaneously.
+    await signIn(L3);
+    await untilLadder(L3, (s) => s.sync.state === "synced", "L3 synced");
+    const beforeRace2 = await pickRoles(all);
+    const [reqA, reqB] = beforeRace2.inactive;
+    assert.ok(reqA && reqB, "two inactive computers exist");
+    const takeoverResults = await Promise.allSettled([
+      pageOf(reqA.p).evaluate(() => window.prepair.takeOverSession()),
+      pageOf(reqB.p).evaluate(() => window.prepair.takeOverSession()),
+    ]);
+    const succeeded = takeoverResults.filter((r) => r.status === "fulfilled").length;
+    assert.ok(
+      succeeded >= 1,
+      `at least one simultaneous takeover succeeded: ${JSON.stringify(takeoverResults)}`,
+    );
+    // Wait for the winning takeover to complete and all three computers to agree.
+    await untilCondition(async () => {
+      const states = await Promise.all(all.map((x) => sessionStatus(x.p)));
+      const actives = states.filter((s) => s.state === "active");
+      const inactives = states.filter((s) => s.state === "inactive");
+      return (
+        actives.length === 1 &&
+        inactives.length === 2 &&
+        actives[0]?.device.name !== beforeRace2.active.p.deviceName
+      );
+    }, "all 3 computers converged after simultaneous takeover");
+    const afterRace2 = await pickRoles(all);
+
+    // Race 3: Takeover while active computer is mid-upload (multiple notes + drill right before takeover).
+    const midActive = afterRace2.active;
+    const [midNext, dropNext] = afterRace2.inactive;
+    assert.ok(midNext && dropNext, "two inactive peers after race 2");
+    await pageOf(midActive.p).evaluate(async () => {
+      await window.prepair.writeNote("custom/mid-1.md", "# Mid 1\n\nAlpha\n");
+      await window.prepair.writeNote("custom/mid-2.md", "# Mid 2\n\nBeta\n");
+      await window.prepair.writeNote("custom/mid-3.md", "# Mid 3\n\nGamma\n");
+    });
+    await playDrill(midActive.p, "drills/first-repeat");
+    await takeOver(midNext.p);
+    await untilSession(midActive.p, (s) => s.state === "inactive", "midActive handed off");
+    for (const [file, text] of [
+      ["custom/mid-1.md", "Alpha"],
+      ["custom/mid-2.md", "Beta"],
+      ["custom/mid-3.md", "Gamma"],
+    ] as const) {
+      assert.ok(
+        readFileSync(join(notesFolderOf(midNext.p), file), "utf8").includes(text),
+        `${file} landed on new active before activation`,
+      );
+    }
+    assert.equal(rrOf(await ladder(midNext.p)), 2);
+    assert.equal(
+      (await serverAttemptsOf("leo")).length,
+      1,
+      "no duplicate attempt during mid-upload takeover",
+    );
+
+    // Race 4: Active computer loses network during handoff -> timeout takeover, offline work
+    //         merges / conflict-copies on reconnect, and reconnecting computer ends inactive.
+    const dropActive = midNext;
+    await dropActive.proxy.down();
+    await untilLadder(dropActive.p, (s) => s.sync.state === "offline", "dropActive offline");
+    await takeOver(dropNext.p);
+    assert.equal((await sessionStatus(dropNext.p)).state, "active");
+    // Diverge while dropActive is offline.
+    await playDrill(dropActive.p, "drills/set-operations");
+    await pageOf(dropActive.p).evaluate(() =>
+      window.prepair.writeNote("custom/mid-1.md", "# Mid 1\n\nOffline dropActive edit\n"),
+    );
+    await pageOf(dropNext.p).evaluate(() =>
+      window.prepair.writeNote("custom/mid-1.md", "# Mid 1\n\nOnline dropNext edit\n"),
+    );
+    await untilNotesSync(
+      dropNext.p,
+      (s) => s.state === "synced" && s.pending === 0,
+      "dropNext synced",
+    );
+    // Reconnect dropActive: offline drill merges, offline note creates conflict copy, ends inactive.
+    await dropActive.proxy.up();
+    await Promise.all([
+      untilLadder(
+        dropActive.p,
+        (s) => s.sync.state === "synced" && pendingOf(s) === 0 && rrOf(s) === 4,
+        "dropActive merged drill",
+        90_000,
+      ),
+      untilLadder(
+        dropNext.p,
+        (s) => s.sync.state === "synced" && rrOf(s) === 4,
+        "dropNext got drill",
+        90_000,
+      ),
+      untilNotesSync(
+        dropActive.p,
+        (s) => s.state === "synced" && s.pending === 0 && s.conflicts.length >= 1,
+        "dropActive conflict synced",
+        90_000,
+      ),
+      untilNotesSync(
+        dropNext.p,
+        (s) => s.state === "synced" && s.pending === 0 && s.conflicts.length >= 1,
+        "dropNext got conflict copy",
+        90_000,
+      ),
+    ]);
+    await untilSession(
+      dropActive.p,
+      (s) => s.state === "inactive" && s.activeDevice.name === dropNext.p.deviceName,
+      "reconnected dropActive ends inactive",
+    );
+
+    // Race 5a: Active computer signs out and switches to Ora mid-handoff -> target activates cleanly.
+    const signOutActive = dropNext;
+    const signOutTarget = dropActive;
+    const remaining = midActive;
+    await pageOf(signOutTarget.p).evaluate(() => window.prepair.takeOverSession());
+    await pageOf(signOutActive.p).evaluate(() => window.prepair.signOut());
+    await untilLadder(
+      signOutActive.p,
+      (s) => s.sync.state === "signed-out",
+      "active signed out mid-handoff",
+    );
+    await signIn(signOutActive.p, "ora");
+    await untilLadder(
+      signOutActive.p,
+      (s) => s.sync.state === "synced" && s.account?.email === email("ora"),
+      "switched to Ora",
+    );
+    await untilSession(signOutActive.p, (s) => s.state === "active", "Ora active");
+    assert.equal(rrOf(await ladder(signOutActive.p)), 0, "no Leo attempts leaked into Ora");
+    await untilSession(
+      signOutTarget.p,
+      (s) => s.state === "active",
+      "target activated after active signed out",
+    );
+
+    // Race 5b: Taking-over computer signs out mid-handoff -> active computer returns to active (never stuck).
+    await pageOf(remaining.p).evaluate(() => window.prepair.takeOverSession());
+    await pageOf(remaining.p).evaluate(() => window.prepair.signOut());
+    await untilLadder(
+      remaining.p,
+      (s) => s.sync.state === "signed-out",
+      "taking-over signed out mid-handoff",
+    );
+    await untilSession(
+      signOutTarget.p,
+      (s) => s.state === "active",
+      "active returned to active after taking-over signed out",
+    );
+    // Confirm active computer is fully usable after cancelled handoff.
+    await playDrill(signOutTarget.p, "drills/add-before-check");
+    await untilLadder(
+      signOutTarget.p,
+      (s) => s.sync.state === "synced" && pendingOf(s) === 0 && rrOf(s) === 6,
+      "active still records drills after cancelled handoff",
+    );
+
+    writeFileSync(
+      join(artifactDir, "session-races.json"),
+      `${JSON.stringify(
+        {
+          race1Winner: afterRace1.active.p.deviceName,
+          race2Winner: afterRace2.active.p.deviceName,
+          finalLeoAttempts: (await serverAttemptsOf("leo")).length,
+          oraAttempts: (await serverAttemptsOf("ora")).length,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    passed(
+      "session-races",
+      "simultaneous start, 3-computer simultaneous takeover, mid-upload takeover, network drop mid-handoff + reconnect merge/conflict, and sign-out/account-switch in both directions during handoff all converged cleanly",
+    );
+  } finally {
+    await Promise.all(all.map((x) => quit(x.p).catch(() => undefined)));
+    await Promise.all(all.map((x) => x.proxy.down().catch(() => undefined)));
+  }
+});
+
+test("account identity: pre-ensure race, local seeding, live sync across computers, and sign-out restore", async () => {
+  // MiaA launches WITHOUT identity.json seeded (simulating the pre-ensure race the screens agent saw).
+  const MiaA: Player = {
+    name: "Mia PreEnsure",
+    notesName: "Mia-A",
+    deviceName: "Mia Desktop",
+    person: "mia",
+    character: "turtle",
+    skipSeedIdentity: true,
+    userData: join(work, "mia-a"),
+    url: () => backendUrl,
+  };
+  // MiaB has a completely different local name & character.
+  const MiaB: Player = {
+    name: "Wrong Local Name",
+    notesName: "Mia-B",
+    deviceName: "Mia Laptop",
+    person: "mia",
+    character: "crab",
+    userData: join(work, "mia-b"),
+    url: () => backendUrl,
+  };
+  // Nina seeds local identity while signed out, then signs in and pairs with Mia.
+  const Nina: Player = {
+    name: "Nina Solo",
+    notesName: "Nina-1",
+    deviceName: "Nina Mac",
+    person: "nina",
+    character: "turtle",
+    userData: join(work, "nina-1"),
+    url: () => backendUrl,
+  };
+
+  try {
+    await Promise.all([launch(MiaA), launch(MiaB), launch(Nina)]);
+
+    // 1. Pre-ensure race: MiaA has NO identity.json on disk; signIn completes auth while
+    //    players.ensure is still in flight, and updateAccount fires right in that pre-ensure window.
+    assert.equal(existsSync(join(MiaA.userData, "identity.json")), false);
+    await signIn(MiaA);
+    await pageOf(MiaA).evaluate(() =>
+      window.prepair.updateAccount({ name: "Mia PreEnsure", character: "turtle" }),
+    );
+    const miaASynced = await untilLadder(
+      MiaA,
+      (s) => s.sync.state === "synced" && s.account?.name === "Mia PreEnsure",
+      "MiaA synced with pre-ensure identity",
+    );
+    assert.equal(miaASynced.account?.character, "turtle");
+    await untilSession(MiaA, (s) => s.state === "active", "MiaA active");
+    const miaRow = await playerRowOf("mia");
+    assert.equal(miaRow.name, "Mia PreEnsure");
+    assert.equal(miaRow.character, "turtle");
+
+    // 2. First sign-in seeds a brand-new account directly from signed-out identity.json (no
+    //    updateAccount call needed after sign-in), and partner sees Mia as turtle.
+    await signIn(Nina);
+    const ninaSynced = await untilLadder(Nina, (s) => s.sync.state === "synced", "Nina synced");
+    await untilSession(Nina, (s) => s.state === "active", "Nina active");
+    assert.equal(ninaSynced.account?.name, "Nina Solo");
+    assert.equal(ninaSynced.account?.character, "turtle");
+    const ninaRow = await playerRowOf("nina");
+    assert.equal(ninaRow.name, "Nina Solo");
+    assert.equal(ninaRow.character, "turtle");
+    const invite = await pageOf(MiaA).evaluate(() => window.prepair.createInvite());
+    await pageOf(Nina).evaluate((code) => window.prepair.joinPair(code), invite.code);
+    const ninaPaired = await untilLadder(
+      Nina,
+      (s) => s.pair?.partner.name === "Mia PreEnsure",
+      "Nina paired with Mia",
+    );
+    assert.equal(ninaPaired.pair?.partner.character, "turtle", "partner sees Mia as turtle");
+
+    // 3. Second machine MiaB signs into Mia's existing account: shows account's identity, NOT local.
+    await signIn(MiaB);
+    const miaBSynced = await untilLadder(
+      MiaB,
+      (s) => s.sync.state === "synced" && s.account !== null,
+      "MiaB synced",
+    );
+    await untilSession(MiaB, (s) => s.state === "inactive", "MiaB inactive");
+    assert.equal(miaBSynced.account?.name, "Mia PreEnsure");
+    assert.equal(miaBSynced.account?.character, "turtle");
+    assert.equal((await playerRowOf("mia")).name, "Mia PreEnsure");
+
+    // 4. Live rename on active MiaA propagates to MiaB and partner Nina without reload.
+    await pageOf(MiaA).evaluate(() =>
+      window.prepair.updateAccount({ name: "Mia Live", character: "crab" }),
+    );
+    await Promise.all([
+      untilLadder(
+        MiaB,
+        (s) => s.account?.name === "Mia Live" && s.account?.character === "crab",
+        "MiaB saw live rename",
+      ),
+      untilLadder(
+        Nina,
+        (s) => s.pair?.partner.name === "Mia Live" && s.pair?.partner.character === "crab",
+        "Nina saw live partner rename",
+      ),
+    ]);
+
+    // 5. MiaB takes over, renames to "Mia Everywhere" / "turtle" -> MiaA updates live.
+    await takeOver(MiaB);
+    await pageOf(MiaB).evaluate(() =>
+      window.prepair.updateAccount({ name: "Mia Everywhere", character: "turtle" }),
+    );
+    await untilLadder(
+      MiaA,
+      (s) => s.account?.name === "Mia Everywhere" && s.account?.character === "turtle",
+      "MiaA saw MiaB's live rename",
+    );
+
+    // 6. Sign out on MiaB restores solo local identity without erasing local identity.json.
+    await pageOf(MiaB).evaluate(() => window.prepair.signOut());
+    const miaBSolo = await untilLadder(
+      MiaB,
+      (s) => s.sync.state === "signed-out",
+      "MiaB signed out",
+    );
+    assert.equal(miaBSolo.account, null);
+    assert.deepEqual(await sessionStatus(MiaB), { state: "solo" });
+    const localSaved = JSON.parse(readFileSync(join(MiaB.userData, "identity.json"), "utf8")) as {
+      name: string;
+      character: string;
+    };
+    assert.deepEqual(localSaved, { name: "Wrong Local Name", character: "crab" });
+
+    passed(
+      "account-identity",
+      "pre-ensure character/name race closed (partner saw turtle); second computer inherited account identity instead of local; live renames synced across devices and partner; sign-out restored local solo identity",
+    );
+  } finally {
+    await Promise.all([
+      quit(MiaA).catch(() => undefined),
+      quit(MiaB).catch(() => undefined),
+      quit(Nina).catch(() => undefined),
+    ]);
+  }
 });

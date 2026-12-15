@@ -11,6 +11,7 @@
 // `seq` order, uses the `prevSeq` fast path when no other device wrote concurrently, and guards
 // every write with `sessionEpoch` so sign-out or account switch mid-sync never leaks across accounts.
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { ConvexClient, ConvexHttpClient } from "convex/browser";
 import type { FunctionReturnType } from "convex/server";
@@ -70,8 +71,18 @@ export interface SyncSession {
   onConnectionChange(listener: (connected: boolean) => void): () => void;
   /** A random id for this install, kept in device.json in the user data folder. */
   readonly deviceId: string;
+  /** OS host name (trimmed of `.local`), stored in device.json and shown on other devices. */
+  readonly deviceName: string;
   /** The signed-in account's folder on this machine (accounts/<key>), or null. */
   accountDir(): string | null;
+  /** Drains pending attempts to Convex before releasing a handoff or quitting. */
+  flushAttempts(): Promise<void>;
+  /** Pulls latest attempts from Convex before becoming active after takeover. */
+  pullAttempts(): Promise<void>;
+  /** Registers a cleanup hook run while the Convex client is still open on sign-out/switch. */
+  setBeforeSignOut(hook: (() => Promise<void>) | null): void;
+  /** Registers the active-session write gate enforced on signed-in account/pair mutations. */
+  setWriteGuard(guard: (() => void | Promise<void>) | null): void;
 }
 
 export interface Sync {
@@ -105,8 +116,20 @@ const IdentitySchema = z.object({
 
 /** sync.json in an account folder: highest server `seq` written to ladder-attempts.jsonl. */
 const CursorSchema = z.object({ lastSeq: z.number().int().min(0) });
-/** device.json: this install. */
-const DeviceSchema = z.object({ id: z.string().min(1) });
+/** device.json: this install's random id and display name. */
+const DeviceSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(1).max(60).optional(),
+});
+
+function defaultDeviceName(): string {
+  const override = process.env.PREPAIR_DEVICE_NAME?.trim();
+  if (override) return override.slice(0, 60);
+  const raw = hostname()
+    .trim()
+    .replace(/\.local$/i, "");
+  return (raw || "This computer").slice(0, 60);
+}
 /** solo-joined.json: solo play on this machine has joined an account, so later solo play stays. */
 const SoloJoinedSchema = z.object({ accountKey: z.string() });
 
@@ -182,10 +205,13 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
   const url = serverUrl();
   const auth: Auth = await openAuth(workosConfig());
 
-  let deviceId = (await readJson(join(userData, "device.json"), DeviceSchema))?.id;
-  if (!deviceId) {
-    deviceId = crypto.randomUUID();
-    await writeJson(join(userData, "device.json"), { id: deviceId });
+  const devicePath = join(userData, "device.json");
+  const storedDevice = await readJson(devicePath, DeviceSchema);
+  const deviceId = storedDevice?.id ?? crypto.randomUUID();
+  const envDeviceName = process.env.PREPAIR_DEVICE_NAME?.trim().slice(0, 60);
+  const deviceName = envDeviceName || storedDevice?.name || defaultDeviceName();
+  if (!storedDevice?.id || storedDevice.name !== deviceName) {
+    await writeJson(devicePath, { id: deviceId, name: deviceName });
   }
 
   /** Monotonic counter bumped on every activate/deactivate; stale async work checks it before writing. */
@@ -193,7 +219,14 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
   /** The account active on this machine: its folder, and the user it belongs to. */
   let active: { key: string; dir: string; user: AuthUser } | null = null;
   let player: SignedInPlayer | null = null;
-  let identity: PlayerIdentity | null = null;
+  /** Local (signed-out) identity in userData/identity.json; seeds a brand-new account on first sign-in. */
+  let localIdentity: PlayerIdentity | null = null;
+  /** Live server-authoritative account identity, cached in accounts/<key>/account.json. */
+  let accountIdentity: PlayerIdentity | null = null;
+  /** Identity change requested while signed in before players.ensure finished (applied on create). */
+  let pendingIdentity: PlayerIdentity | null = null;
+  let beforeSignOut: (() => Promise<void>) | null = null;
+  let writeGuard: (() => void | Promise<void>) | null = null;
   let localLastSeq = 0;
   let serverHeadSeq = 0;
   let latestHead: SyncHead | null = null;
@@ -217,7 +250,7 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
   let lastSyncJson: string | null = null;
 
   const identityPath = join(userData, "identity.json");
-  identity = await readJson(identityPath, IdentitySchema);
+  localIdentity = await readJson(identityPath, IdentitySchema);
 
   async function buildState(): Promise<{ data: LadderData; sync: SyncStatus }> {
     const [mine, pending] = await Promise.all([ladder.mine(), ladder.pendingCount()]);
@@ -237,9 +270,15 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
       myActivity: mine.activity,
       account: active && {
         email: active.user.email,
-        name: identity?.name ?? active.user.firstName ?? active.user.email.split("@")[0] ?? "",
-        character: identity?.character ?? "crab",
+        name:
+          accountIdentity?.name ??
+          localIdentity?.name ??
+          active.user.firstName ??
+          active.user.email.split("@")[0] ??
+          "",
+        character: accountIdentity?.character ?? localIdentity?.character ?? "crab",
       },
+      local: localIdentity,
       pair: active ? pairOf(view) : null,
     };
     return { data, sync };
@@ -329,113 +368,121 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
 
   let syncingEpoch: number | null = null;
   let syncAgain = false;
+  let inFlightSync: Promise<void> | null = null;
 
-  async function runSync(): Promise<void> {
+  function runSync(): Promise<void> {
     const epoch = sessionEpoch;
     const c = client;
     const owner = player;
     const dir = active?.dir;
-    if (!c || !owner || !dir || !connected) return;
+    if (!c || !owner || !dir || !connected) return Promise.resolve();
     if (syncingEpoch === epoch) {
       syncAgain = true;
-      return;
+      return inFlightSync ?? Promise.resolve();
     }
     syncingEpoch = epoch;
     const stillValid = () =>
       epoch === sessionEpoch && client === c && player === owner && active?.dir === dir;
 
-    try {
-      do {
-        syncAgain = false;
-        while (stillValid() && connected) {
-          // 1. Pull whenever the server head is ahead of us or on start / reconnect / concurrent push.
-          if (needPull || serverHeadSeq > localLastSeq) {
-            let after = localLastSeq;
-            for (;;) {
-              const page = await c.query(api.attempts.mine, { afterSeq: after });
-              if (!stillValid()) return;
-              if (page.attempts.length > 0) {
-                await ladder.appendConfirmed(page.attempts.map((row) => row.attempt));
+    const run = (async () => {
+      try {
+        do {
+          syncAgain = false;
+          while (stillValid() && connected) {
+            // 1. Pull whenever the server head is ahead of us or on start / reconnect / concurrent push.
+            if (needPull || serverHeadSeq > localLastSeq) {
+              let after = localLastSeq;
+              for (;;) {
+                const page = await c.query(api.attempts.mine, { afterSeq: after });
                 if (!stillValid()) return;
+                if (page.attempts.length > 0) {
+                  await ladder.appendConfirmed(page.attempts.map((row) => row.attempt));
+                  if (!stillValid()) return;
+                }
+                if (page.lastSeq > localLastSeq) {
+                  await setLastSeq(page.lastSeq, dir, epoch);
+                  if (!stillValid()) return;
+                }
+                if (page.lastSeq > serverHeadSeq) serverHeadSeq = page.lastSeq;
+                after = page.lastSeq;
+                if (page.done) {
+                  needPull = false;
+                  break;
+                }
               }
-              if (page.lastSeq > localLastSeq) {
-                await setLastSeq(page.lastSeq, dir, epoch);
-                if (!stillValid()) return;
-              }
-              if (page.lastSeq > serverHeadSeq) serverHeadSeq = page.lastSeq;
-              after = page.lastSeq;
-              if (page.done) {
-                needPull = false;
-                break;
-              }
+              continue;
             }
-            continue;
-          }
 
-          // 2. Push up to one batch from the pending outbox.
-          const pending = await ladder.pending();
-          if (!stillValid()) return;
-          if (pending.length === 0) break;
-          const batch = pending.slice(0, BATCH);
-          const { result, skippedBadIds, split } = await submitBatch(c, batch);
-          if (!stillValid()) return;
-
-          if (skippedBadIds.length > 0) {
-            await ladder.dropPending(skippedBadIds);
+            // 2. Push up to one batch from the pending outbox.
+            const pending = await ladder.pending();
             if (!stillValid()) return;
-          }
-
-          if (!result) continue;
-          if (result.lastSeq > serverHeadSeq) serverHeadSeq = result.lastSeq;
-
-          if (!split && result.prevSeq === localLastSeq) {
-            // Fast path: no other device wrote between our localLastSeq and this batch.
-            // Duplicates in this batch are already in confirmed (<= prevSeq); appendConfirmed
-            // skips re-appending them and strips them from pending alongside the accepted ones.
-            const byId = new Map(batch.map((a) => [a.id, a]));
-            const assignedIds = new Set(result.assigned.map((a) => a.id));
-            const duplicates = batch.filter((a) => !assignedIds.has(a.id));
-            const accepted = result.assigned.flatMap((entry) => {
-              const found = byId.get(entry.id);
-              return found ? [{ ...found, at: entry.at }] : [];
-            });
-            await ladder.appendConfirmed([...duplicates, ...accepted]);
+            if (pending.length === 0) break;
+            const batch = pending.slice(0, BATCH);
+            const { result, skippedBadIds, split } = await submitBatch(c, batch);
             if (!stillValid()) return;
-            if (result.lastSeq > localLastSeq) {
-              await setLastSeq(result.lastSeq, dir, epoch);
+
+            if (skippedBadIds.length > 0) {
+              await ladder.dropPending(skippedBadIds);
               if (!stillValid()) return;
             }
-          } else {
-            // Another device wrote concurrently (or localLastSeq lagged): pull in exact server seq order.
-            needPull = true;
+
+            if (!result) continue;
+            if (result.lastSeq > serverHeadSeq) serverHeadSeq = result.lastSeq;
+
+            if (!split && result.prevSeq === localLastSeq) {
+              // Fast path: no other device wrote between our localLastSeq and this batch.
+              // Duplicates in this batch are already in confirmed (<= prevSeq); appendConfirmed
+              // skips re-appending them and strips them from pending alongside the accepted ones.
+              const byId = new Map(batch.map((a) => [a.id, a]));
+              const assignedIds = new Set(result.assigned.map((a) => a.id));
+              const duplicates = batch.filter((a) => !assignedIds.has(a.id));
+              const accepted = result.assigned.flatMap((entry) => {
+                const found = byId.get(entry.id);
+                return found ? [{ ...found, at: entry.at }] : [];
+              });
+              await ladder.appendConfirmed([...duplicates, ...accepted]);
+              if (!stillValid()) return;
+              if (result.lastSeq > localLastSeq) {
+                await setLastSeq(result.lastSeq, dir, epoch);
+                if (!stillValid()) return;
+              }
+            } else {
+              // Another device wrote concurrently (or localLastSeq lagged): pull in exact server seq order.
+              needPull = true;
+            }
+          }
+        } while (syncAgain && stillValid() && connected);
+
+        if (stillValid()) {
+          lastError = null;
+          retryAttempt = 0;
+          if (retry) {
+            clearTimeout(retry);
+            retry = null;
           }
         }
-      } while (syncAgain && stillValid() && connected);
-
-      if (stillValid()) {
-        lastError = null;
-        retryAttempt = 0;
-        if (retry) {
-          clearTimeout(retry);
-          retry = null;
+      } catch (error) {
+        if (!stillValid()) return;
+        lastError = serverError(error).message;
+        console.error("Sync failed:", error);
+        if (!retry) {
+          const delay = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** retryAttempt);
+          retryAttempt += 1;
+          retry = setTimeout(() => {
+            retry = null;
+            if (epoch === sessionEpoch) void runSync();
+          }, delay);
         }
+      } finally {
+        if (syncingEpoch === epoch) {
+          syncingEpoch = null;
+          inFlightSync = null;
+        }
+        if (epoch === sessionEpoch) changed();
       }
-    } catch (error) {
-      if (!stillValid()) return;
-      lastError = serverError(error).message;
-      console.error("Sync failed:", error);
-      if (!retry) {
-        const delay = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** retryAttempt);
-        retryAttempt += 1;
-        retry = setTimeout(() => {
-          retry = null;
-          if (epoch === sessionEpoch) void runSync();
-        }, delay);
-      }
-    } finally {
-      if (syncingEpoch === epoch) syncingEpoch = null;
-      if (epoch === sessionEpoch) changed();
-    }
+    })();
+    inFlightSync = run;
+    return run;
   }
 
   function scheduleMidnight(): void {
@@ -466,12 +513,22 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
     const account = active;
     if (!account || player || epoch !== sessionEpoch) return;
     try {
+      const seed = pendingIdentity ?? localIdentity;
       const me = await c.mutation(api.players.ensure, {
-        name: identity?.name ?? account.user.firstName ?? account.user.email.split("@")[0] ?? "",
-        character: identity?.character ?? "crab",
+        name: seed?.name ?? account.user.firstName ?? account.user.email.split("@")[0] ?? "",
+        character: seed?.character ?? "crab",
       });
       if (epoch !== sessionEpoch || active !== account || client !== c) return;
-      identity ??= { name: me.name, character: me.character };
+      let finalIdentity: PlayerIdentity = { name: me.name, character: me.character };
+      const queued = pendingIdentity;
+      pendingIdentity = null;
+      if (me.created && queued && (queued.name !== me.name || queued.character !== me.character)) {
+        await c.mutation(api.players.update, queued);
+        if (epoch !== sessionEpoch || active !== account || client !== c) return;
+        finalIdentity = queued;
+      }
+      accountIdentity = finalIdentity;
+      void writeJson(join(account.dir, "account.json"), accountIdentity).catch(() => undefined);
       lastError = null;
       needPull = true;
       setPlayer({ playerId: me.playerId, accountKey: account.key, user: account.user });
@@ -508,6 +565,13 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
       (head) => {
         if (epoch !== sessionEpoch || !head) return;
         latestHead = head;
+        if (accountIdentity?.name !== head.name || accountIdentity?.character !== head.character) {
+          accountIdentity = { name: head.name, character: head.character };
+          const dir = active?.dir;
+          if (dir)
+            void writeJson(join(dir, "account.json"), accountIdentity).catch(() => undefined);
+          changed();
+        }
         for (const listener of headListeners) listener(head);
         if (head.attemptsSeq > serverHeadSeq) serverHeadSeq = head.attemptsSeq;
         if (head.attemptsSeq > localLastSeq) {
@@ -572,6 +636,8 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
     const epoch = sessionEpoch;
     const dir = join(userData, "accounts", key);
     active = { key, dir, user };
+    accountIdentity = await readJson(join(dir, "account.json"), IdentitySchema);
+    pendingIdentity = null;
     localLastSeq = (await readJson(join(dir, "sync.json"), CursorSchema))?.lastSeq ?? 0;
     serverHeadSeq = localLastSeq;
     latestHead = null;
@@ -588,10 +654,15 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
   /** Back to solo play. The account's folder stays, so unsent attempts upload at next sign-in. */
   async function deactivate(): Promise<void> {
     if (!active) return;
+    // Release active-session claim / outgoing handoff while the Convex client is still open.
+    await beforeSignOut?.().catch(() => undefined);
     sessionEpoch += 1;
     syncingEpoch = null;
     syncAgain = false;
+    inFlightSync = null;
     active = null;
+    accountIdentity = null;
+    pendingIdentity = null;
     unsubscribeView?.();
     unsubscribeView = null;
     unsubscribeHead?.();
@@ -682,7 +753,19 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
       return () => connectionListeners.delete(listener);
     },
     deviceId,
+    deviceName,
     accountDir: () => active?.dir ?? null,
+    flushAttempts: () => runSync(),
+    pullAttempts() {
+      needPull = true;
+      return runSync();
+    },
+    setBeforeSignOut(hook) {
+      beforeSignOut = hook;
+    },
+    setWriteGuard(guard) {
+      writeGuard = guard;
+    },
   };
 
   return {
@@ -716,18 +799,31 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
 
       async updateAccount(next) {
         const parsed = IdentitySchema.parse(next);
-        identity = parsed;
-        await writeJson(identityPath, parsed);
-        changed();
-        if (!player) return;
+        if (!active) {
+          localIdentity = parsed;
+          await writeJson(identityPath, parsed);
+          changed();
+          return;
+        }
+        if (!player) {
+          // Sign-in is still running players.ensure: hold the update so a brand-new account gets it
+          // instead of silently dropping it during the pre-ensure window.
+          pendingIdentity = parsed;
+          return;
+        }
+        await writeGuard?.();
         try {
           await (await oneShot()).mutation(api.players.update, parsed);
+          accountIdentity = parsed;
+          await writeJson(join(active.dir, "account.json"), parsed);
+          changed();
         } catch (error) {
           throw serverError(error);
         }
       },
 
       async createInvite() {
+        await writeGuard?.();
         try {
           return { code: await (await oneShot()).mutation(api.pairs.createInvite, {}) };
         } catch (error) {
@@ -736,6 +832,7 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
       },
 
       async joinPair(code) {
+        await writeGuard?.();
         try {
           await (await oneShot()).mutation(api.pairs.join, {
             code: z.string().trim().min(1).max(32).parse(code),
