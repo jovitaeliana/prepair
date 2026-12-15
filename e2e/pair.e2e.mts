@@ -74,7 +74,9 @@
 //   "active session races: simultaneous start, three computers, simultaneous takeover, mid-upload, network drop, and sign-out".
 // - First sign-in fails to seed from local identity, a second computer overwrites the account name
 //   with its own local name, a live rename fails to reach another computer without reload, or
-//   signing out fails to restore the local solo identity:
+//   signing out fails to restore the local solo identity; the same for the LeetCode username,
+//   which is also lost when saved before the account row exists, or left different on two
+//   computers that save different names one after the other:
 //   "account identity: first sign-in seeds from local identity, live rename syncs across computers, sign-out restores local".
 //
 // Runs under Node's test runner, like app.e2e.mts. Run with `bun run test:e2e:pair`, which
@@ -2431,6 +2433,10 @@ test("account identity: pre-ensure race, local seeding, live sync across compute
     await pageOf(MiaA).evaluate(() =>
       window.prepair.updateAccount({ name: "Mia PreEnsure", character: "turtle" }),
     );
+    // The LeetCode username is saved in the same window; LeetCode (the stub) has no such user.
+    assert.deepEqual(await pageOf(MiaA).evaluate(() => window.prepair.setLeetcode("mia_pre")), {
+      state: "not-found",
+    });
     const miaASynced = await untilLadder(
       MiaA,
       (s) => s.sync.state === "synced" && s.account?.name === "Mia PreEnsure",
@@ -2441,9 +2447,17 @@ test("account identity: pre-ensure race, local seeding, live sync across compute
     const miaRow = await playerRowOf("mia");
     assert.equal(miaRow.name, "Mia PreEnsure");
     assert.equal(miaRow.character, "turtle");
+    assert.equal(miaRow.leetcode, "mia_pre");
+    await untilLadder(MiaA, (s) => s.leetcode === "mia_pre", "MiaA shows mia_pre");
 
     // 2. First sign-in seeds a brand-new account directly from signed-out identity.json (no
-    //    updateAccount call needed after sign-in), and partner sees Mia as turtle.
+    //    updateAccount call needed after sign-in), and partner sees Mia as turtle. Nina's own
+    //    LeetCode username, saved signed out, seeds it too.
+    await pageOf(Nina).evaluate(() => window.prepair.setLeetcode("nina_solo"));
+    assert.equal(
+      (await untilLadder(Nina, (s) => s.leetcode !== null, "Nina's own")).leetcode,
+      "nina_solo",
+    );
     await signIn(Nina);
     const ninaSynced = await untilLadder(Nina, (s) => s.sync.state === "synced", "Nina synced");
     await untilSession(Nina, (s) => s.state === "active", "Nina active");
@@ -2452,6 +2466,7 @@ test("account identity: pre-ensure race, local seeding, live sync across compute
     const ninaRow = await playerRowOf("nina");
     assert.equal(ninaRow.name, "Nina Solo");
     assert.equal(ninaRow.character, "turtle");
+    assert.equal(ninaRow.leetcode, "nina_solo");
     const invite = await pageOf(MiaA).evaluate(() => window.prepair.createInvite());
     await pageOf(Nina).evaluate((code) => window.prepair.joinPair(code), invite.code);
     const ninaPaired = await untilLadder(
@@ -2471,6 +2486,7 @@ test("account identity: pre-ensure race, local seeding, live sync across compute
     await untilSession(MiaB, (s) => s.state === "inactive", "MiaB inactive");
     assert.equal(miaBSynced.account?.name, "Mia PreEnsure");
     assert.equal(miaBSynced.account?.character, "turtle");
+    await untilLadder(MiaB, (s) => s.leetcode === "mia_pre", "MiaB shows the account's username");
     assert.equal((await playerRowOf("mia")).name, "Mia PreEnsure");
 
     // 4. Live rename on active MiaA propagates to MiaB and partner Nina without reload.
@@ -2501,6 +2517,18 @@ test("account identity: pre-ensure race, local seeding, live sync across compute
       "MiaA saw MiaB's live rename",
     );
 
+    // Two computers save different usernames one after the other: both end on the last one.
+    await pageOf(MiaB).evaluate(() => window.prepair.setLeetcode("mia_b"));
+    await untilLadder(MiaA, (s) => s.leetcode === "mia_b", "MiaA saw MiaB's username");
+    await takeOver(MiaA);
+    await pageOf(MiaA).evaluate(() => window.prepair.setLeetcode("mia_a"));
+    await Promise.all([
+      untilLadder(MiaA, (s) => s.leetcode === "mia_a", "MiaA kept its own save"),
+      untilLadder(MiaB, (s) => s.leetcode === "mia_a", "MiaB saw MiaA's username"),
+    ]);
+    assert.equal((await playerRowOf("mia")).leetcode, "mia_a");
+    await takeOver(MiaB);
+
     // 6. Sign out on MiaB restores solo local identity without erasing local identity.json.
     await pageOf(MiaB).evaluate(() => window.prepair.signOut());
     const miaBSolo = await untilLadder(
@@ -2509,6 +2537,7 @@ test("account identity: pre-ensure race, local seeding, live sync across compute
       "MiaB signed out",
     );
     assert.equal(miaBSolo.account, null);
+    assert.equal(miaBSolo.leetcode, null, "signed out, this computer's own: none");
     assert.deepEqual(await sessionStatus(MiaB), { state: "solo" });
     const localSaved = JSON.parse(readFileSync(join(MiaB.userData, "identity.json"), "utf8")) as {
       name: string;
@@ -2518,7 +2547,7 @@ test("account identity: pre-ensure race, local seeding, live sync across compute
 
     passed(
       "account-identity",
-      "pre-ensure character/name race closed (partner saw turtle); second computer inherited account identity instead of local; live renames synced across devices and partner; sign-out restored local solo identity",
+      "pre-ensure character/name and LeetCode username race closed (partner saw turtle); local identity and username seeded a new account; second computer inherited account identity instead of local; live renames and username changes synced across devices and partner; sign-out restored local solo identity",
     );
   } finally {
     await Promise.all([

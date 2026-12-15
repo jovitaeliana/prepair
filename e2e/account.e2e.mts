@@ -3,8 +3,8 @@
 // pair.e2e.mts checks the same sync at the level of main's IPC; this suite checks what the
 // player sees and does: the sidebar's own standing and sync line, the account sheet (sign-in,
 // account, invite, join), the unpaired Today and Pair screens, the partner's notes, the marks
-// for conflict copies and notes too large to sync, the one name and character editor, and the
-// active-computer cover. Files are written to a player's notes folder the way another editor
+// for conflict copies and notes too large to sync, Settings (the one name and character editor,
+// and the LeetCode username), and the active-computer cover. Files are written to a player's notes folder the way another editor
 // would; nothing here calls window.prepair. Screenshots of every state go to
 // artifacts/e2e-account/<timestamp>/.
 //
@@ -36,6 +36,11 @@
 //   never takes over, and signing out does not bring back this computer's own name:
 //   "a launch while the active computer is gone checks, then takes over; sign-out restores the
 //   local name".
+// - Settings: the name and character editor, the LeetCode username and the way in from the
+//   account sheet's name row (where the removed Profile screen was) fail signed out or signed in;
+//   a username saved signed out does not start a brand-new account; a username saved on one
+//   computer does not reach the account's other computer, or a rename there stays local:
+//   "signed out: ...", "sign-in: ..." and "the active computer: ...". LeetCode is a local stub.
 //
 // Runs under Node's test runner. Run with `bun run test:e2e:account`, which builds first.
 import assert from "node:assert/strict";
@@ -125,6 +130,33 @@ async function nav(player: Player, screen: string): Promise<void> {
     .getByRole("button", { name: new RegExp(`^${screen}`) })
     .click();
   await heading(pageOf(player), screen);
+}
+
+const settings = (player: Player) => pageOf(player).getByRole("dialog", { name: "Settings" });
+
+/** Opens Settings from the sidebar, if it is not open, on a section. */
+async function openSettingsOn(player: Player, section: "Profile" | "LeetCode"): Promise<void> {
+  if (!(await settings(player).count())) {
+    await mainNav(player)
+      .getByRole("button", { name: /^Settings/ })
+      .click();
+  }
+  await settings(player)
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: section })
+    .click();
+  await settings(player).getByRole("heading", { name: section }).waitFor();
+}
+
+async function closeSettings(player: Player): Promise<void> {
+  await settings(player).getByRole("button", { name: "Close settings" }).click();
+  await settings(player).waitFor({ state: "detached" });
+}
+
+/** Waits until the LeetCode field shows `name`. */
+async function leetcodeShows(player: Player, name: string): Promise<void> {
+  const field = settings(player).getByLabel("LeetCode username");
+  await untilCondition(async () => (await field.inputValue()) === name, `${name} in Settings`);
 }
 
 async function heading(page: Page, name: string): Promise<void> {
@@ -225,15 +257,27 @@ test("signed out: setup, Today, Pair and the optional sign-in", async () => {
   await sheet(P).getByRole("button", { name: "Not now" }).click();
   await sheet(P).waitFor({ state: "detached" });
 
-  // The one editor, signed out: it changes this computer's own name and character.
-  await nav(P, "Profile");
-  await page.getByLabel("Display name").fill("Pia L");
-  await page.getByRole("radio", { name: "Turtle" }).click();
-  await capture(P, "profile-editor-signed-out");
-  await page.getByRole("button", { name: "Save profile" }).click();
+  // The one editor, in Settings, signed out: it changes this computer's own name and character.
+  await openSettingsOn(P, "Profile");
+  await settings(P).getByLabel("Display name").fill("Pia L");
+  await settings(P).getByRole("radio", { name: "Turtle" }).check();
+  await capture(P, "settings-profile-signed-out");
+  await settings(P).getByRole("button", { name: "Save profile" }).click();
   await untilText(ownName(P), "Pia L");
   await untilCondition(() => localIdentity(P).name === "Pia L", "the rename in identity.json");
   assert.deepEqual(localIdentity(P), { name: "Pia L", character: "turtle" });
+
+  // A LeetCode username, signed out: kept on this computer.
+  await openSettingsOn(P, "LeetCode");
+  await settings(P).getByText("Kept on this computer.").waitFor();
+  await settings(P).getByLabel("LeetCode username").fill("pia_codes");
+  await settings(P).getByRole("button", { name: "Save", exact: true }).click();
+  await untilText(settings(P).getByTestId("leetcode-line"), "Found pia_codes: 15 solved");
+  await capture(P, "settings-leetcode-signed-out");
+  assert.deepEqual(JSON.parse(readFileSync(join(P.userData, "leetcode.json"), "utf8")), {
+    username: "pia_codes",
+  });
+  await closeSettings(P);
 });
 
 test("sign-in: cancel, an error, then signed in", async () => {
@@ -265,7 +309,23 @@ test("sign-in: cancel, an error, then signed in", async () => {
   await sheet(P).getByText(email("pia")).waitFor();
   await untilText(sheet(P).locator(".kv").filter({ hasText: "Name" }), "Pia L");
   await capture(P, "signed-in-account");
-  await sheet(P).getByRole("button", { name: "Done" }).click();
+
+  // The name row's Edit opens Settings on Profile; the brand-new account took this computer's
+  // LeetCode username too.
+  await sheet(P)
+    .locator(".kv")
+    .filter({ hasText: "Name" })
+    .getByRole("button", { name: "Edit" })
+    .click();
+  await sheet(P).waitFor({ state: "detached" });
+  await settings(P).getByRole("heading", { name: "Profile" }).waitFor();
+  assert.equal(await settings(P).getByLabel("Display name").inputValue(), "Pia L");
+  await settings(P).getByText(email("pia")).waitFor();
+  await openSettingsOn(P, "LeetCode");
+  await settings(P).getByText("Saved to your account.").waitFor();
+  await leetcodeShows(P, "pia_codes");
+  await pageOf(P).keyboard.press("Escape");
+  await settings(P).waitFor({ state: "detached" });
 
   // Pair, signed in and unpaired: Invite and Join in the slot.
   await nav(P, "Pair");
@@ -448,16 +508,25 @@ test("the active computer: cover, takeover, switch back, and the account's name 
   // Under the cover the laptop kept its open note and the text in it.
   assert.equal(await source.inputValue(), typed);
 
-  // The desk's Profile edits the account: the laptop and Quin see the rename live.
-  await nav(P2, "Profile");
-  assert.equal(await desk.getByLabel("Display name").inputValue(), "Pia L");
-  assert.equal(await desk.getByRole("radio", { name: "Turtle" }).isChecked(), true);
-  await desk.getByLabel("Display name").fill("Pia Lee");
-  await desk.getByRole("button", { name: "Save profile" }).click();
+  // The desk's Settings edit the account: the laptop and Quin see the rename live.
+  await openSettingsOn(P2, "Profile");
+  assert.equal(await settings(P2).getByLabel("Display name").inputValue(), "Pia L");
+  assert.equal(await settings(P2).getByRole("radio", { name: "Turtle" }).isChecked(), true);
+  await settings(P2).getByLabel("Display name").fill("Pia Lee");
+  await settings(P2).getByRole("button", { name: "Save profile" }).click();
   await untilText(ownName(P), "Pia Lee");
   await mainNav(Q).getByRole("button", { name: "Pia Lee's notes" }).waitFor({ timeout: 30_000 });
-  await capture(P2, "profile-editor-signed-in");
+  await capture(P2, "settings-profile-signed-in");
   assert.equal(localIdentity(P2).name, "Somebody", "the desk's own name is left alone");
+
+  // The laptop's LeetCode username is the account's, so the desk shows it; the desk changes it.
+  await openSettingsOn(P2, "LeetCode");
+  await leetcodeShows(P2, "pia_codes");
+  await settings(P2).getByLabel("LeetCode username").fill("pia_lee");
+  await settings(P2).getByRole("button", { name: "Save", exact: true }).click();
+  await untilText(settings(P2).getByTestId("leetcode-line"), "Found pia_lee: 46 solved");
+  await capture(P2, "settings-leetcode-signed-in");
+  await closeSettings(P2);
 
   // Offline, the laptop cannot take over, and says so.
   await proxyP.down();
@@ -477,6 +546,10 @@ test("the active computer: cover, takeover, switch back, and the account's name 
   assert.equal(await coverIn(P2, "inactive"), "prepair is active on Laptop");
   assert.equal(await source.inputValue(), typed);
   await capture(P, "switched-back");
+  // The desk's LeetCode username reached the laptop.
+  await openSettingsOn(P, "LeetCode");
+  await leetcodeShows(P, "pia_lee");
+  await closeSettings(P);
   await capture(P2, "inactive-after-switch-back");
 });
 
@@ -484,7 +557,7 @@ test("a launch while the active computer is gone checks, then takes over; sign-o
   // The laptop dies while active; the desk starts again and probes it for longer than a second.
   await crashApp(P);
   await quit(P2);
-  const desk = await launch(P2, { PREPAIR_SESSION_PROBE_MS: "4000" });
+  await launch(P2, { PREPAIR_SESSION_PROBE_MS: "4000" });
   assert.equal(await coverIn(P2, "checking"), "Checking for prepair on Laptop");
   await capture(P2, "checking");
   await cover(P2).waitFor({ state: "detached", timeout: 30_000 });
@@ -499,7 +572,10 @@ test("a launch while the active computer is gone checks, then takes over; sign-o
   }
   await untilText(ownName(P2), "Somebody");
   await untilText(syncLine(P2), "Sign in");
-  await nav(P2, "Profile");
-  assert.equal(await desk.getByLabel("Display name").inputValue(), "Somebody");
+  await openSettingsOn(P2, "Profile");
+  assert.equal(await settings(P2).getByLabel("Display name").inputValue(), "Somebody");
   await capture(P2, "signed-out-local-name");
+  // Signed out, the desk shows its own LeetCode username, which it never set.
+  await openSettingsOn(P2, "LeetCode");
+  await leetcodeShows(P2, "");
 });

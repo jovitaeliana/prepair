@@ -5,7 +5,8 @@
 // play offline, and built app instances ("players"), each with its own user data and notes
 // folders. A window signs in the way a player does: `browser` replaces shell.openExternal in its
 // main process with a stand-in that asks the emulator to sign in a seeded person (login_hint) and
-// follows the redirect into the app's loopback listener.
+// follows the redirect into the app's loopback listener. LeetCode is the stub of
+// ./leetcode-stub.mts, so no player asks leetcode.com.
 // Call startCloud() in a suite's before() and stopCloud() in its after().
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
@@ -28,6 +29,7 @@ import { join } from "node:path";
 import { createEmulator, type Emulator } from "@workos/emulate";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 import type { LadderSnapshot, NotesSyncStatus, PrepairApi, SessionStatus } from "../src/shared/ipc";
+import { type LeetcodeStub, startLeetcodeStub } from "./leetcode-stub.mts";
 
 declare global {
   interface Window {
@@ -380,6 +382,7 @@ export async function launch(player: Player, env: Record<string, string> = {}): 
       PREPAIR_CONVEX_URL: player.url(),
       PREPAIR_WORKOS_API: workosUrl,
       PREPAIR_WORKOS_CLIENT_ID: CLIENT_ID,
+      ...(leetcode ? { PREPAIR_LEETCODE_URL: leetcode.url } : {}),
       ...env,
     },
   });
@@ -576,9 +579,13 @@ export async function untilCondition(
 }
 
 /** Starts the emulator, then the backend that trusts it. */
+/** The LeetCode stub every player asks, from startCloud() on. */
+export let leetcode: LeetcodeStub | null = null;
+
 export async function startCloud(): Promise<void> {
   await startWorkos();
   await startBackend();
+  leetcode = await startLeetcodeStub();
 }
 
 /** Closes every app, proxy, the backend and the emulator, and removes the scratch folder. */
@@ -587,5 +594,6 @@ export async function stopCloud(): Promise<void> {
   await Promise.all([...proxies].map((p) => p.down().catch(() => undefined)));
   backend?.kill();
   await emulator?.close();
+  await leetcode?.close();
   rmSync(work, { recursive: true, force: true });
 }

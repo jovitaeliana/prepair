@@ -35,8 +35,30 @@ Only when one is missing does it load the content and write the missing files; i
 Every notes IPC call waits for that to finish.
 
 Recall matches need [Claude Code](https://code.claude.com) installed and signed in with a Claude account.
+
+## Settings
+
+The Settings entry at the foot of the left sidebar opens Settings over the app (`components/Settings.tsx`), closed with Esc or its close button.
+It carries a dot while Claude Code is not ready, and then opens on Claude Code.
+It is locked, like the rest of the sidebar, during a recall match.
+It has three sections:
+
+- Profile: name and character (the one editor, see Sync), the account and partner, a way back into setup, and the app and content versions.
+- LeetCode: the player's LeetCode username, saved where name and character are: the account's (`players.leetcode`, live through `players.watchHead` and cached in `account.json`) when signed in, else this computer's own (`leetcode.json`).
+  A username saved during sign-in, before `players.ensure` has made the account row, is applied once it has; this computer's own seeds a brand-new account.
+  On save, main (`src/main/leetcode.ts`) asks LeetCode's public GraphQL endpoint whether the user exists and the page shows one line: their solved counts, no such user, or that LeetCode could not be reached within 8 s.
+  The name is saved whatever LeetCode says.
+  `PREPAIR_LEETCODE_URL` replaces the endpoint; the tests point it at a stub (`e2e/leetcode-stub.mts`).
+- Claude Code: what detection found (state, version, path, the signed-in Claude account), Recheck, what to do when it is not ready, and the profile folder.
+
+The profile folder is the Claude Code configuration folder prepair runs Claude Code with, a setting of this computer kept in `claude-folder.json` in the user data folder.
+Unset, it is Claude Code's own default; a `CLAUDE_CONFIG_DIR` the app itself was started with is ignored.
+Set, it is passed as `CLAUDE_CONFIG_DIR` to every Claude Code prepair starts or probes (detection, the examiner, the judges and the assistant) and never put in the app's own environment.
+The folder is chosen with the native picker; a folder that does not exist is refused, and one deleted later makes detection say so instead of letting Claude Code make a new one.
+A change re-runs detection at once and applies to the next session: the folder travels in the ready status, so a running match keeps its folder through examiner and judge, and a reply or judging in progress finishes on the folder it began with.
+Idle assistant sessions close on a change, and the next question restarts them on the new folder with the conversation so far.
 The AI host test writes transcripts and grades to `artifacts/e2e/<timestamp>/`.
-The app test uses a temporary notes folder and a fresh attempt log, plays an item of every drill kind (free-text parts go to the real judge), checks the sidebar notes and assistant, and writes a screenshot of each distinct screen and state, the match transcript and the assistant transcript to `artifacts/e2e-app/<timestamp>/`.
+The app test uses a temporary notes folder and a fresh attempt log, plays an item of every drill kind (free-text parts go to the real judge), checks the sidebar notes and assistant, drives Settings (the LeetCode check against a stub, and the Claude Code profile folder switched to a temporary folder and back), and writes a screenshot of each distinct screen and state, the match transcript and the assistant transcript to `artifacts/e2e-app/<timestamp>/`.
 It runs under Node's test runner because Playwright's Electron launch hangs under Bun.
 The pair and account tests share `e2e/cloud.mts`, which starts the open-source Convex backend binary on free ports with a temporary database (downloading it into the Convex CLI's cache the first time), pushes `convex/` to it, runs app instances with separate user data folders, and deletes the backend when done.
 It runs the WorkOS emulator (`@workos/emulate`) in its own process, with every player it signs in seeded, and sets the backend's `WORKOS_API_URL` to it.
@@ -162,7 +184,7 @@ Sync states: `signed-out` (solo), `signing-in`, `offline`, `syncing` and `synced
 The name and character are the account's, not the computer's.
 While signed out, this computer's own name and character live in `identity.json` (sent to the renderer as `local` in the ladder data) and seed a new account on first sign-in; first-run setup saves them there.
 Once signed in, `players.name` and `players.character` on Convex are the truth across every computer (kept live through `players.watchHead` and cached in `accounts/<key>/account.json`, sent as `account`), and `updateAccount` writes to the server.
-The renderer shows `account` when signed in and `local` otherwise, and Profile is the one editor: it calls `updateAccount`, which main applies to whichever is current, so a second computer signing in shows the account's name and never renames it.
+The renderer shows `account` when signed in and `local` otherwise, and Settings is the one editor: it calls `updateAccount`, which main applies to whichever is current, so a second computer signing in shows the account's name and never renames it.
 Signing out shows this computer's own name again.
 The renderer keeps only whether setup is done in `localStorage`; a name and character an earlier version kept there move to `identity.json` once, while signed out.
 `openSync` also returns a `SyncSession` for multi-device sync: the authenticated client, the signed-in player with a listener for sign-out and account switches, the shared `watchHead` cursor and connection listeners, a random per-install id and OS host name (`device.json`) and the account's folder.
@@ -196,8 +218,8 @@ On a shared machine, the first account that signs in claims the machine's notes 
 Paired partners read each other's synced notes on demand (`notes.partnerLatest` while the Pair screen is open, plus `listPartnerNotes` and `readPartnerNote`) and cannot write them.
 `notesChanged` carries `{ paths, treeChanged }` so only the affected open note tab reloads and the sidebar tree refreshes only when files or word counts change.
 
-Convex (`convex/`): `players` (the WorkOS identity's `tokenIdentifier`, name and character), `playerStandings` (partner-visible ranks, mastery count and 15-minute `recentRr` buckets), `playerState` (private fold state and `lastSeq`), `solvedItems` (O(1) solved item keys), `syncHeads` (per-player sync cursor for attempts and notes), `playerSessions` (active computer, liveness probe and handoff state), `noteMeta` (small indexed note metadata and soft-delete tombstones), `noteBodies` (unindexed note text), `groups`, `memberships`, `invites`, `attempts` and `activity`.
-Public functions: `players.ensure`, `players.update`, `players.watchHead`, `sessions.watch`, `sessions.enter`, `sessions.ackProbe`, `sessions.claimAfterProbe`, `sessions.requestTakeover`, `sessions.releaseHandoff`, `sessions.completeTakeover`, `sessions.release`, `pairs.createInvite`, `pairs.join`, `pairs.view`, `attempts.submit`, `attempts.mine`, `notes.upsertBatch`, `notes.changes`, `notes.getBodies`, `notes.partnerLatest`, `notes.partnerList`, `notes.partnerRead`; `attempts.recompute` (with its scheduled `recomputeStep`) is internal and replays a player's log in bounded batches.
+Convex (`convex/`): `players` (the WorkOS identity's `tokenIdentifier`, name, character and LeetCode username), `playerStandings` (partner-visible ranks, mastery count and 15-minute `recentRr` buckets), `playerState` (private fold state and `lastSeq`), `solvedItems` (O(1) solved item keys), `syncHeads` (per-player sync cursor for attempts and notes), `playerSessions` (active computer, liveness probe and handoff state), `noteMeta` (small indexed note metadata and soft-delete tombstones), `noteBodies` (unindexed note text), `groups`, `memberships`, `invites`, `attempts` and `activity`.
+Public functions: `players.ensure`, `players.update`, `players.setLeetcode`, `players.watchHead`, `sessions.watch`, `sessions.enter`, `sessions.ackProbe`, `sessions.claimAfterProbe`, `sessions.requestTakeover`, `sessions.releaseHandoff`, `sessions.completeTakeover`, `sessions.release`, `pairs.createInvite`, `pairs.join`, `pairs.view`, `attempts.submit`, `attempts.mine`, `notes.upsertBatch`, `notes.changes`, `notes.getBodies`, `notes.partnerLatest`, `notes.partnerList`, `notes.partnerRead`; `attempts.recompute` (with its scheduled `recomputeStep`) is internal and replays a player's log in bounded batches.
 `pairs.view` takes no time cutoff, reads only the partner's standing and recent feed, and does not re-run on the caller's own devices or on attempts that change nothing visible.
 Functions learn who is calling only from the WorkOS token: `requirePlayer` in `convex/model.ts` looks the caller up by `tokenIdentifier` (`getPlayer` when signed out is allowed).
 `convex/auth.config.ts` accepts tokens whose issuer is `WORKOS_API_URL/user_management/WORKOS_CLIENT_ID`, both deployment env values declared in `convex/convex.config.ts`.
@@ -295,7 +317,7 @@ To deploy on Railway, once:
 
 ## Layout
 
-- `src/main`: Electron main process. `notes.ts` owns the notes folder; `notes-sync.ts` syncs notes and reads partner notes; `ladder.ts` the ladder log; `auth.ts` the WorkOS sign-in and session; `sync.ts` the signed-in account, upload and pair; `updates.ts` and `update-install.sh` the updater.
+- `src/main`: Electron main process. `notes.ts` owns the notes folder; `notes-sync.ts` syncs notes and reads partner notes; `ladder.ts` the ladder log; `auth.ts` the WorkOS sign-in and session; `sync.ts` the signed-in account, upload and pair; `ai.ts` Claude Code and its profile folder (`claude-folder.ts`); `leetcode.ts` the LeetCode check; `updates.ts` and `update-install.sh` the updater.
 - `src/preload`: exposes the typed `window.prepair` bridge.
 - `src/shared/ipc.ts`: the IPC contract shared by main, preload and renderer.
 - `src/renderer`: React UI. Screens read view models (`src/shared/view-models.ts`) from `src/renderer/src/data`, which combines the page content main serves, the attempt log, the ladder snapshot, and sample data for what is not built yet.
