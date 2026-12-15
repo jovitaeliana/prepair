@@ -997,8 +997,8 @@ test("subconcept rows open in a split view: lesson, step-through, drill, problem
   await drill().getByRole("button", { name: "Submit" }).waitFor();
   await capture("subconcept-drill");
   // A lesson link in the strip opens the lesson.
-  await readFirst.getByRole("button").first().click();
-  assert.match((await page.locator(".imeta").textContent()) ?? "", /^Learn,/);
+  await readFirst.locator(".rfbody").getByRole("button").first().click();
+  await page.locator(".imeta", { hasText: /^Learn,/ }).waitFor();
   await page.getByRole("button", { name: "Previous page" }).click();
 
   // No drill page shows a recorded answer, an explanation or a reference solution.
