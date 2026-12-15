@@ -1,4 +1,6 @@
-import { app, BrowserWindow } from "electron";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { app, BrowserWindow, dialog } from "electron";
 import { createAiHost } from "../ai-host";
 import { assistantPhase } from "../ai-host/phase";
 import type {
@@ -9,7 +11,13 @@ import type {
   ReadyClaude,
 } from "../ai-host/types";
 import { subconceptContent } from "../shared/content";
-import type { EventChannel, IpcHandlers, PrepairEvents } from "../shared/ipc";
+import type { ClaudeFolder, EventChannel, IpcHandlers, PrepairEvents } from "../shared/ipc";
+import {
+  DEFAULT_CLAUDE_FOLDER,
+  isFolder,
+  readClaudeFolder,
+  saveClaudeFolder,
+} from "./claude-folder";
 import type { Ladder } from "./ladder";
 import type { NotesBundle } from "./notes";
 
@@ -22,6 +30,9 @@ type AiHandlers = Pick<
   | "startAssistant"
   | "askAssistant"
   | "closeAssistant"
+  | "getClaudeFolder"
+  | "chooseClaudeFolder"
+  | "resetClaudeFolder"
 >;
 
 /** Shared Claude status cache and judge runner used by both AI and drill handlers. */
@@ -57,6 +68,12 @@ function broadcast<E extends EventChannel>(channel: E, payload: PrepairEvents[E]
  * and starting a match ends every assistant session. The examiner gets the player's note for
  * the subconcept from the bundle; the assistant reads the bundle through read-only tools. A
  * graded match goes into the ladder log.
+ *
+ * Every Claude Code it starts or probes runs in the player's chosen configuration folder (see
+ * claude-folder.ts). A change applies to the next session: the folder travels in the ready
+ * status, so a running match keeps its folder through examiner and judge, and a reply or a
+ * judging in progress finishes on the folder it began with. Idle assistant sessions close, and
+ * the renderer restarts them on the new folder with the conversation so far.
  */
 export function aiHandlers(
   notes: NotesBundle,
@@ -64,16 +81,19 @@ export function aiHandlers(
   assertCanWrite?: () => void,
 ): { handlers: AiHandlers; claude: MainClaude } {
   const host = createAiHost();
+  let configDir = readClaudeFolder();
   let cachedReady: { status: ReadyClaude; at: number } | null = null;
   let inflightDetect: Promise<ClaudeStatus> | null = null;
 
   function recordStatus(status: ClaudeStatus): ClaudeStatus {
-    cachedReady = status.state === "ready" ? { status, at: Date.now() } : null;
+    // A check that started before the folder changed is not cached.
+    const current = status.state === "ready" && status.configDir === configDir;
+    cachedReady = current ? { status, at: Date.now() } : null;
     return status;
   }
 
   // Start checking Claude Code at app launch so Setup and the sidebar rarely wait on it.
-  let initialDetect: Promise<ClaudeStatus> | null = host.detect().then(recordStatus);
+  let initialDetect: Promise<ClaudeStatus> | null = host.detect(configDir).then(recordStatus);
   const matches = new Map<string, MatchSession>();
   const assistants = new Map<string, TrackedAssistant>();
 
@@ -83,11 +103,13 @@ export function aiHandlers(
       initialDetect = null;
       return pending;
     }
+    // A chosen folder deleted since the last check is not used from the cache.
+    if (cachedReady && configDir && !existsSync(configDir)) cachedReady = null;
     if (!force && cachedReady && Date.now() - cachedReady.at < READY_CACHE_MS) {
       return Promise.resolve(cachedReady.status);
     }
     if (inflightDetect) return inflightDetect;
-    const run = host.detect().then(recordStatus);
+    const run = host.detect(configDir).then(recordStatus);
     inflightDetect = run;
     void run.finally(() => {
       if (inflightDetect === run) inflightDetect = null;
@@ -150,6 +172,24 @@ export function aiHandlers(
       entry.session.close();
     }
     assistants.clear();
+  }
+
+  /** Uses another Claude Code folder from the next session on, and forgets the last check. */
+  async function setFolder(next: string | null): Promise<ClaudeFolder> {
+    if (next !== null && !(await isFolder(next))) {
+      throw new Error("not-found: That folder does not exist");
+    }
+    await saveClaudeFolder(next);
+    configDir = next;
+    cachedReady = null;
+    initialDetect = null;
+    inflightDetect = null;
+    for (const [id, entry] of assistants) if (!entry.busy) closeAssistantEntry(id);
+    return folder();
+  }
+
+  function folder(): ClaudeFolder {
+    return { configDir, defaultDir: DEFAULT_CLAUDE_FOLDER };
   }
 
   function closeMatches(): void {
@@ -286,6 +326,22 @@ export function aiHandlers(
       closeAssistant(sessionId) {
         closeAssistantEntry(sessionId);
       },
+      getClaudeFolder: folder,
+      async chooseClaudeFolder() {
+        const options: Electron.OpenDialogOptions = {
+          title: "Claude Code profile folder",
+          defaultPath: configDir ?? DEFAULT_CLAUDE_FOLDER,
+          properties: ["openDirectory", "showHiddenFiles"],
+        };
+        const window = BrowserWindow.getFocusedWindow();
+        const picked = await (window
+          ? dialog.showOpenDialog(window, options)
+          : dialog.showOpenDialog(options));
+        const path = picked.filePaths[0];
+        if (picked.canceled || !path) return folder();
+        return setFolder(resolve(path));
+      },
+      resetClaudeFolder: () => setFolder(null),
     },
   };
 }

@@ -112,7 +112,7 @@ export function startAssistant(claude: ReadyClaude, input: AssistantInput): Assi
         includePartialMessages: true,
         verbatimPrompts: true,
         cwd: sessionCwd(),
-        env: claudeEnv(),
+        env: claudeEnv(claude.configDir),
         abortController,
       },
     });

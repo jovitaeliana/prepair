@@ -69,7 +69,7 @@ export async function judgeMatch(
       verbatimPrompts: true,
       outputFormat: { type: "json_schema", schema },
       cwd: sessionCwd(),
-      env: claudeEnv(),
+      env: claudeEnv(claude.configDir),
       abortController,
     },
   });

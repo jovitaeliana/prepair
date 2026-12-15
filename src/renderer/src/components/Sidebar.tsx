@@ -7,6 +7,7 @@ import { useClaudeStatus } from "../claude";
 import { useAccountState, useNotesSyncStatus, useShell, useSyncStatus } from "../data";
 import { rankLabel } from "../rank";
 import type { Navigate, Route, SidebarScreen } from "../routes";
+import { openSettings } from "../settings";
 import { openPartnerNotes, pageKey } from "../sidebar";
 import { claudeStatusText } from "./Claude";
 import { Icon } from "./Icon";
@@ -16,7 +17,6 @@ const ENTRIES: { screen: SidebarScreen; label: string }[] = [
   { screen: "today", label: "Today" },
   { screen: "ladder", label: "Ladder" },
   { screen: "pair", label: "Pair" },
-  { screen: "profile", label: "Profile" },
 ];
 
 /**
@@ -135,7 +135,8 @@ export function Sidebar({
   const line = syncLine(useSyncStatus(), useNotesSyncStatus());
   const context = useAssistantContext(route);
   const claude = useClaudeStatus();
-  const dot = claude === null ? "dot" : claude.state === "ready" ? "dot ready" : "dot problem";
+  // Settings carries a dot while Claude Code is not ready, and then opens on its section.
+  const problem = claude !== null && claude.state !== "ready";
   const status = claudeStatusText(claude);
   return (
     <nav className={collapsed ? "side rail" : "side"} aria-label="Main">
@@ -200,10 +201,30 @@ export function Sidebar({
             onClick={() => openAccountSheet("invite")}
           />
         )}
-        <div className="status" title={status}>
-          <span className={dot} />
-          {collapsed ? <span className="hidden">{status}</span> : status}
-        </div>
+        <button
+          type="button"
+          className="nav-item settings-entry"
+          aria-label={collapsed ? "Settings" : undefined}
+          title={
+            locked
+              ? "Locked during the recall match"
+              : problem
+                ? status
+                : collapsed
+                  ? "Settings"
+                  : undefined
+          }
+          disabled={locked}
+          onClick={() => openSettings(problem ? "claude" : "profile")}
+        >
+          <Icon name="settings" />
+          {!collapsed && "Settings"}
+          {problem && (
+            <span className="dot problem" data-testid="settings-problem">
+              <span className="hidden">{status}</span>
+            </span>
+          )}
+        </button>
       </div>
     </nav>
   );

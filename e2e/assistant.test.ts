@@ -65,7 +65,7 @@ describe("assistant session through the local claude", () => {
   const events: AssistantEvent[] = [];
 
   beforeAll(async () => {
-    const status = await host.detect();
+    const status = await host.detect(null);
     if (status.state !== "ready") throw new Error(`claude is not ready: ${JSON.stringify(status)}`);
     claude = status;
     const session = host.startAssistant(claude, {

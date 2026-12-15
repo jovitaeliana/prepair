@@ -335,6 +335,11 @@ export function useAccountState(): {
   return { account, local, pair };
 }
 
+/** The LeetCode username: the account's when signed in, else this computer's. Null when unset. */
+export function useLeetcode(): string | null {
+  return useSelect((s) => s.ladder?.leetcode ?? null);
+}
+
 /** Notes sync status, oversized-note warnings and conflict copy list. */
 export function useNotesSyncStatus(): NotesSyncStatus | null {
   const status = useSelect((s) => s.notesSync);

@@ -43,6 +43,7 @@ const NOT_READY = {
   logged_out: "Claude Code is signed out",
   outdated: "Claude Code is out of date",
   error: "Claude Code is not responding",
+  folder_missing: "The Claude Code profile folder is missing",
 } as const;
 
 /** The attempt log: one JSON line per submitted attempt. */

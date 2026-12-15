@@ -51,6 +51,11 @@ const api = {
   joinPair: (code) => invoke("joinPair", code),
   getSessionStatus: () => invoke("getSessionStatus"),
   takeOverSession: () => invoke("takeOverSession"),
+  // Settings (src/main/sync.ts and src/main/ai.ts).
+  setLeetcode: (username) => invoke("setLeetcode", username),
+  getClaudeFolder: () => invoke("getClaudeFolder"),
+  chooseClaudeFolder: () => invoke("chooseClaudeFolder"),
+  resetClaudeFolder: () => invoke("resetClaudeFolder"),
   saveNoteNow(path, content) {
     ipcRenderer.sendSync(SAVE_NOTE_NOW, path, content);
   },

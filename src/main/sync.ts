@@ -22,9 +22,11 @@ import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import type { IpcHandlers, LadderData, LadderSnapshot, SyncStatus } from "../shared/ipc";
 import { type Attempt, loadRanks, playerStanding, rrSinceBuckets } from "../shared/ladder";
+import { LEETCODE_USERNAME } from "../shared/leetcode";
 import type { CharacterId, PlayerIdentity } from "../shared/view-models";
 import { type Auth, type AuthUser, openAuth, SignInError, workosConfig } from "./auth";
 import { type Ladder, ladderPath, readLog } from "./ladder";
+import { checkLeetcode } from "./leetcode";
 
 type SyncHandlers = Pick<
   IpcHandlers,
@@ -36,6 +38,7 @@ type SyncHandlers = Pick<
   | "updateAccount"
   | "createInvite"
   | "joinPair"
+  | "setLeetcode"
 >;
 
 type PairView = FunctionReturnType<typeof api.pairs.view>;
@@ -114,6 +117,10 @@ const IdentitySchema = z.object({
   character: CharacterSchema,
 });
 
+/** accounts/<key>/account.json: the account's identity and LeetCode username, as last seen. */
+const AccountCacheSchema = IdentitySchema.extend({ leetcode: z.string().nullable().catch(null) });
+/** leetcode.json: this computer's own LeetCode username, used while signed out. */
+const LocalLeetcodeSchema = z.object({ username: z.string().nullable() });
 /** sync.json in an account folder: highest server `seq` written to ladder-attempts.jsonl. */
 const CursorSchema = z.object({ lastSeq: z.number().int().min(0) });
 /** device.json: this install's random id and display name. */
@@ -225,6 +232,15 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
   let accountIdentity: PlayerIdentity | null = null;
   /** Identity change requested while signed in before players.ensure finished (applied on create). */
   let pendingIdentity: PlayerIdentity | null = null;
+  /** This computer's own LeetCode username (userData/leetcode.json); seeds a brand-new account. */
+  let localLeetcode: string | null = null;
+  /** The account's LeetCode username, live through watchHead and cached in account.json. */
+  let accountLeetcode: string | null = null;
+  /**
+   * A username saved while signed in before players.ensure finished, applied once it has.
+   * Undefined when none is waiting; null when the save cleared it.
+   */
+  let pendingLeetcode: string | null | undefined;
   let beforeSignOut: (() => Promise<void>) | null = null;
   let writeGuard: (() => void | Promise<void>) | null = null;
   let localLastSeq = 0;
@@ -251,6 +267,17 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
 
   const identityPath = join(userData, "identity.json");
   localIdentity = await readJson(identityPath, IdentitySchema);
+  const leetcodePath = join(userData, "leetcode.json");
+  localLeetcode = (await readJson(leetcodePath, LocalLeetcodeSchema))?.username ?? null;
+
+  /** Caches the account's identity and username in its folder, for the next start offline. */
+  function cacheAccount(dir: string): void {
+    if (!accountIdentity) return;
+    void writeJson(join(dir, "account.json"), {
+      ...accountIdentity,
+      leetcode: accountLeetcode,
+    }).catch(() => undefined);
+  }
 
   async function buildState(): Promise<{ data: LadderData; sync: SyncStatus }> {
     const [mine, pending] = await Promise.all([ladder.mine(), ladder.pendingCount()]);
@@ -280,6 +307,7 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
       },
       local: localIdentity,
       pair: active ? pairOf(view) : null,
+      leetcode: active ? accountLeetcode : localLeetcode,
     };
     return { data, sync };
   }
@@ -528,7 +556,21 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
         finalIdentity = queued;
       }
       accountIdentity = finalIdentity;
-      void writeJson(join(account.dir, "account.json"), accountIdentity).catch(() => undefined);
+      // A username saved during sign-in applies to any account; this computer's own seeds only a
+      // brand-new one.
+      const leetcode =
+        pendingLeetcode !== undefined
+          ? pendingLeetcode
+          : me.created && localLeetcode
+            ? localLeetcode
+            : undefined;
+      pendingLeetcode = undefined;
+      if (leetcode !== undefined) {
+        await c.mutation(api.players.setLeetcode, { username: leetcode });
+        if (epoch !== sessionEpoch || active !== account || client !== c) return;
+        accountLeetcode = leetcode;
+      }
+      cacheAccount(account.dir);
       lastError = null;
       needPull = true;
       setPlayer({ playerId: me.playerId, accountKey: account.key, user: account.user });
@@ -565,11 +607,15 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
       (head) => {
         if (epoch !== sessionEpoch || !head) return;
         latestHead = head;
-        if (accountIdentity?.name !== head.name || accountIdentity?.character !== head.character) {
+        if (
+          accountIdentity?.name !== head.name ||
+          accountIdentity?.character !== head.character ||
+          accountLeetcode !== head.leetcode
+        ) {
           accountIdentity = { name: head.name, character: head.character };
+          accountLeetcode = head.leetcode;
           const dir = active?.dir;
-          if (dir)
-            void writeJson(join(dir, "account.json"), accountIdentity).catch(() => undefined);
+          if (dir) cacheAccount(dir);
           changed();
         }
         for (const listener of headListeners) listener(head);
@@ -636,8 +682,11 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
     const epoch = sessionEpoch;
     const dir = join(userData, "accounts", key);
     active = { key, dir, user };
-    accountIdentity = await readJson(join(dir, "account.json"), IdentitySchema);
+    const cached = await readJson(join(dir, "account.json"), AccountCacheSchema);
+    accountIdentity = cached && { name: cached.name, character: cached.character };
+    accountLeetcode = cached?.leetcode ?? null;
     pendingIdentity = null;
+    pendingLeetcode = undefined;
     localLastSeq = (await readJson(join(dir, "sync.json"), CursorSchema))?.lastSeq ?? 0;
     serverHeadSeq = localLastSeq;
     latestHead = null;
@@ -663,6 +712,8 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
     active = null;
     accountIdentity = null;
     pendingIdentity = null;
+    accountLeetcode = null;
+    pendingLeetcode = undefined;
     unsubscribeView?.();
     unsubscribeView = null;
     unsubscribeHead?.();
@@ -815,11 +866,37 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
         try {
           await (await oneShot()).mutation(api.players.update, parsed);
           accountIdentity = parsed;
-          await writeJson(join(active.dir, "account.json"), parsed);
+          cacheAccount(active.dir);
           changed();
         } catch (error) {
           throw serverError(error);
         }
+      },
+
+      async setLeetcode(raw) {
+        const username = z.string().parse(raw).trim() || null;
+        if (username && !LEETCODE_USERNAME.test(username)) {
+          throw new Error("bad-input: Not a LeetCode username");
+        }
+        if (!active) {
+          localLeetcode = username;
+          await writeJson(leetcodePath, { username });
+        } else if (!player) {
+          // As with updateAccount: held until players.ensure has made the account row.
+          pendingLeetcode = username;
+          accountLeetcode = username;
+        } else {
+          await writeGuard?.();
+          try {
+            await (await oneShot()).mutation(api.players.setLeetcode, { username });
+          } catch (error) {
+            throw serverError(error);
+          }
+          accountLeetcode = username;
+          cacheAccount(active.dir);
+        }
+        changed();
+        return username ? checkLeetcode(username) : null;
       },
 
       async createInvite() {

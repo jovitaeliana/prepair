@@ -16,6 +16,7 @@ import { clearThreads } from "./assistant";
 import { recheckClaude } from "./claude";
 import { AccountSheet } from "./components/AccountSheet";
 import { SessionCover } from "./components/SessionCover";
+import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { SidePanel } from "./components/SidePanel";
 import { recallOutcome, sessionBlocked, sessionBlocks, useSessionStatus } from "./data";
@@ -33,7 +34,6 @@ const Ladder = lazy(() => import("./screens/Ladder").then((m) => ({ default: m.L
 const MatchView = lazy(() => import("./screens/Match").then((m) => ({ default: m.MatchView })));
 const MatchResult = lazy(() => import("./screens/Match").then((m) => ({ default: m.MatchResult })));
 const Pair = lazy(() => import("./screens/Pair").then((m) => ({ default: m.Pair })));
-const Profile = lazy(() => import("./screens/Profile").then((m) => ({ default: m.Profile })));
 const Subconcept = lazy(() =>
   import("./screens/Subconcept").then((m) => ({ default: m.Subconcept })),
 );
@@ -179,7 +179,7 @@ export function App() {
     [go, replace, back, forward, history, startMatch],
   );
 
-  // Setup shows on first launch, and again when the player asks for it from Profile.
+  // Setup shows on first launch, and again when the player asks for it from Settings.
   const shown: Route = profile?.setupComplete ? route : { screen: "setup" };
   const entry = sidebarEntry(shown);
   const layout = !entry ? "app focus" : ["app", railed && "rail"].filter(Boolean).join(" ");
@@ -220,6 +220,7 @@ export function App() {
       {entry && !running && (
         <div inert={covered}>
           <AccountSheet route={shown} />
+          <Settings />
         </div>
       )}
       <SessionCover />
@@ -235,8 +236,6 @@ function Screen({ route, result }: { route: Route; result: MatchResultView | nul
       return <Ladder track={route.track ?? "dsa"} />;
     case "pair":
       return <Pair />;
-    case "profile":
-      return <Profile />;
     case "subconcept":
       return <Subconcept key={route.id} id={route.id} item={route.item} />;
     case "result":

@@ -86,7 +86,7 @@ export function startMatch(claude: ReadyClaude, input: MatchInput): MatchSession
         // Player text is sent as typed: no @file expansion, no slash commands.
         verbatimPrompts: true,
         cwd: sessionCwd(),
-        env: claudeEnv(),
+        env: claudeEnv(claude.configDir),
         abortController,
       },
     });

@@ -38,7 +38,7 @@ export function competentPlayer(claude: ReadyClaude): Player {
         persistSession: false,
         verbatimPrompts: true,
         cwd: sessionCwd(),
-        env: claudeEnv(),
+        env: claudeEnv(null),
       },
     });
     for await (const message of session) {
