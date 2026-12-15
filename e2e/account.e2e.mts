@@ -101,7 +101,7 @@ const Q: Player = {
 };
 
 const HASH_NOTE = "dsa/arrays/hash-tracking.md";
-const CONFLICT_NOTE = "dsa/arrays/hash-tracking.conflict-2026-12-14-3f9a2c.md";
+const CONFLICT_NOTE = "dsa/arrays/hash-tracking.conflict-2026-12-14-desk-pc.md";
 const BIG_NOTE = "dsa/arrays/hash-tracking-trace-log.md";
 
 let shot = 0;

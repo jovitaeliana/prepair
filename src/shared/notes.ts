@@ -30,6 +30,34 @@ export interface NoteTree {
   children: NoteEntry[];
 }
 
+const CONFLICT_COPY = /\.conflict-\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md$/i;
+
+/** True for a conflict copy: the draft kept beside a note when two computers edited it apart. */
+export function isConflictCopy(path: string): boolean {
+  return CONFLICT_COPY.test(path);
+}
+
+/** The note a conflict copy was made beside. */
+export function originalOf(path: string): string {
+  return path.replace(CONFLICT_COPY, ".md");
+}
+
+/**
+ * The file name of a conflict copy of `<stem>.md`, e.g.
+ * "two-sum.conflict-2026-12-15-ivy-macbook-pro.md". `day` is YYYY-MM-DD, `computer` the name of
+ * the computer the draft was written on, and `n` above 1 tells apart that computer's copies of
+ * one note from the same day.
+ */
+export function conflictCopyName(stem: string, day: string, computer: string, n: number): string {
+  const label =
+    computer
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .slice(0, 32)
+      .replace(/^-|-$/g, "") || "computer";
+  return `${stem}.conflict-${day}-${label}${n > 1 ? `-${n}` : ""}.md`;
+}
+
 const FRONTMATTER = /^---\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/;
 
 /**

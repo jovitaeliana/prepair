@@ -21,6 +21,8 @@ import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import type { IpcHandlers, NotesSyncStatus, OversizedNote, PartnerLatestNote } from "../shared/ipc";
 import {
+  conflictCopyName,
+  isConflictCopy,
   MAX_NOTE_BYTES,
   type NoteEntry,
   type NoteTree,
@@ -58,8 +60,6 @@ const MAX_MULTI_BATCH_BYTES = 256 * 1024;
 const GET_BODIES_BATCH = 25;
 const RETRY_BASE_MS = 2_000;
 const RETRY_MAX_MS = 30_000;
-
-const CONFLICT_RE = /\.conflict-\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-\d+)?\.md$/i;
 
 const TrackedNoteSchema = z.object({
   rev: z.number().int().min(0),
@@ -230,11 +230,6 @@ export function openNotesSync(bundle: NotesBundle, session: SyncSession): NotesS
   const ownerFile = join(userData, "notes-owner.json");
   const debounceMs = envMs("PREPAIR_NOTES_DEBOUNCE_MS", DEFAULT_DEBOUNCE_MS);
   const maxWaitMs = envMs("PREPAIR_NOTES_MAX_WAIT_MS", DEFAULT_MAX_WAIT_MS);
-  const deviceShort =
-    session.deviceId
-      .replace(/[^a-zA-Z0-9]/g, "")
-      .slice(0, 6)
-      .toLowerCase() || "device";
 
   let sessionEpoch = 0;
   let syncingEpoch: number | null = null;
@@ -275,10 +270,10 @@ export function openNotesSync(bundle: NotesBundle, session: SyncSession): NotesS
   function conflictPaths(): string[] {
     const found = new Set<string>();
     for (const [path, tracked] of Object.entries(state.files)) {
-      if (!tracked.deleted && CONFLICT_RE.test(path)) found.add(path);
+      if (!tracked.deleted && isConflictCopy(path)) found.add(path);
     }
     for (const path of dirty.keys()) {
-      if (CONFLICT_RE.test(path)) found.add(path);
+      if (isConflictCopy(path)) found.add(path);
     }
     return [...found].sort();
   }
@@ -375,8 +370,7 @@ export function openNotesSync(bundle: NotesBundle, session: SyncSession): NotesS
     const stem = posix.basename(relPath).replace(/\.md$/i, "");
     const stamp = dateStamp();
     for (let n = 1; ; n++) {
-      const suffix = n === 1 ? "" : `-${n}`;
-      const name = `${stem}.conflict-${stamp}-${deviceShort}${suffix}.md`;
+      const name = conflictCopyName(stem, stamp, session.deviceName, n);
       const candidate = dir === "." ? name : `${dir}/${name}`;
       if ((await bundle.statNote(candidate)) === null) return candidate;
     }

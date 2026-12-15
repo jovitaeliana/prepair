@@ -1588,7 +1588,10 @@ test("offline note conflict creates a synced conflict copy, and idempotent retry
   const status2 = await notesSyncStatus(M2);
   assert.equal(status1.state, "synced");
   assert.equal(status2.state, "synced");
-  const conflictPath = status2.conflicts.find((p) => p.startsWith("custom/shared.conflict-"));
+  // The copy is named after the computer the losing draft was written on (M2).
+  const conflictPath = status2.conflicts.find((p) =>
+    /^custom\/shared\.conflict-\d{4}-\d{2}-\d{2}-ivy-macbook-pro\.md$/.test(p),
+  );
   assert.ok(conflictPath, `conflict copy listed in status: ${JSON.stringify(status2.conflicts)}`);
   assert.ok(status1.conflicts.includes(conflictPath), "conflict copy synced to M1 too");
   assert.equal(readFileSync(join(notesFolderOf(M1), shared), "utf8"), m1Edit);

@@ -189,7 +189,7 @@ All sync bookkeeping stays outside the notes folder, in `accounts/<key>/notes-sy
 Untouched generated starter notes are never uploaded, and deleting a synced curriculum note resets it to the blank starter on other devices.
 The active computer uploads edited notes after a 4-second quiet debounce (capped at 30 seconds while typing, and flushed on blur, handoff and quit) in batches of up to 20 notes through `notes.upsertBatch`.
 Other online computers follow live through `players.watchHead`, pulling metadata deltas from `notes.changes` by commit timestamp and fetching only changed bodies from `notes.getBodies`.
-Offline divergence uses optimistic `expectedRev` checks: the server copy keeps the canonical path and the local draft is saved beside it as `<name>.conflict-YYYY-MM-DD-<device>.md` and synced to every device.
+Offline divergence uses optimistic `expectedRev` checks: the server copy keeps the canonical path and the local draft is saved beside it as `<name>.conflict-YYYY-MM-DD-<computer-name>.md`, named after the computer the draft was written on, and synced to every device.
 Idempotent retries match on content hash and deleted state before checking `expectedRev`, so a dropped response never creates a false conflict.
 Synced notes are capped at 512 KiB; larger files stay intact locally and are listed in `getNotesSyncStatus()` (`notesSyncStatusChanged`).
 On a shared machine, the first account that signs in claims the machine's notes folder (`notes-owner.json`) and uploads its solo non-starter notes after pulling; any other account signing in on the same folder pauses notes sync (`state: "paused"`, `reason: "different-account"`) so nothing crosses accounts and no files are deleted.

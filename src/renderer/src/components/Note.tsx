@@ -12,12 +12,14 @@ import {
   useState,
 } from "react";
 import {
+  isConflictCopy,
   type NoteEntry,
   type NoteTree,
+  originalOf,
   parseProperties,
   splitFrontmatter,
 } from "../../../shared/notes";
-import { isConflictCopy, kb, originalOf, oversizedOf } from "../account";
+import { kb, oversizedOf } from "../account";
 import { useNotesSyncStatus } from "../data";
 import {
   baseName,

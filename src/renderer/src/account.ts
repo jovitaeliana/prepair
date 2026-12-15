@@ -72,18 +72,6 @@ export function pairError(error: unknown): string {
   return (code && PAIR_ERRORS[code]) ?? "That did not work. Try again.";
 }
 
-const CONFLICT = /\.conflict-\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-\d+)?\.md$/i;
-
-/** True for a conflict copy: the draft kept beside a note when two computers edited it apart. */
-export function isConflictCopy(path: string): boolean {
-  return CONFLICT.test(path);
-}
-
-/** The note a conflict copy was made beside. */
-export function originalOf(path: string): string {
-  return path.replace(CONFLICT, ".md");
-}
-
 /** "640 KB". */
 export function kb(bytes: number): string {
   return `${Math.round(bytes / 1024)} KB`;
