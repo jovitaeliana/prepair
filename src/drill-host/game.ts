@@ -119,7 +119,13 @@ export function planGame(
 ): Plan {
   const rules = GAMES[kind];
   const level = TIERS.indexOf(tier);
-  const all = candidates(subconcepts.filter((s) => s.track === track));
+  const all = candidates(
+    subconcepts.filter(
+      (s) =>
+        s.track === track &&
+        (kind === "placement" ? s.tier === tier : TIERS.indexOf(s.tier) <= level),
+    ),
+  );
   const inTier = all.filter((c) => c.subconcept.tier === tier);
   const below =
     kind === "placement" ? [] : all.filter((c) => TIERS.indexOf(c.subconcept.tier) < level);

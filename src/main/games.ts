@@ -50,9 +50,10 @@ import {
   REVIEW_FAIL_RR,
   REVIEW_INTERVALS_DAYS,
   systemDesignOpen,
+  TIERS,
   TRACKS,
 } from "../shared/ladder";
-import type { DueItem, Track } from "../shared/view-models";
+import type { DueItem, Tier, Track } from "../shared/view-models";
 import type { MainClaude } from "./ai";
 import { daysBetween, nextDay, now } from "./clock";
 import type { DueState, Ladder } from "./ladder";
@@ -141,7 +142,6 @@ interface DueWork {
 
 export function openGames(deps: GamesDeps): Games {
   const { ladder, engine, claude } = deps;
-  const contentByTrack = new Map<Track, Promise<Subconcept[]>>();
   const finishing = new Map<string, Promise<GameResult>>();
   const results = new Map<string, GameResult>();
   let lastResult: GameResult | null = null;
@@ -149,19 +149,15 @@ export function openGames(deps: GamesDeps): Games {
   let openId: string | null = null;
   let timer: NodeJS.Timeout | null = null;
 
-  /** Every subconcept of the track with content, loaded once. */
-  function trackContent(track: Track): Promise<Subconcept[]> {
-    let found = contentByTrack.get(track);
-    if (!found) {
-      const ids = CURRICULUM_MAP[track]
-        .flatMap((t) => t.patterns.flatMap((p) => p.subconcepts.map((s) => s.id)))
-        .filter(hasContent);
-      found = Promise.all(ids.map(subconceptContent)).then((all) =>
-        all.filter((s): s is Subconcept => s !== null),
-      );
-      contentByTrack.set(track, found);
-    }
-    return found;
+  /** Only the subconcepts a game draws from: the tier alone for placement, else up to it. */
+  async function gameContent(track: Track, tier: Tier, cumulative: boolean): Promise<Subconcept[]> {
+    const level = TIERS.indexOf(tier);
+    const ids = CURRICULUM_MAP[track]
+      .filter((t) => (cumulative ? TIERS.indexOf(t.tier) <= level : t.tier === tier))
+      .flatMap((t) => t.patterns.flatMap((p) => p.subconcepts.map((s) => s.id)))
+      .filter(hasContent);
+    const all = await Promise.all(ids.map(subconceptContent));
+    return all.filter((s): s is Subconcept => s !== null);
   }
 
   const savedPath = () => join(ladder.folder(), "game.json");
@@ -551,7 +547,8 @@ export function openGames(deps: GamesDeps): Games {
         const blocked = gameBlocked(state, track, kind, tier, now());
         if (blocked) throw new Error(blocked);
         const seed = randomInt(2 ** 31);
-        const plan = planGame(kind, track, tier, seed, await trackContent(track));
+        const content = await gameContent(track, tier, kind !== "placement");
+        const plan = planGame(kind, track, tier, seed, content);
         if (!plan.ok) throw new Error(plan.why);
         const judged = plan.parts.some((part, i) => {
           const item = plan.items[i];
