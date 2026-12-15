@@ -60,6 +60,7 @@ const api = {
     invoke("runGameCode", gameId, part, program, entry),
   finishGame: (gameId) => invoke("finishGame", gameId),
   getGameResult: (gameId) => invoke("getGameResult", gameId),
+  markResultSeen: (gameId) => invoke("markResultSeen", gameId),
   startDue: (dueId) => invoke("startDue", dueId),
   runDueCode: (dueId, program, entry) => invoke("runDueCode", dueId, program, entry),
   submitDue: (dueId, answer) => invoke("submitDue", dueId, answer),
@@ -69,6 +70,9 @@ const api = {
   getClaudeFolder: () => invoke("getClaudeFolder"),
   chooseClaudeFolder: () => invoke("chooseClaudeFolder"),
   resetClaudeFolder: () => invoke("resetClaudeFolder"),
+  // Updates (src/main/updates.ts).
+  getUpdateStatus: () => invoke("getUpdateStatus"),
+  installUpdate: () => invoke("installUpdate"),
   saveNoteNow(path, content) {
     ipcRenderer.sendSync(SAVE_NOTE_NOW, path, content);
   },

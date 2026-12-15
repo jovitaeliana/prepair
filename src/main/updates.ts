@@ -15,6 +15,10 @@
 // and, after "Restart", relaunches it. A file the app downloads itself carries no quarantine flag,
 // so the new version opens without a Gatekeeper prompt. Any failure leaves the installed app as
 // it was.
+//
+// A downloaded update also shows as a row at the foot of the sidebar (getUpdateStatus,
+// updateStatusChanged), whose button does what the dialog's Restart or Download does
+// (installUpdate). It stays after Later, until the app restarts.
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, createReadStream, createWriteStream } from "node:fs";
@@ -23,9 +27,10 @@ import { basename, dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
-import { app, dialog, type MenuItemConstructorOptions, net, shell } from "electron";
+import { app, BrowserWindow, dialog, type MenuItemConstructorOptions, net, shell } from "electron";
 import { autoUpdater } from "electron-updater";
 import { z } from "zod";
+import type { IpcHandlers, UpdateStatus } from "../shared/ipc";
 import installScript from "./update-install.sh?raw";
 
 declare global {
@@ -77,12 +82,24 @@ let staged: { version: string; bundle: string } | null = null;
 let downloaded: string | null = null;
 let checking = false;
 let relaunch = false;
+/** True once the row's button has begun an install, so a second click does nothing. */
+let installing = false;
+/** What the sidebar's update row shows. */
+let status: UpdateStatus = null;
 /** Versions already offered by a background check this session: each is offered once. */
 const offered = new Set<string>();
 
 function log(line: string): void {
   const text = `${new Date().toISOString()} ${line}\n`;
   void appendFile(logPath(), text).catch(() => {});
+}
+
+function setStatus(next: UpdateStatus): void {
+  if (JSON.stringify(next) === JSON.stringify(status)) return;
+  status = next;
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.webContents.send("updateStatusChanged", next);
+  }
 }
 
 function errorText(error: unknown): string {
@@ -232,11 +249,14 @@ async function checkMac(manual: boolean): Promise<void> {
   offered.add(version);
   if (!(await canReplaceBundle())) {
     log(`${version} available, but ${bundlePath()} cannot be replaced`);
+    setStatus({ state: "download", version });
     if (offer) await offerDownload(version);
     return;
   }
   if (staged?.version !== version) {
+    // A newer version replaces the one staged, which stage() deletes.
     staged = null;
+    setStatus(null);
     log(`downloading ${version}`);
     const bundle = await stage(latest).catch(async (error: unknown) => {
       // A partial or rejected download is not kept.
@@ -246,6 +266,7 @@ async function checkMac(manual: boolean): Promise<void> {
     staged = { version, bundle };
     log(`staged ${version} at ${staged.bundle}`);
   }
+  setStatus({ state: "ready", version });
   if (offer) await offerRestart(version, restartMac);
 }
 
@@ -278,6 +299,7 @@ function startWindows(): void {
   autoUpdater.on("error", (error) => log(`update failed: ${errorText(error)}`));
   autoUpdater.on("update-downloaded", ({ version }) => {
     downloaded = version;
+    setStatus({ state: "ready", version });
     if (offered.has(version)) return;
     offered.add(version);
     void offerRestart(version, restartWindows);
@@ -345,6 +367,51 @@ async function cleanUp(): Promise<void> {
     () => 0,
   );
   if (size > 512 * 1024) await rm(logPath(), { force: true });
+}
+
+/**
+ * The update row's handlers. `busy` says why a restart would interrupt something (a recall match
+ * or a ranked game), or null.
+ */
+export function updateHandlers(
+  busy: () => string | null,
+): Pick<IpcHandlers, "getUpdateStatus" | "installUpdate"> {
+  return {
+    getUpdateStatus: () => status,
+    async installUpdate() {
+      if (!status || installing) return;
+      const why = busy();
+      if (why) throw new Error(why);
+      if (status.state === "download") {
+        log(`opened the download page for ${status.version} from the sidebar`);
+        await shell.openExternal(DOWNLOAD_PAGE);
+        return;
+      }
+      if (process.platform === "win32") {
+        installing = true;
+        log(`restarting into ${status.version} from the sidebar`);
+        restartWindows();
+        return;
+      }
+      // The staged bundle may have gone (cleaned up, or removed by hand): drop it, and a later
+      // check downloads it again.
+      const found =
+        staged &&
+        (await access(staged.bundle).then(
+          () => true,
+          () => false,
+        ));
+      if (!found) {
+        log(`the staged ${status.version} has gone; dropped it`);
+        staged = null;
+        setStatus(null);
+        return;
+      }
+      installing = true;
+      log(`restarting into ${status.version} from the sidebar`);
+      restartMac();
+    },
+  };
 }
 
 /** The app menu's update item; empty when updates are off. */

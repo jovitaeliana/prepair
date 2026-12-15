@@ -11,7 +11,7 @@ import { type NotesSync, openNotesSync } from "./notes-sync";
 import { pageHandlers } from "./page";
 import { openSessionManager, type SessionManager } from "./session";
 import { openSync } from "./sync";
-import { startUpdates, updateMenuItems } from "./updates";
+import { startUpdates, updateHandlers, updateMenuItems } from "./updates";
 
 /**
  * Replaces Electron's default menu, which binds Cmd+R to reload: a reload would wipe a running
@@ -146,6 +146,14 @@ void app.whenReady().then(async () => {
     ...drills.handlers,
     ...games.handlers,
     ...sync.handlers,
+    // A restart from the sidebar's update row would cut a match or a game short.
+    ...updateHandlers(() =>
+      ai.claude.matchRunning()
+        ? "A recall match is running"
+        : games?.openGameId()
+          ? "A ranked game is in progress"
+          : null,
+    ),
   });
   Menu.setApplicationMenu(appMenu());
   createWindow(notesSync, sessionManager);

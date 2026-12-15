@@ -320,7 +320,10 @@ export interface RankedStatus {
   tracks: Record<Track, TrackRanked>;
   /** The game in progress, or null. A game started on another computer resumes here. */
   game: GameView | null;
-  /** The last game finished on this computer since launch. */
+  /**
+   * The last game finished on this computer, by the player or the timer, until the player has
+   * seen its result (markResultSeen). It survives a restart.
+   */
   lastResult: GameResult | null;
   /** Due now, for Today: next-day reimplementations, then spaced reviews. */
   due: DueItem[];
@@ -355,6 +358,15 @@ export interface DueResult {
     "score" | "correct" | "complete" | "parts" | "code" | "followUpRuns" | "reveal"
   >;
 }
+
+/**
+ * A downloaded update waiting to be installed, as the sidebar's update row shows it. "ready": it
+ * is staged (macOS) or downloaded (Windows), and installUpdate restarts into it. "download": the
+ * app cannot replace itself (outside Applications, or on a read-only disk), so installUpdate opens
+ * the download page. Null when there is no update, while checking or downloading, and in builds
+ * that do not update (development, tests).
+ */
+export type UpdateStatus = { state: "ready" | "download"; version: string } | null;
 
 export interface PrepairInvoke {
   getAppInfo(): Promise<AppInfo>;
@@ -481,8 +493,13 @@ export interface PrepairInvoke {
    * the result and returns it. Unanswered parts score 0.
    */
   finishGame(gameId: string): Promise<GameResult>;
-  /** The result of a game finished on this computer since launch, by the timer or the player. */
+  /**
+   * The result of a game finished on this computer since launch, or of the unseen lastResult,
+   * by the timer or the player.
+   */
   getGameResult(gameId: string): Promise<GameResult>;
+  /** The player has seen the game's result: it leaves RankedStatus.lastResult. */
+  markResultSeen(gameId: string): Promise<void>;
   /** Opens a due item from RankedStatus.due. Fails when it is no longer due. */
   startDue(dueId: string): Promise<DueView>;
   /** Runs the player's program for a due item, ungraded. */
@@ -506,6 +523,14 @@ export interface PrepairInvoke {
   chooseClaudeFolder(): Promise<ClaudeFolder>;
   /** Goes back to Claude Code's default folder. */
   resetClaudeFolder(): Promise<ClaudeFolder>;
+  /** The update waiting to be installed (src/main/updates.ts), or null. */
+  getUpdateStatus(): Promise<UpdateStatus>;
+  /**
+   * The update row's action, the same as the update dialog's: restarts into a ready update, or
+   * opens the download page. Fails while a recall match or a ranked game runs. Does nothing when
+   * there is no update or an install has begun; a staged update that has gone is dropped.
+   */
+  installUpdate(): Promise<void>;
 }
 
 export interface PrepairEvents {
@@ -530,6 +555,8 @@ export interface PrepairEvents {
    * another computer), an offer opened or closed, or due work changed (including at midnight).
    */
   rankedChanged: RankedStatus;
+  /** An update finished downloading, or went. */
+  updateStatusChanged: UpdateStatus;
 }
 
 export type EventChannel = keyof PrepairEvents;

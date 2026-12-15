@@ -257,7 +257,7 @@ export function addRr(rank: TrackRank, delta: number): TrackRank {
  * One subtier down, holding DEMOTION_RR, from subtier 1 into subtier 3 of the tier below (a weekly
  * drop or a failed defence). Subtier 1 of the track's lowest tier stays as it is.
  */
-function demoteCrossing(track: Track, rank: TrackRank): TrackRank {
+export function demoteCrossing(track: Track, rank: TrackRank): TrackRank {
   if (rank.subtier > 1) return { ...rank, subtier: subtierBelow(rank.subtier), rr: DEMOTION_RR };
   const level = TIERS.indexOf(rank.tier);
   const below = TIERS[level - 1];

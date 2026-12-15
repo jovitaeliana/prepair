@@ -40,6 +40,8 @@ export interface MainClaude {
   detect(): Promise<ClaudeStatus>;
   recheck(): Promise<ClaudeStatus>;
   judgeAnswers: AiHost["judgeAnswers"];
+  /** True while a recall match runs. */
+  matchRunning(): boolean;
 }
 
 /** How long a ready Claude Code check stays cached before re-checking the CLI. */
@@ -209,6 +211,7 @@ export function aiHandlers(
     detect: () => detect(),
     recheck: () => invalidateAndRecheck(),
     judgeAnswers: (ready, request, controller) => host.judgeAnswers(ready, request, controller),
+    matchRunning: () => matches.size > 0,
   };
 
   return {

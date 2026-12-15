@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { BrowserWindow } from "electron";
 import { z } from "zod";
 import { CURRICULUM_MAP } from "../content/map";
-import { type Subconcept, TrackSchema } from "../content/schema";
+import { type Subconcept, TierSchema, TrackSchema } from "../content/schema";
 import type { BatchEntry, DrillHost } from "../drill-host";
 import { type Candidate, categoryOf, defenceItem, partTitle, planGame } from "../drill-host/game";
 import {
@@ -70,12 +70,15 @@ type GameHandlers = Pick<
   | "runDueCode"
   | "submitDue"
   | "markDropsSeen"
+  | "markResultSeen"
 >;
 
 export interface Games {
   handlers: GameHandlers;
   /** Throws while a game is in progress: drills, recall matches and the assistant are closed. */
   assertNoGame(): void;
+  /** The game in progress as last read, or null. */
+  openGameId(): string | null;
   /** Recomputes ranked status and pushes rankedChanged if it changed. */
   changed(): void;
 }
@@ -94,6 +97,35 @@ const GameKindSchema = z.enum(["placement", "promotion", "defence"]) satisfies z
 const SavedSchema = z.object({ gameId: z.string(), answers: z.array(AnswerSchema.nullable()) });
 /** ranked-seen.json beside the active log: weekly drops up to this time have been shown. */
 const SeenSchema = z.object({ dropsSeenAt: z.number() });
+const TrackRankSchema = z.object({
+  tier: TierSchema,
+  subtier: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  rr: z.number(),
+});
+/** game-result.json beside the active log: the last game finished here, until it is seen. */
+const ResultSchema = z.object({
+  gameId: z.string(),
+  kind: GameKindSchema,
+  track: TrackSchema,
+  tier: TierSchema,
+  percent: z.number(),
+  passed: z.boolean(),
+  passPercent: z.number(),
+  before: TrackRankSchema,
+  after: TrackRankSchema,
+  rrChange: z.number(),
+  cooldownUntil: z.number().nullable(),
+  nextProbe: TierSchema.nullable(),
+  timedOut: z.boolean(),
+  parts: z.array(
+    z.object({
+      category: z.enum(["trace", "trigger", "coding", "defence"]),
+      title: z.string(),
+      credit: z.number().nullable(),
+      feedback: z.string().nullable(),
+    }),
+  ),
+}) satisfies z.ZodType<GameResult>;
 
 type FoldState = Omit<LadderState, "solved">;
 
@@ -144,7 +176,6 @@ export function openGames(deps: GamesDeps): Games {
   const contentByTrack = new Map<Track, Promise<Subconcept[]>>();
   const finishing = new Map<string, Promise<GameResult>>();
   const results = new Map<string, GameResult>();
-  let lastResult: GameResult | null = null;
   /** The open game's id as last read, for the synchronous assertNoGame. */
   let openId: string | null = null;
   let timer: NodeJS.Timeout | null = null;
@@ -165,6 +196,19 @@ export function openGames(deps: GamesDeps): Games {
   }
 
   const savedPath = () => join(ladder.folder(), "game.json");
+  const resultPath = () => join(ladder.folder(), "game-result.json");
+
+  /** The last result not yet seen (markResultSeen), kept across restarts; null when none. */
+  async function lastResult(): Promise<GameResult | null> {
+    const text = await readFile(resultPath(), "utf8").catch(() => null);
+    if (text === null) return null;
+    try {
+      const parsed = ResultSchema.safeParse(JSON.parse(text));
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
+  }
 
   /** The saved answers of the open game, one per part; none for a game started elsewhere. */
   async function loadAnswers(open: OpenGame): Promise<(Answer | null)[]> {
@@ -175,12 +219,15 @@ export function openGames(deps: GamesDeps): Games {
     return open.parts.map((_, i) => answers[i] ?? null);
   }
 
-  async function saveAnswers(gameId: string, answers: (Answer | null)[]): Promise<void> {
-    const path = savedPath();
+  /** Replaces a file in the ladder folder atomically. */
+  async function writeJson(path: string, value: unknown): Promise<void> {
     await mkdir(join(path, ".."), { recursive: true });
-    await writeFile(`${path}.tmp`, JSON.stringify({ gameId, answers }), "utf8");
+    await writeFile(`${path}.tmp`, JSON.stringify(value), "utf8");
     await rename(`${path}.tmp`, path);
   }
+
+  const saveAnswers = (gameId: string, answers: (Answer | null)[]) =>
+    writeJson(savedPath(), { gameId, answers });
 
   async function openGame(): Promise<{ track: Track; open: OpenGame } | null> {
     const { state } = await ladder.current();
@@ -313,7 +360,7 @@ export function openGames(deps: GamesDeps): Games {
         }),
       };
       results.set(open.id, result);
-      lastResult = result;
+      await writeJson(resultPath(), result);
       return result;
     })();
     finishing.set(open.id, run);
@@ -487,7 +534,7 @@ export function openGames(deps: GamesDeps): Games {
         "system-design": trackRanked(state, "system-design", at, unseen("system-design")),
       },
       game: found ? await gameView(found.track, found.open) : null,
-      lastResult,
+      lastResult: await lastResult(),
       due: (await dueWork(due, at)).map((w) => w.view),
     };
   }
@@ -534,6 +581,7 @@ export function openGames(deps: GamesDeps): Games {
 
   return {
     assertNoGame,
+    openGameId: () => openId,
     changed,
     handlers: {
       getRanked: status,
@@ -641,7 +689,11 @@ export function openGames(deps: GamesDeps): Games {
       },
 
       async getGameResult(gameId) {
-        const found = results.get(gameId) ?? (await finishing.get(gameId));
+        const last = await lastResult();
+        const found =
+          results.get(gameId) ??
+          (await finishing.get(gameId)) ??
+          (last?.gameId === gameId ? last : undefined);
         if (!found) throw new Error("No result for this game on this computer");
         return found;
       },
@@ -655,6 +707,11 @@ export function openGames(deps: GamesDeps): Games {
           item: rankedView(work.item, work.title),
           rr: work.view.kind === "reimplement" ? work.view.rrUpTo : work.view.rrOnFail,
         };
+      },
+
+      async markResultSeen(gameId) {
+        if ((await lastResult())?.gameId === gameId) await rm(resultPath(), { force: true });
+        changed();
       },
 
       async markDropsSeen() {
