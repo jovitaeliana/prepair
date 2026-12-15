@@ -30,6 +30,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -65,7 +66,9 @@ const artifactDir = join(
 );
 const port = 47812;
 const feedUrl = `http://127.0.0.1:${port}/latest.json`;
-const work = mkdtempSync(join(tmpdir(), "prepair-update-"));
+// The real path (/private/var, not /var): an app that relaunches itself, or that the installer
+// relaunches, runs from its real path, and pids() must match those copies too.
+const work = realpathSync(mkdtempSync(join(tmpdir(), "prepair-update-")));
 const buildA = join(work, "build-a");
 const feedDir = join(work, "feed");
 // PREPAIR_UPDATE_TEST_APPS runs it in another folder, such as /Applications/prepair-update-test,
