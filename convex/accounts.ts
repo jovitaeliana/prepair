@@ -1,7 +1,7 @@
 // Accounts without third-party sign-in: the app makes a random device secret and a recovery code,
 // and the server keeps only their hashes. Every other call proves who it is with the secret.
 import { v } from "convex/values";
-import { initialLadder, storeLadder } from "../src/shared/ladder";
+import { initialLadder, storeRanks } from "../src/shared/ladder";
 import { mutation } from "./_generated/server";
 import { character, fail, playerBySecret, sha256 } from "./model";
 
@@ -15,8 +15,8 @@ function cleanName(name: string): string {
 }
 
 /**
- * Creates the player. Calling it again with the same secret returns the same player, so a
- * create whose answer was lost can be retried.
+ * Creates the player and their companion standing, fold state and sync head rows. Calling it again
+ * with the same secret returns the same player, so a create whose answer was lost can be retried.
  */
 export const create = mutation({
   args: { name: v.string(), character, secret: v.string(), recoveryCode: v.string() },
@@ -31,14 +31,19 @@ export const create = mutation({
       .withIndex("by_secret", (q) => q.eq("secretHash", secretHash))
       .unique();
     if (existing) return existing._id;
-    return ctx.db.insert("players", {
+    const player = await ctx.db.insert("players", {
       name: cleanName(args.name),
       character: args.character,
       secretHash,
       recoveryHash: await sha256(args.recoveryCode),
-      ladder: storeLadder(initialLadder()),
-      lastSeq: 0,
     });
+    const ranks = storeRanks(initialLadder().ranks);
+    await Promise.all([
+      ctx.db.insert("playerStandings", { player, ranks, masteredCount: 0, recentRr: [] }),
+      ctx.db.insert("playerState", { player, lastSeq: 0, ranks, recallPaid: {}, mastered: [] }),
+      ctx.db.insert("syncHeads", { player, attemptsSeq: 0, notesTs: ctx.db.vars.commitTs }),
+    ]);
+    return player;
   },
 });
 

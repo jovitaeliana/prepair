@@ -20,6 +20,10 @@
 // - A clock ahead of the server's puts attempts in the partner's future, or a clock behind it
 //   changes which attempt earns RR: "clock differences".
 // - The device secret reaches the renderer or the disk in plain text: "the secret stays in main".
+// - Batched recompute drops rows across batch boundaries, double-pays an item across batches, or
+//   diverges from live folding: "batched recompute matches the live fold".
+// - A wrong or zero-RR attempt re-runs the partner's view, or a player's own attempt re-runs
+//   their own view: "pairs.view skips self and no-op attempts".
 //
 // Runs under Node's test runner, like app.e2e.mts. Run with `bun run test:e2e:pair`, which
 // builds first. Needs the network once, to download the backend binary into the Convex CLI's cache.
@@ -41,7 +45,7 @@ import { createServer, type Server, type Socket, connect as tcpConnect } from "n
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { ConvexHttpClient } from "convex/browser";
+import { ConvexClient, ConvexHttpClient } from "convex/browser";
 import { makeFunctionReference } from "convex/server";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 import { api } from "../convex/_generated/api.js";
@@ -211,13 +215,13 @@ function convexCli(args: string[]): string {
   }).toString();
 }
 
-/** Every row of a table, read with the admin key. */
+/** Every row of a table, read with the admin key. Int64 fields (commitTs) arrive with an `n` suffix. */
 function table(name: string): Record<string, unknown>[] {
   const out = convexCli(["data", name, "--format", "jsonLines", "--limit", "10000"]);
   return out
     .split("\n")
     .filter((line) => line.startsWith("{"))
-    .map((line) => JSON.parse(line));
+    .map((line) => JSON.parse(line.replace(/(:\s*)(-?\d+)n(?=[,}\]])/g, '$1"$2"')));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -770,4 +774,364 @@ test("a recovery code moves an account to another machine", async () => {
     "recovery",
     "a fresh machine took the account with its history and pair; the old one is refused; an account the keychain cannot unlock is locked, not solo",
   );
+});
+
+test("batched recompute matches the live fold across multiple batches", async () => {
+  const http = new ConvexHttpClient(backendUrl);
+  const secret = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
+  const faySecret = secret();
+  const fayId = await http.mutation(api.accounts.create, {
+    name: "Fay",
+    character: "crab",
+    secret: faySecret,
+    recoveryCode: secret(),
+  });
+
+  const now = Date.now();
+  const oldAt = now - 5 * 86_400_000;
+  const subconcepts = [
+    HASH_TRACKING,
+    "dsa.arrays.frequency-counting",
+    "dsa.arrays.complement-and-index-lookup",
+    "system-design.networking-fundamentals.request-lifecycle",
+  ] as const;
+
+  // 310 attempts (> RECOMPUTE_BATCH of 250): 265 distinct solved items (so activity, solvedItems
+  // and attempts each span multiple scheduled batches), 20 wrong attempts, 20 duplicate replays
+  // placed in batch 2 to catch cross-batch double-pay, and 5 recall matches.
+  const log: Attempt[] = [];
+  for (let i = 0; i < 265; i++) {
+    const subconceptId = subconcepts[i % subconcepts.length] ?? HASH_TRACKING;
+    log.push({
+      id: `fay-solve-${i}`,
+      at: i < 200 ? oldAt + i * 1000 : now - (265 - i) * 1000,
+      subconceptId,
+      contentVersion: "e2e",
+      kind: "item",
+      section: i % 2 === 0 ? "drills" : "exercises",
+      itemId: `item-${i}`,
+      got: 1,
+      of: 1,
+      correct: true,
+      complete: true,
+    });
+  }
+  for (let i = 0; i < 20; i++) {
+    log.push({
+      id: `fay-wrong-${i}`,
+      at: now - (40 - i) * 1000,
+      subconceptId: HASH_TRACKING,
+      contentVersion: "e2e",
+      kind: "item",
+      section: "drills",
+      itemId: `wrong-${i}`,
+      got: 0,
+      of: 1,
+      correct: false,
+      complete: true,
+    });
+  }
+  // Replays of items already solved in batch 1; must still pay 0 RR after batched replay.
+  for (let i = 0; i < 20; i++) {
+    const subconceptId = subconcepts[i % subconcepts.length] ?? HASH_TRACKING;
+    log.push({
+      id: `fay-replay-${i}`,
+      at: now - (20 - i) * 1000,
+      subconceptId,
+      contentVersion: "e2e",
+      kind: "item",
+      section: i % 2 === 0 ? "drills" : "exercises",
+      itemId: `item-${i}`,
+      got: 1,
+      of: 1,
+      correct: true,
+      complete: true,
+    });
+  }
+  // Recall matches: partial then pass on two subconcepts, plus a voided match.
+  log.push(
+    {
+      id: "fay-recall-1",
+      at: oldAt + 300_000,
+      subconceptId: HASH_TRACKING,
+      contentVersion: "e2e",
+      kind: "recall",
+      percent: 40,
+      voided: false,
+    },
+    {
+      id: "fay-recall-2",
+      at: now - 5_000,
+      subconceptId: HASH_TRACKING,
+      contentVersion: "e2e",
+      kind: "recall",
+      percent: 80,
+      voided: false,
+    },
+    {
+      id: "fay-recall-3",
+      at: now - 4_000,
+      subconceptId: subconcepts[1],
+      contentVersion: "e2e",
+      kind: "recall",
+      percent: 90,
+      voided: false,
+    },
+    {
+      id: "fay-recall-4",
+      at: now - 3_000,
+      subconceptId: subconcepts[3],
+      contentVersion: "e2e",
+      kind: "recall",
+      percent: 75,
+      voided: false,
+    },
+    {
+      id: "fay-recall-5",
+      at: now - 2_000,
+      subconceptId: subconcepts[2],
+      contentVersion: "e2e",
+      kind: "recall",
+      percent: 100,
+      voided: true,
+    },
+  );
+  assert.equal(log.length, 310);
+
+  for (let i = 0; i < log.length; i += 100) {
+    const res = await http.mutation(api.attempts.submit, {
+      secret: faySecret,
+      attempts: log.slice(i, i + 100),
+    });
+    assert.equal(res.prevSeq, i);
+    assert.equal(res.lastSeq, Math.min(log.length, i + 100));
+    assert.equal(res.assigned.length, Math.min(100, log.length - i));
+  }
+
+  const snapshotFay = () => {
+    const state = table("playerState").find((r) => r.player === fayId);
+    const standing = table("playerStandings").find((r) => r.player === fayId);
+    const head = table("syncHeads").find((r) => r.player === fayId);
+    const solved = table("solvedItems")
+      .filter((r) => r.player === fayId)
+      .map((r) => String(r.key))
+      .sort();
+    const activity = table("activity")
+      .filter((r) => r.player === fayId)
+      .map((r) => ({ at: r.at, clientId: r.clientId, n: r.n, event: r.event }))
+      .sort(
+        (a, b) =>
+          Number(a.at) - Number(b.at) ||
+          String(a.clientId).localeCompare(String(b.clientId)) ||
+          Number(a.n) - Number(b.n),
+      );
+    const attemptOutcomes = table("attempts")
+      .filter((r) => r.player === fayId)
+      .map((r) => ({ seq: r.seq, track: r.track, rr: r.rr }))
+      .sort((a, b) => Number(a.seq) - Number(b.seq));
+    return {
+      state: state && {
+        lastSeq: state.lastSeq,
+        ranks: state.ranks,
+        recallPaid: state.recallPaid,
+        mastered: state.mastered,
+      },
+      standing: standing && {
+        ranks: standing.ranks,
+        masteredCount: standing.masteredCount,
+        recentRr: standing.recentRr,
+      },
+      attemptsSeq: head?.attemptsSeq,
+      solved,
+      activity,
+      attemptOutcomes,
+    };
+  };
+
+  const beforeRecompute = snapshotFay();
+  assert.equal(beforeRecompute.solved.length, 265);
+  assert.ok(beforeRecompute.activity.length > 250, "activity exceeds one recompute batch");
+  assert.equal(beforeRecompute.attemptsSeq, 310);
+
+  convexCli(["run", "attempts:recompute", JSON.stringify({ player: fayId })]);
+
+  // Wait for every scheduled recomputeStep to succeed.
+  const started = Date.now();
+  let steps = 0;
+  for (;;) {
+    const jobs = table("_scheduled_functions").filter((j) =>
+      String(j.name ?? "").includes("recomputeStep"),
+    );
+    steps = jobs.length;
+    const failed = jobs.find((j) => (j.state as { kind?: string } | undefined)?.kind === "failed");
+    assert.equal(failed, undefined, `recomputeStep failed: ${JSON.stringify(failed)}`);
+    const allDone =
+      jobs.length >= 5 &&
+      jobs.every((j) => (j.state as { kind?: string } | undefined)?.kind === "success");
+    if (allDone) {
+      // Confirm no new step was chained right after the last read.
+      await new Promise((r) => setTimeout(r, 250));
+      const again = table("_scheduled_functions").filter((j) =>
+        String(j.name ?? "").includes("recomputeStep"),
+      );
+      if (
+        again.length === jobs.length &&
+        again.every((j) => (j.state as { kind?: string } | undefined)?.kind === "success")
+      ) {
+        steps = again.length;
+        break;
+      }
+    }
+    if (Date.now() - started > 30_000) {
+      throw new Error(`Timed out waiting for recomputeStep: ${JSON.stringify(jobs)}`);
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+
+  const afterRecompute = snapshotFay();
+  assert.deepEqual(afterRecompute, beforeRecompute);
+  passed(
+    "recompute",
+    `310 attempts replayed across ${steps} scheduled steps; state, standings, 265 solved items and ${afterRecompute.activity.length} activity rows matched live fold`,
+  );
+});
+
+test("pairs.view does not re-run on wrong attempts, replays or the sender's own attempts", async () => {
+  const http = new ConvexHttpClient(backendUrl);
+  const secret = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
+  const gusSecret = secret();
+  const halSecret = secret();
+  await http.mutation(api.accounts.create, {
+    name: "Gus",
+    character: "crab",
+    secret: gusSecret,
+    recoveryCode: secret(),
+  });
+  await http.mutation(api.accounts.create, {
+    name: "Hal",
+    character: "turtle",
+    secret: halSecret,
+    recoveryCode: secret(),
+  });
+  const code = await http.mutation(api.pairs.createInvite, { secret: gusSecret });
+  await http.mutation(api.pairs.join, { secret: halSecret, code });
+
+  const gusClient = new ConvexClient(backendUrl);
+  const halClient = new ConvexClient(backendUrl);
+  try {
+    let gusUpdates = 0;
+    let halUpdates = 0;
+    let halLatestRr = 0;
+
+    const gusReady = new Promise<void>((resolve) => {
+      gusClient.onUpdate(api.pairs.view, { secret: gusSecret }, () => {
+        gusUpdates += 1;
+        if (gusUpdates === 1) resolve();
+      });
+    });
+    const halReady = new Promise<void>((resolve) => {
+      halClient.onUpdate(api.pairs.view, { secret: halSecret }, (view) => {
+        halUpdates += 1;
+        const dsa = view.partners[0]?.ranks.find((r) => r.track === "dsa");
+        halLatestRr = dsa?.rr ?? 0;
+        if (halUpdates === 1) resolve();
+      });
+    });
+    await Promise.all([gusReady, halReady]);
+    gusUpdates = 0;
+    halUpdates = 0;
+
+    // Wrong drill and voided recall: neither player's pairs.view should re-run.
+    const wrongRes = await http.mutation(api.attempts.submit, {
+      secret: gusSecret,
+      attempts: [
+        {
+          id: "gus-wrong-1",
+          at: Date.now(),
+          subconceptId: HASH_TRACKING,
+          contentVersion: "e2e",
+          kind: "item",
+          section: "drills",
+          itemId: "first-repeat",
+          got: 0,
+          of: 1,
+          correct: false,
+          complete: true,
+        },
+        {
+          id: "gus-void-1",
+          at: Date.now(),
+          subconceptId: HASH_TRACKING,
+          contentVersion: "e2e",
+          kind: "recall",
+          percent: 80,
+          voided: true,
+        },
+      ],
+    });
+    assert.equal(wrongRes.accepted, 2);
+    assert.equal(wrongRes.prevSeq, 0);
+    assert.equal(wrongRes.lastSeq, 2);
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(gusUpdates, 0, "sender pairs.view did not re-run on wrong attempts");
+    assert.equal(halUpdates, 0, "partner pairs.view did not re-run on wrong attempts");
+
+    // Right drill: partner's pairs.view re-runs once, sender's still does not.
+    await http.mutation(api.attempts.submit, {
+      secret: gusSecret,
+      attempts: [
+        {
+          id: "gus-right-1",
+          at: Date.now(),
+          subconceptId: HASH_TRACKING,
+          contentVersion: "e2e",
+          kind: "item",
+          section: "drills",
+          itemId: "first-repeat",
+          got: 1,
+          of: 1,
+          correct: true,
+          complete: true,
+        },
+      ],
+    });
+    const waitStarted = Date.now();
+    while (halUpdates < 1) {
+      if (Date.now() - waitStarted > 10_000) throw new Error("Timed out waiting for Hal's view");
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(halUpdates, 1, "partner pairs.view updated once on right drill");
+    assert.equal(halLatestRr, 2, "partner sees Gus at 2 RR");
+    assert.equal(gusUpdates, 0, "sender pairs.view did not re-run on own right drill");
+
+    // Replaying the already-solved drill pays 0 RR: neither view re-runs.
+    await http.mutation(api.attempts.submit, {
+      secret: gusSecret,
+      attempts: [
+        {
+          id: "gus-replay-1",
+          at: Date.now(),
+          subconceptId: HASH_TRACKING,
+          contentVersion: "e2e",
+          kind: "item",
+          section: "drills",
+          itemId: "first-repeat",
+          got: 1,
+          of: 1,
+          correct: true,
+          complete: true,
+        },
+      ],
+    });
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(halUpdates, 1, "partner pairs.view did not re-run on zero-RR replay");
+    assert.equal(gusUpdates, 0, "sender pairs.view still did not re-run");
+    passed(
+      "view-isolation",
+      "wrong attempt, voided recall and zero-RR replay caused 0 partner updates; right drill updated partner once and sender 0 times",
+    );
+  } finally {
+    await Promise.all([gusClient.close(), halClient.close()]);
+  }
 });

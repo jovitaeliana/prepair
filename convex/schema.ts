@@ -1,23 +1,55 @@
 // Player state only. Content (questions, rubrics, solutions) ships in the app and is graded on
 // the player's machine; the server keeps who played what and what it was worth.
+// Player data is split by update frequency and size: identity (`players`) rarely changes,
+// partner-visible standings (`playerStandings`) update only when rank or RR moves, private fold
+// state (`playerState`) and solved keys (`solvedItems`) stay off partner queries, and `syncHeads`
+// gives a single small cursor document per player.
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { activityEvent, attempt, character, ladderState, track } from "./model";
+import { activityEvent, attempt, character, recentRrBucket, storedTrackRank, track } from "./model";
 
 export default defineSchema({
-  /** One per account. The device secret and recovery code are kept only as SHA-256 hashes. */
+  /** Identity and credentials only; changes only on profile update or account recovery. */
   players: defineTable({
     name: v.string(),
     character,
     secretHash: v.string(),
     recoveryHash: v.string(),
-    /** The fold of the player's attempts (src/shared/ladder.ts), kept up to date on upload. */
-    ladder: ladderState,
-    /** The seq of the player's last attempt. */
-    lastSeq: v.number(),
   })
     .index("by_secret", ["secretHash"])
     .index("by_recovery", ["recoveryHash"]),
+
+  /** Partner-visible standing. Patched only when ranks, mastery count or recent RR changes. */
+  playerStandings: defineTable({
+    player: v.id("players"),
+    ranks: v.array(storedTrackRank),
+    masteredCount: v.number(),
+    /** 15-minute RR buckets for the last 48 hours; client sums local "today" from these. */
+    recentRr: v.array(recentRrBucket),
+  }).index("by_player", ["player"]),
+
+  /** Private fold state (src/shared/ladder.ts), without the solved item list. */
+  playerState: defineTable({
+    player: v.id("players"),
+    /** The seq of the player's last attempt. */
+    lastSeq: v.number(),
+    ranks: v.array(storedTrackRank),
+    recallPaid: v.record(v.string(), v.number()),
+    mastered: v.array(v.string()),
+  }).index("by_player", ["player"]),
+
+  /** Solved item keys, one row per solved item per player, for O(1) lookup on upload. */
+  solvedItems: defineTable({
+    player: v.id("players"),
+    key: v.string(),
+  }).index("by_player_key", ["player", "key"]),
+
+  /** Single small sync cursor per player, updated on attempt and note writes. */
+  syncHeads: defineTable({
+    player: v.id("players"),
+    attemptsSeq: v.number(),
+    notesTs: v.commitTs(),
+  }).index("by_player", ["player"]),
 
   /** Players who see each other's rank and activity. */
   groups: defineTable({
@@ -61,8 +93,7 @@ export default defineSchema({
     rr: v.number(),
   })
     .index("by_player_client_id", ["player", "clientId"])
-    .index("by_player_seq", ["player", "seq"])
-    .index("by_player_at", ["player", "at"]),
+    .index("by_player_seq", ["player", "seq"]),
 
   /** Feed lines, derived from attempts with the RR rules. */
   activity: defineTable({

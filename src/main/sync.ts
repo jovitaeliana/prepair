@@ -14,8 +14,8 @@ import { app, BrowserWindow, safeStorage } from "electron";
 import { z } from "zod";
 import { api } from "../../convex/_generated/api";
 import type { IpcHandlers, LadderSnapshot, SyncStatus } from "../shared/ipc";
-import { type Attempt, loadLadder, playerStanding } from "../shared/ladder";
-import type { CharacterId, PlayerIdentity, Track } from "../shared/view-models";
+import { type Attempt, loadRanks, playerStanding, rrSinceBuckets } from "../shared/ladder";
+import type { CharacterId, PlayerIdentity } from "../shared/view-models";
 import type { Ladder } from "./ladder";
 
 type SyncHandlers = Pick<
@@ -129,17 +129,14 @@ function msToMidnight(): number {
 /** The partner and their activity, once the group is full. */
 function pairOf(view: PairView | null): LadderSnapshot["pair"] {
   if (!view || view.pairedAt === null || view.code === null) return null;
-  const partner = view.members.find((m) => m.id !== view.me);
+  const partner = view.partners[0];
   if (!partner) return null;
-  const rrToday: Record<Track, number> = { dsa: 0, "system-design": 0 };
-  for (const { track, rr } of partner.rrSince) rrToday[track] = rr;
-  const ladder = loadLadder(partner.ladder);
   return {
     partner: playerStanding(
       { name: partner.name, character: partner.character },
-      ladder.ranks,
-      ladder.mastered.length,
-      rrToday,
+      loadRanks(partner.ranks),
+      partner.masteredCount,
+      rrSinceBuckets(partner.recentRr, startOfToday()),
     ),
     partnerActivity: view.activity
       .filter((a) => a.player === partner.id)
@@ -285,12 +282,21 @@ export async function openSync(ladder: Ladder): Promise<SyncHandlers> {
     }
   }
 
+  function scheduleMidnight(): void {
+    if (midnight) clearTimeout(midnight);
+    // RR today rolls over locally from the 15-minute buckets without re-subscribing.
+    midnight = setTimeout(() => {
+      changed();
+      scheduleMidnight();
+    }, msToMidnight() + 1000);
+  }
+
   function watch(): void {
     if (!client || !account) return;
     unsubscribe?.();
     unsubscribe = client.onUpdate(
       api.pairs.view,
-      { secret: account.secret, since: startOfToday() },
+      { secret: account.secret },
       (next) => {
         view = next;
         changed();
@@ -300,9 +306,7 @@ export async function openSync(ladder: Ladder): Promise<SyncHandlers> {
         changed();
       },
     );
-    // RR today starts again at midnight.
-    if (midnight) clearTimeout(midnight);
-    midnight = setTimeout(watch, msToMidnight() + 1000);
+    scheduleMidnight();
   }
 
   function connect(): void {

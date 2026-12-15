@@ -129,8 +129,9 @@ Main pushes a `LadderSnapshot` to the renderer on every change (`ladderChanged`)
 Until the player has an account and a partner, the app is solo and the partner shown is sample data.
 The screens for making an account, inviting, joining, the recovery code and sync state wait on a pick of the mocks in `design/mocks/pair/`; meanwhile `createAccount`, `createInvite`, `joinPair`, `recoverAccount` and `updateAccount` are typed IPC calls.
 
-Convex (`convex/`): `players`, `groups`, `memberships`, `invites`, `attempts` and `activity`.
-Public functions: `accounts.create`, `accounts.recover`, `accounts.update`, `pairs.createInvite`, `pairs.join`, `pairs.view`, `attempts.submit`, `attempts.mine`; `attempts.recompute` is internal.
+Convex (`convex/`): `players` (identity and hashes), `playerStandings` (partner-visible ranks, mastery count and 15-minute `recentRr` buckets), `playerState` (private fold state and `lastSeq`), `solvedItems` (O(1) solved item keys), `syncHeads` (per-player sync cursor), `groups`, `memberships`, `invites`, `attempts` and `activity`.
+Public functions: `accounts.create`, `accounts.recover`, `accounts.update`, `pairs.createInvite`, `pairs.join`, `pairs.view`, `attempts.submit`, `attempts.mine`; `attempts.recompute` (with its scheduled `recomputeStep`) is internal and replays a player's log in bounded batches.
+`pairs.view` takes no time cutoff, reads only the partner's standing and recent feed, and does not re-run on the caller's own devices or on attempts that change nothing visible.
 Every public function but `create` and `recover` proves who calls it with the device secret.
 Grades come from the player's machine and are not re-graded on the server, which is accepted for two friends; the server checks shape, ownership and idempotency.
 

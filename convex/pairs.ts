@@ -1,19 +1,19 @@
-// Groups of players formed by single-use invite codes, and the live view each member watches.
-// The data model takes groups of any size; GROUP_SIZE keeps them to two for now.
+// Groups of players formed by single-use invite codes, and the live partner view each member
+// watches. The data model takes groups of any size; GROUP_SIZE keeps them to two for now.
 import { v } from "convex/values";
 import { GROUP_SIZE } from "../src/shared/ladder";
-import type { Track } from "../src/shared/view-models";
 import type { Doc, Id } from "./_generated/dataModel";
 import { type MutationCtx, mutation, query } from "./_generated/server";
 import {
   activityEvent,
   character,
   fail,
-  ladderState,
   membershipOf,
   membersOf,
   playerBySecret,
-  track,
+  recentRrBucket,
+  standingOf,
+  storedTrackRank,
 } from "./model";
 
 /** No 0, O, 1, I or L, so a code read aloud or retyped survives. */
@@ -114,75 +114,86 @@ export const join = mutation({
   },
 });
 
-/** Feed lines per member. The screens show fewer. */
+/** Feed lines per partner. The screens show fewer. */
 const FEED_PER_PLAYER = 40;
 
-const member = v.object({
+const partner = v.object({
   id: v.id("players"),
   name: v.string(),
   character,
-  ladder: ladderState,
-  /** RR per track from attempts at or after `since`. */
-  rrSince: v.array(v.object({ track, rr: v.number() })),
+  ranks: v.array(storedTrackRank),
+  masteredCount: v.number(),
+  /** 15-minute RR buckets for the last 48 hours; client sums local "today" from these. */
+  recentRr: v.array(recentRrBucket),
 });
 
 /**
- * The player's group as it stands: every member's rank and RR since `since` (the start of the
- * viewer's day), and the members' activity, newest first. A player with no group sees only
- * themselves.
+ * The viewer's partner(s) as they stand: ranks, mastery count, recent 15-minute RR buckets and
+ * recent activity, newest first. Never reads the caller's own standing or activity and never
+ * scans attempts, so the caller's own attempts and wrong attempts by either player never re-run it.
  */
 export const view = query({
-  args: { secret: v.string(), since: v.number() },
+  args: { secret: v.string() },
   returns: v.object({
-    me: v.id("players"),
     pairedAt: v.union(v.number(), v.null()),
     code: v.union(v.string(), v.null()),
-    members: v.array(member),
+    partners: v.array(partner),
     activity: v.array(
       v.object({ id: v.string(), player: v.id("players"), at: v.number(), event: activityEvent }),
     ),
   }),
-  handler: async (ctx, { secret, since }) => {
+  handler: async (ctx, { secret }) => {
     const me = await playerBySecret(ctx, secret);
     const membership = await membershipOf(ctx, me._id);
-    const group = membership ? await ctx.db.get("groups", membership.group) : null;
-    const ids = membership
-      ? (await membersOf(ctx, membership.group)).map((m) => m.player)
-      : [me._id];
-    const players = (await Promise.all(ids.map((id) => ctx.db.get("players", id)))).filter(
-      (p) => p !== null,
-    );
-    const members = await Promise.all(
-      players.map(async (p) => {
-        const today = await ctx.db
-          .query("attempts")
-          .withIndex("by_player_at", (q) => q.eq("player", p._id).gte("at", since))
-          .collect();
-        const rr: Record<Track, number> = { dsa: 0, "system-design": 0 };
-        for (const a of today) if (a.track) rr[a.track] += a.rr;
-        const rrSince = (Object.keys(rr) as Track[]).map((t) => ({ track: t, rr: rr[t] }));
-        return { id: p._id, name: p.name, character: p.character, ladder: p.ladder, rrSince };
-      }),
-    );
-    const activity = (
-      await Promise.all(
-        players.map((p) =>
+    if (!membership) return { pairedAt: null, code: null, partners: [], activity: [] };
+    const [group, allMembers] = await Promise.all([
+      ctx.db.get("groups", membership.group),
+      membersOf(ctx, membership.group),
+    ]);
+    const partnerIds = allMembers.map((m) => m.player).filter((id) => id !== me._id);
+    if (partnerIds.length === 0) {
+      return {
+        pairedAt: group?.pairedAt ?? null,
+        code: group?.code ?? null,
+        partners: [],
+        activity: [],
+      };
+    }
+    const [playerDocs, standingDocs, activityLists] = await Promise.all([
+      Promise.all(partnerIds.map((id) => ctx.db.get("players", id))),
+      Promise.all(partnerIds.map((id) => standingOf(ctx, id))),
+      Promise.all(
+        partnerIds.map((id) =>
           ctx.db
             .query("activity")
-            .withIndex("by_player_at", (q) => q.eq("player", p._id))
+            .withIndex("by_player_at", (q) => q.eq("player", id))
             .order("desc")
             .take(FEED_PER_PLAYER),
         ),
-      )
-    )
+      ),
+    ]);
+    const partners = playerDocs.flatMap((doc, i) => {
+      const standing = standingDocs[i];
+      if (!doc || !standing) return [];
+      return [
+        {
+          id: doc._id,
+          name: doc.name,
+          character: doc.character,
+          ranks: standing.ranks,
+          masteredCount: standing.masteredCount,
+          recentRr: standing.recentRr,
+        },
+      ];
+    });
+    const activity = activityLists
       .flat()
       .sort((a, b) => b.at - a.at || b.n - a.n)
       .map((a) => ({ id: `${a.clientId}:${a.n}`, player: a.player, at: a.at, event: a.event }));
     return {
-      me: me._id,
       pairedAt: group?.pairedAt ?? null,
       code: group?.code ?? null,
-      members,
+      partners,
       activity,
     };
   },

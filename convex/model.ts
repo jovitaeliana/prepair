@@ -1,7 +1,12 @@
 // Validators for the shapes in src/shared/ladder.ts, and the helpers every function shares.
 // Each validator is checked against its TypeScript type below, so the two cannot drift apart.
 import { ConvexError, type Infer, v } from "convex/values";
-import { type Attempt, type StoredLadder, TIERS } from "../src/shared/ladder";
+import {
+  type Attempt,
+  type RecentRrBucket,
+  type StoredTrackRank,
+  TIERS,
+} from "../src/shared/ladder";
 import type { ActivityEvent, CharacterId, TrackRank } from "../src/shared/view-models";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
@@ -11,6 +16,12 @@ const tier = v.union(...TIERS.map((t) => v.literal(t)));
 const subtier = v.union(v.literal(1), v.literal(2), v.literal(3));
 const rank = v.object({ tier, subtier });
 const trackRank = v.object({ tier, subtier, rr: v.number() });
+export const storedTrackRank = v.object({ track, tier, subtier, rr: v.number() });
+export const recentRrBucket = v.object({
+  bucket: v.number(),
+  dsa: v.number(),
+  systemDesign: v.number(),
+});
 export const character = v.union(v.literal("crab"), v.literal("turtle"));
 
 const attemptBase = {
@@ -60,19 +71,13 @@ export const activityEvent = v.union(
   v.object({ kind: v.literal("streak"), days: v.number() }),
 );
 
-export const ladderState = v.object({
-  ranks: v.array(v.object({ track, tier, subtier, rr: v.number() })),
-  solved: v.array(v.string()),
-  recallPaid: v.record(v.string(), v.number()),
-  mastered: v.array(v.string()),
-});
-
 // Compile-time checks that each validator and its type agree both ways.
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 const agree = <_ extends true>() => undefined;
 agree<Same<Infer<typeof attempt>, Attempt>>();
 agree<Same<Infer<typeof activityEvent>, ActivityEvent>>();
-agree<Same<Infer<typeof ladderState>, StoredLadder>>();
+agree<Same<Infer<typeof storedTrackRank>, StoredTrackRank>>();
+agree<Same<Infer<typeof recentRrBucket>, RecentRrBucket>>();
 agree<Same<Infer<typeof trackRank>, TrackRank>>();
 agree<Same<Infer<typeof character>, CharacterId>>();
 
@@ -105,6 +110,30 @@ export async function playerBySecret(ctx: QueryCtx, secret: string): Promise<Doc
     .unique();
   if (!player) fail("unknown-player", "No player has this device secret");
   return player;
+}
+
+/** The player's partner-visible standing, kept separate from identity and fold state. */
+export function standingOf(ctx: QueryCtx, player: Id<"players">) {
+  return ctx.db
+    .query("playerStandings")
+    .withIndex("by_player", (q) => q.eq("player", player))
+    .unique();
+}
+
+/** The player's private ladder fold state (ranks, recall payouts, mastered, lastSeq). */
+export function stateOf(ctx: QueryCtx, player: Id<"players">) {
+  return ctx.db
+    .query("playerState")
+    .withIndex("by_player", (q) => q.eq("player", player))
+    .unique();
+}
+
+/** The player's single-document sync cursor watched by their devices. */
+export function syncHeadOf(ctx: QueryCtx, player: Id<"players">) {
+  return ctx.db
+    .query("syncHeads")
+    .withIndex("by_player", (q) => q.eq("player", player))
+    .unique();
 }
 
 /** The player's group membership, if any. A player is in at most one group. */

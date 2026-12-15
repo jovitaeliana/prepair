@@ -159,27 +159,109 @@ export interface LadderState {
 }
 
 /**
- * LadderState as Convex stores and sends it. Convex object keys must be identifiers, and records
- * cannot have literal keys, so ranks are a list.
+ * One track's rank as Convex stores and sends it. Convex object keys must be identifiers, and
+ * records cannot have literal keys, so track ranks are stored as a list.
  */
+export interface StoredTrackRank extends TrackRank {
+  track: Track;
+}
+
+/** LadderState as Convex stores and sends it. */
 export interface StoredLadder extends Omit<LadderState, "ranks"> {
-  ranks: (TrackRank & { track: Track })[];
+  ranks: StoredTrackRank[];
 }
 
 const TRACKS = Object.keys(START_RANK) as Track[];
 
+export function storeRanks(ranks: Readonly<Record<Track, TrackRank>>): StoredTrackRank[] {
+  return TRACKS.map((track) => ({ track, ...ranks[track] }));
+}
+
+export function loadRanks(stored: readonly StoredTrackRank[]): Record<Track, TrackRank> {
+  const ranks = { ...START_RANK };
+  for (const { track, ...rank } of stored) ranks[track] = rank;
+  return ranks;
+}
+
 export function storeLadder(state: LadderState): StoredLadder {
-  return { ...state, ranks: TRACKS.map((track) => ({ track, ...state.ranks[track] })) };
+  return { ...state, ranks: storeRanks(state.ranks) };
 }
 
 export function loadLadder(stored: StoredLadder): LadderState {
-  const ranks = { ...START_RANK };
-  for (const { track, ...rank } of stored.ranks) ranks[track] = rank;
-  return { ...stored, ranks };
+  return { ...stored, ranks: loadRanks(stored.ranks) };
 }
 
 export function initialLadder(): LadderState {
   return { ranks: { ...START_RANK }, solved: [], recallPaid: {}, mastered: [] };
+}
+
+/** Width of one recent-RR bucket. Every IANA timezone offset is a multiple of 15 minutes. */
+export const RR_BUCKET_MS = 15 * 60_000;
+/** How far back recent-RR buckets are kept: covers "today" in every timezone. */
+export const RR_BUCKET_WINDOW_MS = 48 * 3_600_000;
+
+/** RR earned in one 15-minute window, per track. Stored on standings so pairs.view skips attempts. */
+export interface RecentRrBucket {
+  /** Math.floor(epochMs / RR_BUCKET_MS). */
+  bucket: number;
+  dsa: number;
+  systemDesign: number;
+}
+
+/** Adds `rr` to the 15-minute bucket of `at` and drops buckets older than 48 hours before `now`. */
+export function recordRecentRr(
+  buckets: readonly RecentRrBucket[],
+  at: number,
+  track: Track,
+  rr: number,
+  now: number,
+): RecentRrBucket[] {
+  const minBucket = Math.floor((now - RR_BUCKET_WINDOW_MS) / RR_BUCKET_MS);
+  const bucket = Math.floor(at / RR_BUCKET_MS);
+  const kept = buckets.filter((b) => b.bucket >= minBucket);
+  if (bucket < minBucket || rr === 0) return kept;
+  const index = kept.findIndex((b) => b.bucket === bucket);
+  if (index >= 0) {
+    const current = kept[index];
+    if (!current) return kept;
+    return kept.with(index, {
+      bucket,
+      dsa: current.dsa + (track === "dsa" ? rr : 0),
+      systemDesign: current.systemDesign + (track === "system-design" ? rr : 0),
+    });
+  }
+  return [
+    ...kept,
+    {
+      bucket,
+      dsa: track === "dsa" ? rr : 0,
+      systemDesign: track === "system-design" ? rr : 0,
+    },
+  ];
+}
+
+/**
+ * Sums RR per track from buckets at or after `since`. Exact when `since` is on a 15-minute
+ * boundary, which local midnight is in every IANA timezone.
+ */
+export function rrSinceBuckets(
+  buckets: readonly RecentRrBucket[],
+  since: number,
+): Record<Track, number> {
+  const minBucket = Math.ceil(since / RR_BUCKET_MS);
+  const total: Record<Track, number> = { dsa: 0, "system-design": 0 };
+  for (const b of buckets) {
+    if (b.bucket >= minBucket) {
+      total.dsa += b.dsa;
+      total["system-design"] += b.systemDesign;
+    }
+  }
+  return total;
+}
+
+/** The key a solved item attempt occupies in LadderState.solved and the solvedItems table. */
+export function solvedItemKey(attempt: Extract<Attempt, { kind: "item" }>): string {
+  return `${attempt.subconceptId}/${attempt.section}/${attempt.itemId}`;
 }
 
 /** What one attempt did. */
@@ -219,7 +301,7 @@ export function applyAttempt(state: LadderState, attempt: Attempt): Applied {
   const nothing: Applied = { state, track, rr: 0, events: [] };
   switch (attempt.kind) {
     case "item": {
-      const key = `${attempt.subconceptId}/${attempt.section}/${attempt.itemId}`;
+      const key = solvedItemKey(attempt);
       if (!attempt.correct || state.solved.includes(key)) return nothing;
       const item = itemKind(attempt.section);
       const rr = item === "drill" ? DRILL_RR : PRACTICE_RR;
