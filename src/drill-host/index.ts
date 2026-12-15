@@ -4,9 +4,10 @@
 // this module except in a result after a submission, and every attempt is appended to a local log.
 import { createHash, randomUUID } from "node:crypto";
 import type { Subconcept } from "../content/schema";
+import { type BatchEntry, markBatch } from "./batch";
 import { contentItems, findItem, subconceptDrills } from "./items";
 import { AttemptLog } from "./log";
-import { files, markItem, runProgram, VerdictCache } from "./mark";
+import { files, type Marked, markItem, runProgram, VerdictCache } from "./mark";
 import { PythonPool } from "./pool";
 import type { PythonSources } from "./protocol";
 import {
@@ -52,6 +53,11 @@ export interface DrillHost {
   /** Marks an attempt, appends it to the log, and returns the result with the recorded answers. */
   submit(request: AttemptRequest): Promise<AttemptResult>;
   /**
+   * Marks answers without logging them, with every judged part in one judge request: ranked
+   * games, reimplementations and reviews, which main records in the ladder log itself.
+   */
+  markBatch(entries: readonly BatchEntry[]): Promise<BatchMark[]>;
+  /**
    * Runs the player's own program for a code item, or for a trace or predict item already
    * attempted; ungraded and unlogged. One run at a time: a new run cancels the one before.
    */
@@ -65,6 +71,23 @@ export interface DrillHost {
   /** Runs the subconcept's trace and predict programs and lists recorded values that differ. */
   verify(subconceptId: string): Promise<Disagreement[]>;
   close(): Promise<void>;
+}
+
+/** One marked answer of a batch: the item's marks and its score. */
+export type BatchMark = Marked & Pick<AttemptResult, "score" | "correct" | "complete">;
+
+/** The score of marked parts: credit over the parts that were marked. */
+function scored(marked: Marked): BatchMark {
+  const counted = marked.parts.filter((p) => p.mark !== "unmarked");
+  const got = counted.reduce((sum, p) => sum + p.credit, 0);
+  const of = counted.length;
+  const complete = counted.length === marked.parts.length;
+  return {
+    ...marked,
+    score: { got, of },
+    correct: complete && of > 0 && got === of,
+    complete,
+  };
 }
 
 export function createDrillHost(options: DrillHostOptions): DrillHost {
@@ -111,19 +134,14 @@ export function createDrillHost(options: DrillHostOptions): DrillHost {
         request.answer,
       );
       const markingMs = Math.round(performance.now() - started);
-      const scored = marked.parts.filter((p) => p.mark !== "unmarked");
-      const got = scored.reduce((sum, p) => sum + p.credit, 0);
-      const of = scored.length;
-      const complete = scored.length === marked.parts.length;
+      const { complete, ...marks } = scored(marked);
       const result: Omit<AttemptResult, "logged"> = {
         attemptId: randomUUID(),
         subconceptId: s.id,
         ref: item.ref,
         kind: item.kind,
-        score: { got, of },
-        correct: complete && of > 0 && got === of,
+        ...marks,
         complete,
-        ...marked,
         durationMs: Math.round(request.durationMs),
         markingMs,
       };
@@ -147,6 +165,17 @@ export function createDrillHost(options: DrillHostOptions): DrillHost {
         markingMs,
       });
       return { ...result, logged };
+    },
+
+    async markBatch(entries) {
+      if (entries.some((e) => e.subconcept.track === "dsa")) pool.warm();
+      const marked = await markBatch(
+        pool,
+        options.judge,
+        options.judgeTimeoutMs ?? 60_000,
+        entries,
+      );
+      return marked.map(scored);
     },
 
     async runScratch(input) {
@@ -233,5 +262,6 @@ export function createDrillHost(options: DrillHostOptions): DrillHost {
   };
 }
 
+export type { BatchEntry } from "./batch";
 export type * from "./types";
 export type { Disagreement } from "./verify";

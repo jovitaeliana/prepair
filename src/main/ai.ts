@@ -56,12 +56,14 @@ function broadcast<E extends EventChannel>(channel: E, payload: PrepairEvents[E]
  * which also enforces closed book: no assistant session may start or answer while a match runs,
  * and starting a match ends every assistant session. The examiner gets the player's note for
  * the subconcept from the bundle; the assistant reads the bundle through read-only tools. A
- * graded match goes into the ladder log.
+ * graded match goes into the ladder log. `assertNotTesting` throws while a ranked game runs,
+ * which closes matches and the assistant too.
  */
 export function aiHandlers(
   notes: NotesBundle,
   ladder: Ladder,
   assertCanWrite?: () => void,
+  assertNotTesting?: () => void,
 ): { handlers: AiHandlers; claude: MainClaude } {
   const host = createAiHost();
   let cachedReady: { status: ReadyClaude; at: number } | null = null;
@@ -114,6 +116,7 @@ export function aiHandlers(
 
   function assistantEntry(sessionId: string): TrackedAssistant {
     if (matches.size > 0) throw new Error("The assistant is locked during a recall match");
+    assertNotTesting?.();
     const found = assistants.get(sessionId);
     if (!found) throw new Error(`No assistant session ${sessionId}`);
     return found;
@@ -175,6 +178,7 @@ export function aiHandlers(
       detectClaude: () => detect(true),
       async startMatch(subconceptId) {
         assertCanWrite?.();
+        assertNotTesting?.();
         const subconcept = await subconceptContent(subconceptId);
         if (!subconcept) throw new Error(`No content for subconcept ${subconceptId}`);
         const ready = await readyClaude();
@@ -222,6 +226,7 @@ export function aiHandlers(
 
       async startAssistant(context, earlier) {
         if (matches.size > 0) throw new Error("The assistant is locked during a recall match");
+        assertNotTesting?.();
         // The phase comes from the page, decided here and not by the model.
         const phase = assistantPhase(context);
         if (phase === "testing") throw new Error("The assistant is locked during Testing");

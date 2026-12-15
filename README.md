@@ -16,12 +16,13 @@ bun run build      # bundle main, preload and renderer into out/
 bun run start      # build, then launch the built app
 bun run typecheck
 bun run lint       # Biome lint and format check; `bun run format` fixes
-bun run test:e2e   # runs drills and host in parallel, then app, then pair, then account; spends subscription quota
+bun run test:e2e   # runs drills and host in parallel, then app, pair, account and games; spends subscription quota
 bun run test:e2e:drills # the drill engine over every content item, plus its failure modes (about 1.5 to 2 min)
 bun run test:e2e:host   # two recall matches and one assistant question straight through the AI host
 bun run test:e2e:app    # builds, then drives the app window: setup, every screen, the sidebar, drills, one match
 bun run test:e2e:pair   # builds, then app windows sign in, pair and sync over a local Convex backend and the WorkOS emulator
 bun run test:e2e:account # builds, then drives the account screens and the active-computer cover against the same
+bun run test:e2e:games  # builds, then plays placement, promotion and defence games, weekly drops and due work
 bun run package         # builds prepair.app, prepair.dmg, the update zip and latest.json into release/
 bun run test:packaged   # packages, then opens the app as Finder would and plays a drill
 bun run package:win     # Windows only: release/prepair-setup.exe and latest.yml
@@ -44,6 +45,8 @@ Each window signs in through its own main process: the test replaces `shell.open
 Player A connects through a TCP proxy the test cuts to play offline.
 The pair test checks sync through main's typed IPC and writes screenshots of both windows, the server's attempt rows and `result.json` to `artifacts/e2e-pair/<timestamp>/`.
 The account test drives the same through the screens only, clicking and typing, and writes a screenshot of every account and active-computer state to `artifacts/e2e-account/<timestamp>/`.
+The games test drives ranked play through main's typed IPC: solo players on a clock moved into January 2027 (`PREPAIR_CLOCK_OFFSET_MS`, set in main as it goes) and two signed-in computers and a partner against the same backend.
+It answers from the content files (`e2e/answers.ts`), has Claude Code write the oral defences a prepared player would (`e2e/defend.ts`), and writes `result.json` to `artifacts/e2e-games/<timestamp>/`.
 
 ## Drill engine
 
@@ -126,6 +129,44 @@ Signed in, each account has two logs in `accounts/<key>/`: `ladder-attempts.json
 A byte-offset cursor over the drill log (`drill-import.json`) catches up any unimported drill attempts in the background without blocking startup or re-reading the log on every drill.
 The player's own rank, RR today, activity and drill completions (`getDrillCompletion`, `getDrillCompletions`) are maintained incrementally in memory from the active log, so they show with no account and no network and follow the player across devices.
 
+### Ranked play
+
+`src/main/games.ts` runs placement probes, promotion games and rank defences, and the due work of the subconcept loop: next-day reimplementations and spaced reviews.
+The rules are in `src/shared/ladder.ts`, with every number a named constant at the top.
+
+- A game is two attempts in the ladder log: its start (id `gameId`), with its parts, and its end (`${gameId}:end`), with every part's score.
+  The fold scores the end, so the server and every computer agree, and the same game finished on two computers counts once.
+- `src/drill-host/game.ts` picks a game's items from existing content with a seeded generator: traces and predicts, trigger drills (and multiple choice in system design), one coding problem with hidden tests (a structured response in system design), and an oral defence of the coding answer.
+  Promotion and defence games take part of their trace and trigger items from the tiers below.
+  Views carry no `ref`, subconcept or pattern; part titles are "Trace 2", "Triggers 1", "Problem", "Oral defence".
+- Answers wait in `game.json` beside the active log and are all marked when the game ends, with one judge request for every judged part (`src/drill-host/batch.ts`).
+  A game is timed from its start; quitting keeps it, reopening resumes it while time remains, and one whose time ran out is scored on what was answered as soon as the app (or another computer of the account) opens.
+  An expired game that never got its end is scored as nothing when the next attempt arrives, so leaving cannot dodge a result.
+- Placement is offered per track until the player plays anything else there; probes start at the lowest tier with content, and a passed probe offers the next.
+- Each track has a weekly clock from its last ranked work (RR earned, or a ranked game ended).
+  A week without ranked work drops one subtier, worked out from timestamps when the state is read and recorded by the fold with the next attempt, so nothing is written at the moment of the drop.
+  The rank defence opens two days before a drop: a pass restarts the week, a fail drops a subtier at once.
+- A reimplementation is due from the calendar day after an exercise's first solve, in a blank editor against the same hidden tests, and pays once.
+  A spaced review serves one problem from a mastered subconcept, unlabelled, on the `REVIEW_INTERVALS_DAYS` schedule; a fail costs RR and starts the schedule again.
+- Starting, answering and finishing games and submitting due work are writes, refused on an inactive computer.
+  While a game runs, main refuses drills, recall matches, the assistant and due work.
+- `src/main/clock.ts` is ranked play's clock; `PREPAIR_CLOCK_OFFSET_MS` shifts it, read on every call.
+
+The renderer calls (all types in `src/shared/ipc.ts`):
+
+| Call | Gives |
+| --- | --- |
+| `getRanked()` and the `rankedChanged` event | Per track: placement on offer, the promotion game (available, cooling down until, or locked and why), the rank defence (available, or when it opens), the next weekly drop, drops not yet shown, the placed tier; the game in progress, the last result, and the due list for Today. |
+| `startGame(track, kind)` | The new game's view: parts, each part's item without its ref, time left. |
+| `getGame()` | The game in progress, resumed; finishes one that ran out first. |
+| `answerGamePart(gameId, part, answer)` | Saves an answer; it can change until the end. |
+| `runGameCode(gameId, part, program, entry?)` | An ungraded run of a coding part. |
+| `finishGame(gameId)`, `getGameResult(gameId)` | Score, pass, rank before and after, RR change, cooldown, the next probe, and per-part credit (feedback for the oral defence only). |
+| `startDue(dueId)`, `runDueCode(...)`, `submitDue(dueId, answer)` | A due reimplementation or review, unlabelled, and its marks, RR change and rank. |
+| `markDropsSeen()` | Clears the drops `getRanked` lists as not yet shown. |
+
+The standing's `defenceInDays` is the days until the next weekly drop, once three or fewer.
+
 ### Sign-in
 
 Accounts are WorkOS AuthKit users, and sign-in goes straight to Google (`provider=GoogleOAuth`), so Google must be enabled in the WorkOS environment.
@@ -155,7 +196,7 @@ On the first sign-in on a machine where no account has signed in before, solo pl
 A single serialized sync loop pulls from `attempts.mine` whenever `syncHeads.attemptsSeq` advances or on start and reconnect, then pushes pending attempts in batches of 50 through `attempts.submit`.
 When no other device wrote between the local cursor (`accounts/<key>/sync.json`, `{ lastSeq }`) and a batch, the device appends the confirmed attempts locally using the server's returned timestamps; otherwise it pulls in exact server `seq` order so every device converges on the same log and rank.
 Each attempt carries an id made on the device, and the server skips one it already has, so a retry or a crash between upload and local bookkeeping never counts twice.
-The server orders a player's attempts by arrival (`seq`) and dates each at the device's time, but never later than its own.
+The server orders a player's attempts by arrival (`seq`) and dates each at the device's time, but never later than its own, and folds each at that date, which every device then keeps.
 Main coalesces and diffs updates before pushing `ladderChanged`, `syncStatusChanged` and `completionsChanged` separately to the renderer, where hooks subscribe by store slice so partner activity or sync status changes do not re-render open drills or subconcept views.
 
 Sync states: `signed-out` (solo), `signing-in`, `offline`, `syncing` and `synced`.
@@ -196,7 +237,7 @@ On a shared machine, the first account that signs in claims the machine's notes 
 Paired partners read each other's synced notes on demand (`notes.partnerLatest` while the Pair screen is open, plus `listPartnerNotes` and `readPartnerNote`) and cannot write them.
 `notesChanged` carries `{ paths, treeChanged }` so only the affected open note tab reloads and the sidebar tree refreshes only when files or word counts change.
 
-Convex (`convex/`): `players` (the WorkOS identity's `tokenIdentifier`, name and character), `playerStandings` (partner-visible ranks, mastery count and 15-minute `recentRr` buckets), `playerState` (private fold state and `lastSeq`), `solvedItems` (O(1) solved item keys), `syncHeads` (per-player sync cursor for attempts and notes), `playerSessions` (active computer, liveness probe and handoff state), `noteMeta` (small indexed note metadata and soft-delete tombstones), `noteBodies` (unindexed note text), `groups`, `memberships`, `invites`, `attempts` and `activity`.
+Convex (`convex/`): `players` (the WorkOS identity's `tokenIdentifier`, name and character), `playerStandings` (partner-visible ranks, mastery count, 15-minute `recentRr` buckets and weekly clocks), `playerState` (private fold state, games and `lastSeq`; a player from before games gets their game state rebuilt from their log on their next upload), `solvedItems` (O(1) keys paid once: solved items and reimplemented exercises), `syncHeads` (per-player sync cursor for attempts and notes), `playerSessions` (active computer, liveness probe and handoff state), `noteMeta` (small indexed note metadata and soft-delete tombstones), `noteBodies` (unindexed note text), `groups`, `memberships`, `invites`, `attempts` and `activity`.
 Public functions: `players.ensure`, `players.update`, `players.watchHead`, `sessions.watch`, `sessions.enter`, `sessions.ackProbe`, `sessions.claimAfterProbe`, `sessions.requestTakeover`, `sessions.releaseHandoff`, `sessions.completeTakeover`, `sessions.release`, `pairs.createInvite`, `pairs.join`, `pairs.view`, `attempts.submit`, `attempts.mine`, `notes.upsertBatch`, `notes.changes`, `notes.getBodies`, `notes.partnerLatest`, `notes.partnerList`, `notes.partnerRead`; `attempts.recompute` (with its scheduled `recomputeStep`) is internal and replays a player's log in bounded batches.
 `pairs.view` takes no time cutoff, reads only the partner's standing and recent feed, and does not re-run on the caller's own devices or on attempts that change nothing visible.
 Functions learn who is calling only from the WorkOS token: `requirePlayer` in `convex/model.ts` looks the caller up by `tokenIdentifier` (`getPlayer` when signed out is allowed).
@@ -295,7 +336,7 @@ To deploy on Railway, once:
 
 ## Layout
 
-- `src/main`: Electron main process. `notes.ts` owns the notes folder; `notes-sync.ts` syncs notes and reads partner notes; `ladder.ts` the ladder log; `auth.ts` the WorkOS sign-in and session; `sync.ts` the signed-in account, upload and pair; `updates.ts` and `update-install.sh` the updater.
+- `src/main`: Electron main process. `notes.ts` owns the notes folder; `notes-sync.ts` syncs notes and reads partner notes; `ladder.ts` the ladder log; `games.ts` ranked games and due work; `auth.ts` the WorkOS sign-in and session; `sync.ts` the signed-in account, upload and pair; `updates.ts` and `update-install.sh` the updater.
 - `src/preload`: exposes the typed `window.prepair` bridge.
 - `src/shared/ipc.ts`: the IPC contract shared by main, preload and renderer.
 - `src/renderer`: React UI. Screens read view models (`src/shared/view-models.ts`) from `src/renderer/src/data`, which combines the page content main serves, the attempt log, the ladder snapshot, and sample data for what is not built yet.

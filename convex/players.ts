@@ -1,9 +1,9 @@
 // Players are WorkOS accounts. The app signs in through the system browser (src/main/auth.ts)
 // and calls `ensure` once per sign-in, so every other function can rely on `requirePlayer`.
 import { v } from "convex/values";
-import { initialLadder, storeRanks } from "../src/shared/ladder";
+import { initialLadder, storeGames, storeRanks } from "../src/shared/ladder";
 import { mutation, query } from "./_generated/server";
-import { character, fail, getPlayer, requirePlayer, syncHeadOf } from "./model";
+import { character, fail, getPlayer, requirePlayer, syncHeadOf, weekClocksOf } from "./model";
 
 function cleanName(name: string): string {
   const trimmed = name.trim();
@@ -41,10 +41,24 @@ export const ensure = mutation({
       name,
       character: args.character,
     });
-    const ranks = storeRanks(initialLadder().ranks);
+    const initial = initialLadder();
+    const ranks = storeRanks(initial.ranks);
     await Promise.all([
-      ctx.db.insert("playerStandings", { player, ranks, masteredCount: 0, recentRr: [] }),
-      ctx.db.insert("playerState", { player, lastSeq: 0, ranks, recallPaid: {}, mastered: [] }),
+      ctx.db.insert("playerStandings", {
+        player,
+        ranks,
+        masteredCount: 0,
+        recentRr: [],
+        weekClocks: weekClocksOf(initial.games),
+      }),
+      ctx.db.insert("playerState", {
+        player,
+        lastSeq: 0,
+        ranks,
+        recallPaid: {},
+        mastered: [],
+        games: storeGames(initial.games),
+      }),
       ctx.db.insert("syncHeads", { player, attemptsSeq: 0, notesTs: ctx.db.vars.commitTs }),
     ]);
     return { playerId: player, name, character: args.character, created: true };

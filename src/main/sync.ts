@@ -21,9 +21,17 @@ import { z } from "zod";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import type { IpcHandlers, LadderData, LadderSnapshot, SyncStatus } from "../shared/ipc";
-import { type Attempt, loadRanks, playerStanding, rrSinceBuckets } from "../shared/ladder";
-import type { CharacterId, PlayerIdentity } from "../shared/view-models";
+import {
+  type Attempt,
+  loadRanks,
+  playerStanding,
+  rrSinceBuckets,
+  TRACKS,
+  weeklyDrops,
+} from "../shared/ladder";
+import type { ActivityItem, CharacterId, PlayerIdentity, Track } from "../shared/view-models";
 import { type Auth, type AuthUser, openAuth, SignInError, workosConfig } from "./auth";
+import { nextDay, now, startOfDay } from "./clock";
 import { type Ladder, ladderPath, readLog } from "./ladder";
 
 type SyncHandlers = Pick<
@@ -166,31 +174,48 @@ async function writeJson(path: string, value: unknown): Promise<void> {
   await rename(temp, path);
 }
 
-function startOfToday(): number {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-}
-
 function msToMidnight(): number {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() - now.getTime();
+  const at = now();
+  return nextDay(at) - at;
 }
 
-/** The partner and their activity, once the group is full. */
+/**
+ * The partner and their activity, once the group is full. Their weekly drops since their last
+ * attempt show now, from their weekly clocks: their server rank is as of their last attempt.
+ */
 function pairOf(view: PairView | null): LadderSnapshot["pair"] {
   if (!view || view.pairedAt === null || view.code === null) return null;
   const partner = view.partners[0];
   if (!partner) return null;
+  const at = now();
+  const ranks = loadRanks(partner.ranks);
+  const clocks: Record<Track, number | null> = { dsa: null, "system-design": null };
+  for (const clock of partner.weekClocks) clocks[clock.track] = clock.at;
+  const drops = TRACKS.flatMap(
+    (track) => weeklyDrops(track, ranks[track], clocks[track], at).drops,
+  ).map(
+    (drop): ActivityItem => ({
+      id: `drop:${drop.track}:${drop.at}`,
+      actor: "partner",
+      at: drop.at,
+      event: { kind: "rank-dropped", ...drop },
+    }),
+  );
   return {
     partner: playerStanding(
       { name: partner.name, character: partner.character },
-      loadRanks(partner.ranks),
+      ranks,
       partner.masteredCount,
-      rrSinceBuckets(partner.recentRr, startOfToday()),
+      rrSinceBuckets(partner.recentRr, startOfDay(at)),
+      clocks,
+      at,
     ),
-    partnerActivity: view.activity
-      .filter((a) => a.player === partner.id)
-      .map((a) => ({ id: a.id, actor: "partner", at: a.at, event: a.event })),
+    partnerActivity: [
+      ...view.activity
+        .filter((a) => a.player === partner.id)
+        .map((a): ActivityItem => ({ id: a.id, actor: "partner", at: a.at, event: a.event })),
+      ...drops,
+    ].sort((a, b) => b.at - a.at),
     pairedAt: view.pairedAt,
     code: view.code,
   };

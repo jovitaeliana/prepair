@@ -118,7 +118,7 @@ export interface SubconceptDrills {
 // the renderer.
 
 const text = (max: number) => z.string().max(max);
-const ProgramAnswerSchema = z.union([
+export const ProgramAnswerSchema = z.union([
   text(100_000),
   z
     .array(
@@ -205,6 +205,7 @@ export const ScratchRunRequestSchema = z.strictObject({
 export type ItemRef = z.infer<typeof ItemRefSchema>;
 export type Section = z.infer<typeof SectionSchema>;
 export type Answer = z.infer<typeof AnswerSchema>;
+export type ProgramAnswer = z.infer<typeof ProgramAnswerSchema>;
 export type OutcomeAnswer = z.infer<typeof OutcomeAnswerSchema>;
 export type FollowUpAnswer = z.infer<typeof FollowUpAnswerSchema>;
 export type AttemptRequest = z.infer<typeof AttemptRequestSchema>;

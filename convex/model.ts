@@ -4,10 +4,14 @@ import { ConvexError, type Infer, v } from "convex/values";
 import {
   type Attempt,
   type RecentRrBucket,
+  type StoredTrackGames,
   type StoredTrackRank,
   TIERS,
+  TRACKS,
+  type TrackGames,
+  weekClocks,
 } from "../src/shared/ladder";
-import type { ActivityEvent, CharacterId, TrackRank } from "../src/shared/view-models";
+import type { ActivityEvent, CharacterId, Track, TrackRank } from "../src/shared/view-models";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 
@@ -24,32 +28,76 @@ export const recentRrBucket = v.object({
 });
 export const character = v.union(v.literal("crab"), v.literal("turtle"));
 
-const attemptBase = {
-  id: v.string(),
-  at: v.number(),
-  subconceptId: v.string(),
-  contentVersion: v.string(),
+const stamp = { id: v.string(), at: v.number(), contentVersion: v.string() };
+const attemptBase = { ...stamp, subconceptId: v.string() };
+const section = v.union(
+  v.literal("drills"),
+  v.literal("exercises"),
+  v.literal("multipleChoice"),
+  v.literal("structured"),
+  v.literal("design"),
+);
+const marks = {
+  section,
+  itemId: v.string(),
+  got: v.number(),
+  of: v.number(),
+  correct: v.boolean(),
+  complete: v.boolean(),
 };
+const gameKind = v.union(v.literal("placement"), v.literal("promotion"), v.literal("defence"));
+const gameStamp = { ...stamp, kind: gameKind, gameId: v.string(), track, tier };
+const gamePart = v.union(
+  v.object({
+    category: v.union(v.literal("trace"), v.literal("trigger"), v.literal("coding")),
+    subconceptId: v.string(),
+    section,
+    itemId: v.string(),
+    weight: v.number(),
+  }),
+  v.object({ category: v.literal("defence"), of: v.number(), weight: v.number() }),
+);
 
 export const attempt = v.union(
-  v.object({
-    ...attemptBase,
-    kind: v.literal("item"),
-    section: v.union(
-      v.literal("drills"),
-      v.literal("exercises"),
-      v.literal("multipleChoice"),
-      v.literal("structured"),
-      v.literal("design"),
-    ),
-    itemId: v.string(),
-    got: v.number(),
-    of: v.number(),
-    correct: v.boolean(),
-    complete: v.boolean(),
-  }),
+  v.object({ ...attemptBase, ...marks, kind: v.literal("item") }),
   v.object({ ...attemptBase, kind: v.literal("recall"), percent: v.number(), voided: v.boolean() }),
+  v.object({ ...attemptBase, ...marks, kind: v.literal("reimplement") }),
+  v.object({ ...attemptBase, ...marks, kind: v.literal("review") }),
+  v.object({
+    ...gameStamp,
+    phase: v.literal("start"),
+    seed: v.number(),
+    durationMs: v.number(),
+    parts: v.array(gamePart),
+  }),
+  v.object({
+    ...gameStamp,
+    phase: v.literal("end"),
+    results: v.array(v.object({ got: v.number(), of: v.number() })),
+  }),
 );
+
+/** A track's game state (TrackGames), private to the player. */
+export const storedTrackGames = v.object({
+  track,
+  weekFrom: v.union(v.number(), v.null()),
+  cooldownUntil: v.number(),
+  placementNext: v.union(tier, v.null()),
+  placedTier: tier,
+  open: v.union(
+    v.object({
+      id: v.string(),
+      kind: gameKind,
+      tier,
+      startedAt: v.number(),
+      endsAt: v.number(),
+      parts: v.array(gamePart),
+    }),
+    v.null(),
+  ),
+});
+/** Each track's weekly clock (weekClock), on partner-visible standings for weekly drops. */
+export const weekClock = v.object({ track, at: v.union(v.number(), v.null()) });
 
 export const activityEvent = v.union(
   v.object({
@@ -67,7 +115,19 @@ export const activityEvent = v.union(
   v.object({ kind: v.literal("mastered"), subconcept: v.string(), rr: v.number() }),
   v.object({ kind: v.literal("review-passed") }),
   v.object({ kind: v.literal("review-failed"), rr: v.number() }),
+  v.object({ kind: v.literal("reimplemented"), subconcept: v.string(), rr: v.number() }),
+  v.object({
+    kind: v.literal("game"),
+    game: gameKind,
+    track,
+    tier,
+    percent: v.number(),
+    passed: v.boolean(),
+    rr: v.number(),
+    rank,
+  }),
   v.object({ kind: v.literal("rank-reached"), track, rank }),
+  v.object({ kind: v.literal("rank-dropped"), track, rank, at: v.number() }),
   v.object({ kind: v.literal("streak"), days: v.number() }),
 );
 
@@ -77,6 +137,7 @@ const agree = <_ extends true>() => undefined;
 agree<Same<Infer<typeof attempt>, Attempt>>();
 agree<Same<Infer<typeof activityEvent>, ActivityEvent>>();
 agree<Same<Infer<typeof storedTrackRank>, StoredTrackRank>>();
+agree<Same<Infer<typeof storedTrackGames>, StoredTrackGames>>();
 agree<Same<Infer<typeof recentRrBucket>, RecentRrBucket>>();
 agree<Same<Infer<typeof trackRank>, TrackRank>>();
 agree<Same<Infer<typeof character>, CharacterId>>();
@@ -161,4 +222,10 @@ export function membersOf(ctx: QueryCtx, group: Id<"groups">) {
     .query("memberships")
     .withIndex("by_group", (q) => q.eq("group", group))
     .collect();
+}
+
+/** Each track's weekly clock, as partner-visible standings keep it. */
+export function weekClocksOf(games: Readonly<Record<Track, TrackGames>>) {
+  const clocks = weekClocks(games);
+  return TRACKS.map((track) => ({ track, at: clocks[track] }));
 }

@@ -8,7 +8,9 @@
 // matches passed and the rest of ./sample.ts are sample data. A subconcept's rows come from main
 // (getSubconceptPage), drills, exercises and questions from the drill engine (getDrills), and
 // their completion from the synced ladder log (getDrillCompletion, completionsChanged). Content
-// files never reach the renderer.
+// files never reach the renderer. Ranked play (placement, promotion and defence games, due
+// reimplementations and reviews, weekly drops) comes from main's ranked status (getRanked,
+// rankedChanged); the game and due screens call window.prepair directly.
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { CURRICULUM_MAP } from "../../../content/map";
 import type {
@@ -17,12 +19,13 @@ import type {
   LadderData,
   NotesSyncStatus,
   PartnerLatestNote,
+  RankedStatus,
   SessionStatus,
   SubconceptCompletion,
   SubconceptDrills,
   SyncStatus,
 } from "../../../shared/ipc";
-import { playerStanding, START_RANK } from "../../../shared/ladder";
+import { GAMES, PLACEMENT_TIERS, playerStanding, START_RANK } from "../../../shared/ladder";
 import type {
   LadderView,
   PairView,
@@ -57,6 +60,8 @@ interface Store extends sample.Pages {
   partnerLatest: PartnerLatestNote | null;
   /** Which computer is active for the signed-in account. Null until main first answers. */
   session: SessionStatus | null;
+  /** Ranked games on offer, the game in progress and due work. Null until main first answers. */
+  ranked: RankedStatus | null;
 }
 
 let store: Store = {
@@ -69,6 +74,7 @@ let store: Store = {
   notesSync: null,
   partnerLatest: null,
   session: null,
+  ranked: null,
 };
 const listeners = new Set<() => void>();
 
@@ -144,6 +150,13 @@ void window.prepair.getSessionStatus().then(
     if (store.session === null) set({ ...store, session });
   },
   (e: unknown) => console.error(`The session status did not load: ${message(e)}`),
+);
+window.prepair.on("rankedChanged", (ranked) => set({ ...store, ranked }));
+void window.prepair.getRanked().then(
+  (ranked) => {
+    if (store.ranked === null) set({ ...store, ranked });
+  },
+  (e: unknown) => console.error(`Ranked play did not load: ${message(e)}`),
 );
 window.prepair.on("completionsChanged", ({ subconceptIds }) => {
   void refreshLoadedCompletions(subconceptIds);
@@ -295,10 +308,14 @@ export function sessionBlocked(): boolean {
 }
 
 /** The standing shown before main's first snapshot arrives: the start of the ladder. */
-const startStanding = playerStanding(fallbackIdentity, START_RANK, 0, {
-  dsa: 0,
-  "system-design": 0,
-});
+const startStanding = playerStanding(
+  fallbackIdentity,
+  START_RANK,
+  0,
+  { dsa: 0, "system-design": 0 },
+  { dsa: null, "system-design": null },
+  0,
+);
 
 /** Both players: the local one from the ladder snapshot and profile, the partner once paired. */
 function usePlayers() {
@@ -350,13 +367,20 @@ export function useNotesSyncStatus(): NotesSyncStatus | null {
   return status;
 }
 
+/** Ranked games on offer per track, the game in progress, the last result and due work. */
+export function useRanked(): RankedStatus | null {
+  return useSelect((s) => s.ranked);
+}
+
 export function useShell(): ShellView {
   const { me, partner } = usePlayers();
-  return { me, partner, dueCount: sample.due.length };
+  const dueCount = useSelect((s) => s.ranked?.due.length ?? 0);
+  return { me, partner, dueCount };
 }
 
 export function useToday(): TodayView {
   const { me, partner, partnerActivity } = usePlayers();
+  const due = useSelect((s) => s.ranked?.due ?? NO_DUE);
   const sampleState = useSelect((s) => s.sample);
   const hashPage = useSelect((s) => s.pages[sample.HASH_TRACKING_ID]);
   const hashCompletion = useSelect((s) => s.completions[sample.HASH_TRACKING_ID]);
@@ -372,22 +396,25 @@ export function useToday(): TodayView {
   return {
     me,
     partner,
-    due: sample.due,
+    due,
     next,
     partnerActivity,
   };
 }
+
+const NO_DUE: RankedStatus["due"] = [];
 
 export function useLadder(track: Track): LadderView {
   const { me, partner } = usePlayers();
   const sampleState = useSelect((s) => s.sample);
   const pages = useSelect((s) => s.pages);
   const completions = useSelect((s) => s.completions);
+  const placedTier = useSelect((s) => s.ranked?.tracks[track].placedTier ?? START_RANK[track].tier);
   // Only non-mastered in-progress subconcepts need completion data to determine their current step.
   useEnsureCompletions(sample.inProgressIds(sampleState));
   return useMemo(
-    () => sample.ladder(sampleState, { pages, completions }, me, partner, track),
-    [sampleState, pages, completions, me, partner, track],
+    () => sample.ladder(sampleState, { pages, completions }, me, partner, track, placedTier),
+    [sampleState, pages, completions, me, partner, track, placedTier],
   );
 }
 
@@ -486,8 +513,25 @@ export function usePair(): PairView {
   };
 }
 
+/**
+ * The placement main offers: DSA's while it is offered, else system design's, else the probes a
+ * new player would take in DSA.
+ */
 export function usePlacement(): PlacementView {
-  return sample.placement;
+  const ranked = useSelect((s) => s.ranked);
+  return useMemo(() => {
+    const offered =
+      ranked?.tracks.dsa.placement ?? ranked?.tracks["system-design"].placement ?? null;
+    const track: Track =
+      ranked?.tracks.dsa.placement || !ranked?.tracks["system-design"].placement
+        ? "dsa"
+        : "system-design";
+    return {
+      track,
+      tiers: offered?.probes ?? [...PLACEMENT_TIERS.dsa],
+      minutesEach: GAMES.placement.minutes,
+    };
+  }, [ranked]);
 }
 
 function setSample(next: sample.SampleState): void {

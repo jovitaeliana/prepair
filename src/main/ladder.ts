@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { app } from "electron";
 import { z } from "zod";
 import type { Grade } from "../ai-host/grade";
-import type { Subconcept } from "../content/schema";
+import { type Subconcept, TierSchema, TrackSchema } from "../content/schema";
 import {
   type ItemCompletion,
   type ItemRef,
@@ -21,39 +21,80 @@ import {
 } from "../drill-host/types";
 import type { RecallResult, Standing } from "../shared/ipc";
 import {
+  type Applied,
   type Attempt,
   applyAttempt,
+  eventAt,
   initialLadder,
   type LadderState,
+  ladderAt,
+  paidKey,
   playerStanding,
   RECALL_PASS_PERCENT,
   type RecentRrBucket,
   recordRecentRr,
   rrSinceBuckets,
-  solvedItemKey,
+  type WeeklyDrop,
+  weekClocks,
 } from "../shared/ladder";
-import type { ActivityItem } from "../shared/view-models";
+import type { ActivityItem, Track, TrackRank } from "../shared/view-models";
+import { now, startOfDay } from "./clock";
 import { drillLogPath } from "./drills";
 
 const base = {
   id: z.string().min(1).max(64),
   at: z.number(),
-  subconceptId: z.string().min(1).max(200),
   contentVersion: z.string().max(64),
 };
-
-const AttemptSchema = z.discriminatedUnion("kind", [
+const subconceptBase = { ...base, subconceptId: z.string().min(1).max(200) };
+const marks = {
+  section: ItemRefSchema.shape.section,
+  itemId: z.string().min(1).max(200),
+  got: z.number(),
+  of: z.number(),
+  correct: z.boolean(),
+  complete: z.boolean(),
+};
+const gameBase = {
+  ...base,
+  kind: z.enum(["placement", "promotion", "defence"]),
+  gameId: z.string().min(1).max(60),
+  track: TrackSchema,
+  tier: TierSchema,
+};
+const GamePartSchema = z.discriminatedUnion("category", [
   z.object({
-    ...base,
-    kind: z.literal("item"),
+    category: z.enum(["trace", "trigger", "coding"]),
+    subconceptId: z.string(),
     section: ItemRefSchema.shape.section,
-    itemId: z.string().min(1).max(200),
-    got: z.number(),
-    of: z.number(),
-    correct: z.boolean(),
-    complete: z.boolean(),
+    itemId: z.string(),
+    weight: z.number(),
   }),
-  z.object({ ...base, kind: z.literal("recall"), percent: z.number(), voided: z.boolean() }),
+  z.object({ category: z.literal("defence"), of: z.number(), weight: z.number() }),
+]);
+
+const AttemptSchema = z.union([
+  z.object({ ...subconceptBase, ...marks, kind: z.literal("item") }),
+  z.object({
+    ...subconceptBase,
+    kind: z.literal("recall"),
+    percent: z.number(),
+    voided: z.boolean(),
+  }),
+  z.object({ ...subconceptBase, ...marks, kind: z.literal("reimplement") }),
+  z.object({ ...subconceptBase, ...marks, kind: z.literal("review") }),
+  z.object({
+    ...gameBase,
+    phase: z.literal("start"),
+    seed: z.number(),
+    durationMs: z.number(),
+    parts: z.array(GamePartSchema),
+  }),
+  z.object({
+    ...gameBase,
+    phase: z.literal("end"),
+    results: z.array(z.object({ got: z.number(), of: z.number() })),
+  }),
 ]) satisfies z.ZodType<Attempt>;
 
 /** What the ladder needs of a drill log record. Other fields are ignored. */
@@ -104,76 +145,118 @@ async function writeAtomic(path: string, content: string): Promise<void> {
   await rename(temp, path);
 }
 
-function startOfToday(): number {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-}
-
 /** Most feed lines kept per player. */
 const FEED = 40;
 
+/**
+ * What the due work (next-day reimplementations and spaced reviews, src/main/games.ts) is worked
+ * out from, kept beside the fold.
+ */
+export interface DueState {
+  /** Exercises by "subconceptId/exercises/itemId": when first answered all right. */
+  solvedAt: Map<string, number>;
+  /** Reimplementations by the same key: whether one passed, and when the last was made. */
+  reimplemented: Map<string, { passed: boolean; lastAt: number }>;
+  /**
+   * Mastered subconcepts' spaced reviews: the step along REVIEW_INTERVALS_DAYS, when the last
+   * review (or the mastery) was, and how many reviews were made.
+   */
+  reviews: Map<string, { step: number; lastAt: number; count: number }>;
+}
+
 /** Incremental fold accumulator; uses a Set for solved keys so each step is O(1). */
 interface FoldAcc {
-  ranks: LadderState["ranks"];
+  state: Omit<LadderState, "solved">;
   solved: Set<string>;
-  recallPaid: Record<string, number>;
-  mastered: string[];
   recentRr: RecentRrBucket[];
   /** Newest last, capped at FEED. */
   activity: ActivityItem[];
+  /** Weekly drops the fold applied, newest last, capped at FEED. */
+  drops: WeeklyDrop[];
+  due: DueState;
 }
 
 function emptyFold(): FoldAcc {
-  const init = initialLadder();
+  const { solved: _solved, ...state } = initialLadder();
   return {
-    ranks: { ...init.ranks },
+    state,
     solved: new Set(),
-    recallPaid: {},
-    mastered: [],
     recentRr: [],
     activity: [],
+    drops: [],
+    due: { solvedAt: new Map(), reimplemented: new Map(), reviews: new Map() },
   };
 }
 
 function cloneFold(acc: FoldAcc): FoldAcc {
   return {
-    ranks: { ...acc.ranks },
+    state: { ...acc.state },
     solved: new Set(acc.solved),
-    recallPaid: { ...acc.recallPaid },
-    mastered: [...acc.mastered],
     recentRr: [...acc.recentRr],
     activity: [...acc.activity],
+    drops: [...acc.drops],
+    due: {
+      solvedAt: new Map(acc.due.solvedAt),
+      reimplemented: new Map(acc.due.reimplemented),
+      reviews: new Map(acc.due.reviews),
+    },
   };
 }
 
-function applyToFold(acc: FoldAcc, attempt: Attempt, now: number): ReturnType<typeof applyAttempt> {
-  const key = attempt.kind === "item" ? solvedItemKey(attempt) : null;
-  const miniState: LadderState = {
-    ranks: acc.ranks,
-    solved: key && acc.solved.has(key) ? [key] : [],
-    recallPaid: acc.recallPaid,
-    mastered: acc.mastered,
-  };
-  const step = applyAttempt(miniState, attempt);
-  acc.ranks = step.state.ranks;
-  if (key && step.state.solved.length > miniState.solved.length) acc.solved.add(key);
-  acc.recallPaid = step.state.recallPaid;
-  acc.mastered = step.state.mastered;
-  if (step.track && step.rr !== 0) {
-    acc.recentRr = recordRecentRr(acc.recentRr, attempt.at, step.track, step.rr, now);
+const exerciseKey = (subconceptId: string, itemId: string) => `${subconceptId}/exercises/${itemId}`;
+
+/** Keeps the due work's inputs up to date with one applied attempt. */
+function trackDue(due: DueState, attempt: Attempt, step: Applied): void {
+  if (!step.track) return;
+  for (const event of step.events) {
+    if (event.kind === "mastered" && "subconceptId" in attempt) {
+      due.reviews.set(attempt.subconceptId, { step: 0, lastAt: attempt.at, count: 0 });
+    }
   }
+  if (attempt.kind === "item" && attempt.section === "exercises" && attempt.correct) {
+    const key = exerciseKey(attempt.subconceptId, attempt.itemId);
+    if (!due.solvedAt.has(key)) due.solvedAt.set(key, attempt.at);
+  } else if (attempt.kind === "reimplement") {
+    const key = exerciseKey(attempt.subconceptId, attempt.itemId);
+    const passed = (due.reimplemented.get(key)?.passed ?? false) || attempt.correct;
+    due.reimplemented.set(key, { passed, lastAt: attempt.at });
+  } else if (attempt.kind === "review") {
+    const was = due.reviews.get(attempt.subconceptId) ?? { step: 0, lastAt: 0, count: 0 };
+    due.reviews.set(attempt.subconceptId, {
+      step: attempt.correct ? was.step + 1 : 0,
+      lastAt: attempt.at,
+      count: was.count + 1,
+    });
+  }
+}
+
+function applyToFold(acc: FoldAcc, attempt: Attempt, at: number): Applied {
+  const key = paidKey(attempt);
+  const step = applyAttempt(
+    { ...acc.state, solved: key && acc.solved.has(key) ? [key] : [] },
+    attempt,
+  );
+  const { solved, ...state } = step.state;
+  acc.state = state;
+  if (key && solved.includes(key)) acc.solved.add(key);
+  if (step.track && step.rr !== 0) {
+    acc.recentRr = recordRecentRr(acc.recentRr, attempt.at, step.track, step.rr, at);
+  }
+  trackDue(acc.due, attempt, step);
   if (step.events.length > 0) {
     for (const [n, event] of step.events.entries()) {
       acc.activity.push({
         id: `${attempt.id}:${n}`,
         actor: "me",
-        at: attempt.at,
+        at: eventAt(event, attempt.at),
         event,
       });
+      if (event.kind === "rank-dropped") acc.drops.push({ ...event });
     }
     if (acc.activity.length > FEED) {
       acc.activity.splice(0, acc.activity.length - FEED);
     }
+    if (acc.drops.length > FEED) acc.drops.splice(0, acc.drops.length - FEED);
   }
   return step;
 }
@@ -216,6 +299,13 @@ function addCompletion(index: CompletionIndex, attempt: Attempt): void {
 
 export type LadderTarget = { kind: "solo" } | { kind: "account"; dir: string };
 
+/** What recorded attempts did: each one's step, and the ranks before and after them all. */
+export interface Recorded {
+  before: Record<Track, TrackRank>;
+  after: Record<Track, TrackRank>;
+  steps: Applied[];
+}
+
 export interface LadderChange {
   /** Subconcepts whose item completion changed, or null after an account switch. */
   subconceptIds: string[] | null;
@@ -250,6 +340,15 @@ export interface Ladder {
   appendConfirmed(attempts: readonly Attempt[]): Promise<void>;
   /** Removes refused (`bad-input`) attempts from the pending outbox so they do not retry forever. */
   dropPending(ids: readonly string[]): Promise<void>;
+  /** The active log's fold (rank, mastery, games) and the due work's inputs. Do not mutate. */
+  current(): Promise<{ state: Omit<LadderState, "solved">; due: DueState; drops: WeeklyDrop[] }>;
+  /**
+   * Appends local attempts, in order, to the outbox and returns what they did, worked out on the
+   * state they apply to.
+   */
+  record(attempts: readonly Attempt[]): Promise<Recorded>;
+  /** The folder of the active log: user data when solo, accounts/<key> when signed in. */
+  folder(): string;
   /** Records a graded recall match; the attempt id is the match id. */
   recordRecall(matchId: string, subconcept: Subconcept, grade: Grade): Promise<RecallResult>;
   /** What the last graded match on the subconcept did to the player's rank. */
@@ -317,13 +416,13 @@ export function openLadder(start: LadderTarget = { kind: "solo" }): Ladder {
   const listeners = new Set<(change: LadderChange) => void>();
   const recalls = new Map<string, Promise<RecallResult>>();
 
-  function rebuildCombined(state: LoadedLogs, now = Date.now()): void {
+  function rebuildCombined(state: LoadedLogs, at = now()): void {
     if (state.pending.length === 0) {
       state.combinedFold = state.confirmedFold;
       return;
     }
     const acc = cloneFold(state.confirmedFold);
-    for (const a of state.pending) applyToFold(acc, a, now);
+    for (const a of state.pending) applyToFold(acc, a, at);
     state.combinedFold = acc;
   }
 
@@ -339,12 +438,12 @@ export function openLadder(start: LadderTarget = { kind: "solo" }): Ladder {
     const confirmedIds = new Set<string>();
     const confirmedFold = emptyFold();
     const confirmedCompletions: CompletionIndex = new Map();
-    const now = Date.now();
+    const at = now();
     for (const a of confirmedRaw) {
       if (confirmedIds.has(a.id)) continue;
       confirmedIds.add(a.id);
       confirmed.push(a);
-      applyToFold(confirmedFold, a, now);
+      applyToFold(confirmedFold, a, at);
       addCompletion(confirmedCompletions, a);
     }
     const pending: Attempt[] = [];
@@ -363,7 +462,7 @@ export function openLadder(start: LadderTarget = { kind: "solo" }): Ladder {
       combinedFold: confirmedFold,
       confirmedCompletions,
     };
-    rebuildCombined(state, now);
+    rebuildCombined(state, at);
     return state;
   }
 
@@ -400,13 +499,13 @@ export function openLadder(start: LadderTarget = { kind: "solo" }): Ladder {
     const { pendingPath } = targetPaths(target);
     await mkdir(dirname(pendingPath), { recursive: true });
     await appendFile(pendingPath, fresh.map((a) => `${JSON.stringify(a)}\n`).join(""), "utf8");
-    const now = Date.now();
+    const at = now();
     if (state.combinedFold === state.confirmedFold) {
       state.combinedFold = cloneFold(state.confirmedFold);
     }
     for (const a of fresh) {
       state.pending.push(a);
-      applyToFold(state.combinedFold, a, now);
+      applyToFold(state.combinedFold, a, at);
     }
     emit({ subconceptIds: itemSubconcepts(fresh) });
   }
@@ -437,6 +536,28 @@ export function openLadder(start: LadderTarget = { kind: "solo" }): Ladder {
     }
   }
 
+  async function current(): Promise<{
+    state: Omit<LadderState, "solved">;
+    due: DueState;
+    drops: WeeklyDrop[];
+  }> {
+    const { combinedFold } = await ensureLoaded();
+    return { state: combinedFold.state, due: combinedFold.due, drops: combinedFold.drops };
+  }
+
+  function record(attempts: readonly Attempt[]): Promise<Recorded> {
+    return serializeWrite(async () => {
+      const state = await ensureLoaded();
+      const fold = cloneFold(state.combinedFold);
+      const at = now();
+      // The ranks as the player saw them: with weekly drops since the last attempt.
+      const before = ladderAt({ ...fold.state, solved: [] }, at).state.ranks;
+      const steps = attempts.map((a) => applyToFold(fold, a, at));
+      await appendPendingUnlocked(attempts);
+      return { before, after: fold.state.ranks, steps };
+    });
+  }
+
   return {
     async attempts() {
       const state = await ensureLoaded();
@@ -454,18 +575,32 @@ export function openLadder(start: LadderTarget = { kind: "solo" }): Ladder {
     async mine() {
       const state = await ensureLoaded();
       const fold = state.combinedFold;
-      const rrToday = rrSinceBuckets(fold.recentRr, startOfToday());
+      const at = now();
+      const rrToday = rrSinceBuckets(fold.recentRr, startOfDay(at));
       const {
         name: _n,
         character: _c,
         ...standing
       } = playerStanding(
         { name: "", character: "crab" },
-        fold.ranks,
-        fold.mastered.length,
+        fold.state.ranks,
+        fold.state.mastered.length,
         rrToday,
+        weekClocks(fold.state.games),
+        at,
       );
-      return { standing, activity: [...fold.activity].reverse() };
+      // Weekly drops since the last attempt show now; the fold records them with the next one.
+      const pending = ladderAt({ ...fold.state, solved: [] }, at).drops.map(
+        (drop): ActivityItem => ({
+          id: `drop:${drop.track}:${drop.at}`,
+          actor: "me",
+          at: drop.at,
+          event: { kind: "rank-dropped", ...drop },
+        }),
+      );
+      // Newest first; a stable sort keeps an attempt's own events in their newest-first order.
+      const activity = [...pending, ...[...fold.activity].reverse()].sort((a, b) => b.at - a.at);
+      return { standing, activity };
     },
 
     async completion(subconceptId, refs) {
@@ -594,10 +729,10 @@ export function openLadder(start: LadderTarget = { kind: "solo" }): Ladder {
             freshConfirmed.map((a) => `${JSON.stringify(a)}\n`).join(""),
             "utf8",
           );
-          const now = Date.now();
+          const at = now();
           for (const a of freshConfirmed) {
             state.confirmed.push(a);
-            applyToFold(state.confirmedFold, a, now);
+            applyToFold(state.confirmedFold, a, at);
             addCompletion(state.confirmedCompletions, a);
           }
         }
@@ -636,11 +771,18 @@ export function openLadder(start: LadderTarget = { kind: "solo" }): Ladder {
       });
     },
 
+    current,
+    record,
+
+    folder() {
+      return target.kind === "solo" ? app.getPath("userData") : target.dir;
+    },
+
     recordRecall(matchId, subconcept, grade) {
       const result = (async (): Promise<RecallResult> => {
         const attempt: Attempt = {
           id: matchId,
-          at: Date.now(),
+          at: now(),
           subconceptId: subconcept.id,
           contentVersion: createHash("sha256")
             .update(JSON.stringify(subconcept.rubric))
@@ -650,24 +792,24 @@ export function openLadder(start: LadderTarget = { kind: "solo" }): Ladder {
           percent: grade.overallPercent,
           voided: grade.voided,
         };
-        // Wait for queued writes, so the state before is the state this attempt applies to.
-        await writes;
-        const state = await ensureLoaded();
-        const beforeFold = cloneFold(state.combinedFold);
-        const beforeRanks = { ...beforeFold.ranks };
-        const step = applyToFold(beforeFold, attempt, Date.now());
-        await serializeWrite(() => appendPendingUnlocked([attempt])).catch((error: unknown) => {
-          // The result still stands; the match is not in the log, so it will not sync.
+        const passed = !grade.voided && grade.overallPercent >= RECALL_PASS_PERCENT;
+        const track = subconcept.track;
+        try {
+          const { before, after, steps } = await record([attempt]);
+          return {
+            track,
+            before: before[track],
+            after: after[track],
+            rrGained: steps[0]?.rr ?? 0,
+            passed,
+          };
+        } catch (error) {
+          // The result stands; the match is not in the log, so it will not sync.
           console.error("The recall match could not be written to the ladder log:", error);
-        });
-        const track = step.track ?? subconcept.track;
-        return {
-          track,
-          before: beforeRanks[track],
-          after: step.state.ranks[track],
-          rrGained: step.rr,
-          passed: !grade.voided && grade.overallPercent >= RECALL_PASS_PERCENT,
-        };
+          const { state } = await current();
+          const rank = state.ranks[track];
+          return { track, before: rank, after: rank, rrGained: 0, passed };
+        }
       })();
       recalls.set(subconcept.id, result);
       return result;

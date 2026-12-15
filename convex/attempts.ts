@@ -8,15 +8,21 @@ import {
   type Applied,
   type Attempt,
   applyAttempt,
+  deriveLadder,
+  eventAt,
   initialLadder,
   type LadderState,
+  loadGames,
   loadRanks,
+  paidKey,
   recordRecentRr,
-  solvedItemKey,
+  storeGames,
   storeRanks,
+  type TrackGames,
 } from "../src/shared/ladder";
+import type { Track } from "../src/shared/view-models";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx, mutation, query } from "./_generated/server";
 import {
   attempt,
@@ -25,8 +31,10 @@ import {
   requirePlayer,
   standingOf,
   stateOf,
+  storedTrackGames,
   storedTrackRank,
   syncHeadOf,
+  weekClocksOf,
 } from "./model";
 
 /** Most attempts per upload. */
@@ -38,18 +46,78 @@ const MiB = 1 << 20;
 const finite = (n: number) => Number.isFinite(n);
 const short = (s: string, max: number) => s.length >= 1 && s.length <= max;
 
+/** Most parts a game may have. */
+const MAX_PARTS = 20;
+/** The longest a game may run. */
+const MAX_GAME_MS = 4 * 3_600_000;
+
+const score = (got: number, of: number) => finite(got) && finite(of) && got >= 0 && got <= of;
+
 /** Checks what the validator cannot: lengths, finite numbers and scores in range. */
 function checkAttempt(a: Attempt): void {
-  const ok =
-    short(a.id, 64) &&
-    short(a.subconceptId, 200) &&
-    a.contentVersion.length <= 64 &&
-    finite(a.at) &&
-    a.at > 0 &&
-    (a.kind === "item"
-      ? short(a.itemId, 200) && finite(a.got) && finite(a.of) && a.got >= 0 && a.got <= a.of
-      : finite(a.percent) && a.percent >= 0 && a.percent <= 100);
+  const base = short(a.id, 64) && a.contentVersion.length <= 64 && finite(a.at) && a.at > 0;
+  let ok = base;
+  switch (a.kind) {
+    case "item":
+    case "reimplement":
+    case "review":
+      ok &&= short(a.subconceptId, 200) && short(a.itemId, 200) && score(a.got, a.of);
+      break;
+    case "recall":
+      ok &&= short(a.subconceptId, 200) && finite(a.percent) && a.percent >= 0;
+      ok &&= a.percent <= 100;
+      break;
+    default:
+      ok &&= short(a.gameId, 60);
+      if (a.phase === "start") {
+        ok &&=
+          a.id === a.gameId &&
+          finite(a.seed) &&
+          finite(a.durationMs) &&
+          a.durationMs > 0 &&
+          a.durationMs <= MAX_GAME_MS &&
+          a.parts.length >= 1 &&
+          a.parts.length <= MAX_PARTS &&
+          a.parts.every(
+            (p) =>
+              finite(p.weight) &&
+              p.weight >= 0 &&
+              (p.category === "defence"
+                ? Number.isInteger(p.of) && p.of >= 0 && p.of < a.parts.length
+                : short(p.subconceptId, 200) && short(p.itemId, 200)),
+          );
+      } else {
+        ok &&=
+          a.id === `${a.gameId}:end` &&
+          a.results.length <= MAX_PARTS &&
+          a.results.every((r) => score(r.got, r.of));
+      }
+  }
   if (!ok) fail("bad-input", `Attempt ${a.id.slice(0, 64)} is malformed`);
+}
+
+/** True when two per-track lists hold the same values, whatever their key order. */
+function sameRows<T extends { track: Track }>(a: readonly T[], b: readonly T[]): boolean {
+  const key = (row: T) =>
+    JSON.stringify(Object.entries(row).sort(([x], [y]) => x.localeCompare(y)));
+  return a.length === b.length && a.every((row, i) => b[i] !== undefined && key(row) === key(b[i]));
+}
+
+/**
+ * The player's game state. A player from before games existed has none stored: it is rebuilt
+ * once by folding their whole log, so the server agrees with the app, which folds the same log.
+ */
+async function gamesOf(
+  ctx: MutationCtx,
+  state: Doc<"playerState">,
+): Promise<Record<Track, TrackGames>> {
+  if (state.games) return loadGames(state.games);
+  if (state.lastSeq === 0) return initialLadder().games;
+  const rows = await ctx.db
+    .query("attempts")
+    .withIndex("by_player_seq", (q) => q.eq("player", state.player))
+    .collect();
+  return deriveLadder(rows.map((r) => ({ ...r.attempt, at: r.at }))).state.games;
 }
 
 /** Writes what applying one attempt did: its feed lines. */
@@ -61,7 +129,7 @@ async function writeActivity(
   applied: Applied,
 ): Promise<void> {
   for (const [n, event] of applied.events.entries()) {
-    await ctx.db.insert("activity", { player, at, clientId, n, event });
+    await ctx.db.insert("activity", { player, at: eventAt(event, at), clientId, n, event });
   }
 }
 
@@ -113,15 +181,9 @@ export const submit = mutation({
       }
     }
 
-    const itemKeys = [
-      ...new Set(
-        uniqueBatch
-          .filter((a): a is Extract<Attempt, { kind: "item" }> => a.kind === "item" && a.correct)
-          .map(solvedItemKey),
-      ),
-    ];
+    const itemKeys = [...new Set(uniqueBatch.flatMap((a) => paidKey(a) ?? []))];
 
-    const [existingAttempts, existingSolved] = await Promise.all([
+    const [existingAttempts, existingSolved, games] = await Promise.all([
       Promise.all(
         uniqueBatch.map((a) =>
           ctx.db
@@ -140,6 +202,7 @@ export const submit = mutation({
             .unique(),
         ),
       ),
+      gamesOf(ctx, stateDoc),
     ]);
 
     const solvedSet = new Set<string>();
@@ -156,6 +219,7 @@ export const submit = mutation({
       solved: [...solvedSet],
       recallPaid: stateDoc.recallPaid,
       mastered: stateDoc.mastered,
+      games,
     };
     const prevSeq = stateDoc.lastSeq;
     let lastSeq = prevSeq;
@@ -169,11 +233,12 @@ export const submit = mutation({
       const a = uniqueBatch[i];
       if (!a) continue;
       const prevSolvedCount = ladder.solved.length;
-      const applied = applyAttempt(ladder, a);
+      const at = Math.min(a.at, now);
+      // Folded at the time it is stored with, so every device folds the same log the same way.
+      const applied = applyAttempt(ladder, { ...a, at });
       ladder = applied.state;
       lastSeq += 1;
       accepted += 1;
-      const at = Math.min(a.at, now);
       assigned.push({ id: a.id, seq: lastSeq, at });
       await ctx.db.insert("attempts", {
         player: player._id,
@@ -184,8 +249,9 @@ export const submit = mutation({
         track: applied.track,
         rr: applied.rr,
       });
-      if (a.kind === "item" && ladder.solved.length > prevSolvedCount) {
-        await ctx.db.insert("solvedItems", { player: player._id, key: solvedItemKey(a) });
+      const key = paidKey(a);
+      if (key && ladder.solved.length > prevSolvedCount) {
+        await ctx.db.insert("solvedItems", { player: player._id, key });
       }
       await writeActivity(ctx, player._id, a.id, at, applied);
       if (applied.track && applied.rr !== 0) {
@@ -201,13 +267,22 @@ export const submit = mutation({
         ranks,
         recallPaid: ladder.recallPaid,
         mastered: ladder.mastered,
+        games: storeGames(ladder.games),
       });
       await ctx.db.patch("syncHeads", headDoc._id, { attemptsSeq: lastSeq });
-      if (standingChanged || ladder.mastered.length !== standingDoc.masteredCount) {
+      const clocks = weekClocksOf(ladder.games);
+      const storedClocks = standingDoc.weekClocks ?? weekClocksOf(initialLadder().games);
+      if (
+        standingChanged ||
+        ladder.mastered.length !== standingDoc.masteredCount ||
+        !sameRows(ranks, standingDoc.ranks) ||
+        !sameRows(clocks, storedClocks)
+      ) {
         await ctx.db.patch("playerStandings", standingDoc._id, {
           ranks,
           masteredCount: ladder.mastered.length,
           recentRr,
+          weekClocks: clocks,
         });
       }
     }
@@ -260,6 +335,7 @@ const recomputePhase = v.union(
     ranks: v.array(storedTrackRank),
     recallPaid: v.record(v.string(), v.number()),
     mastered: v.array(v.string()),
+    games: v.array(storedTrackGames),
     recentRr: v.array(recentRrBucket),
   }),
 );
@@ -337,6 +413,7 @@ export const recomputeStep = internalMutation({
               ranks: storeRanks(initialLadder().ranks),
               recallPaid: {},
               mastered: [],
+              games: storeGames(initialLadder().games),
               recentRr: [],
             },
       });
@@ -349,14 +426,7 @@ export const recomputeStep = internalMutation({
       .withIndex("by_player_seq", (q) => q.eq("player", player).gt("seq", phase.afterSeq))
       .take(RECOMPUTE_BATCH);
 
-    const itemKeys = [
-      ...new Set(
-        rows
-          .map((r) => r.attempt)
-          .filter((a): a is Extract<Attempt, { kind: "item" }> => a.kind === "item" && a.correct)
-          .map(solvedItemKey),
-      ),
-    ];
+    const itemKeys = [...new Set(rows.flatMap((r) => paidKey(r.attempt) ?? []))];
     const existingSolved = await Promise.all(
       itemKeys.map((key) =>
         ctx.db
@@ -376,6 +446,7 @@ export const recomputeStep = internalMutation({
       solved: [...solvedSet],
       recallPaid: phase.recallPaid,
       mastered: phase.mastered,
+      games: loadGames(phase.games),
     };
     let recentRr = phase.recentRr;
     let lastSeq = phase.afterSeq;
@@ -383,15 +454,16 @@ export const recomputeStep = internalMutation({
 
     for (const row of rows) {
       const prevSolvedCount = ladder.solved.length;
-      const applied = applyAttempt(ladder, row.attempt);
+      const applied = applyAttempt(ladder, { ...row.attempt, at: row.at });
       ladder = applied.state;
       lastSeq = row.seq;
       processed += 1;
       if (row.track !== applied.track || row.rr !== applied.rr) {
         await ctx.db.patch("attempts", row._id, { track: applied.track, rr: applied.rr });
       }
-      if (row.attempt.kind === "item" && ladder.solved.length > prevSolvedCount) {
-        await ctx.db.insert("solvedItems", { player, key: solvedItemKey(row.attempt) });
+      const key = paidKey(row.attempt);
+      if (key && ladder.solved.length > prevSolvedCount) {
+        await ctx.db.insert("solvedItems", { player, key });
       }
       await writeActivity(ctx, player, row.clientId, row.at, applied);
       if (applied.track && applied.rr !== 0) {
@@ -412,6 +484,7 @@ export const recomputeStep = internalMutation({
           ranks,
           recallPaid: ladder.recallPaid,
           mastered: ladder.mastered,
+          games: storeGames(ladder.games),
           recentRr,
         },
       });
@@ -429,6 +502,7 @@ export const recomputeStep = internalMutation({
         ranks,
         recallPaid: ladder.recallPaid,
         mastered: ladder.mastered,
+        games: storeGames(ladder.games),
       });
     }
     if (standingDoc) {
@@ -436,6 +510,7 @@ export const recomputeStep = internalMutation({
         ranks,
         masteredCount: ladder.mastered.length,
         recentRr,
+        weekClocks: weekClocksOf(ladder.games),
       });
     }
     if (headDoc) {

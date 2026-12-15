@@ -51,6 +51,19 @@ const api = {
   joinPair: (code) => invoke("joinPair", code),
   getSessionStatus: () => invoke("getSessionStatus"),
   takeOverSession: () => invoke("takeOverSession"),
+  // Ranked play (src/main/games.ts).
+  getRanked: () => invoke("getRanked"),
+  startGame: (track, kind) => invoke("startGame", track, kind),
+  getGame: () => invoke("getGame"),
+  answerGamePart: (gameId, part, answer) => invoke("answerGamePart", gameId, part, answer),
+  runGameCode: (gameId, part, program, entry) =>
+    invoke("runGameCode", gameId, part, program, entry),
+  finishGame: (gameId) => invoke("finishGame", gameId),
+  getGameResult: (gameId) => invoke("getGameResult", gameId),
+  startDue: (dueId) => invoke("startDue", dueId),
+  runDueCode: (dueId, program, entry) => invoke("runDueCode", dueId, program, entry),
+  submitDue: (dueId, answer) => invoke("submitDue", dueId, answer),
+  markDropsSeen: () => invoke("markDropsSeen"),
   saveNoteNow(path, content) {
     ipcRenderer.sendSync(SAVE_NOTE_NOW, path, content);
   },

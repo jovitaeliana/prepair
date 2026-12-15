@@ -1,0 +1,937 @@
+// End-to-end test of ranked play at the level of main's typed IPC: placement probes, promotion
+// games, rank defences, weekly drops, next-day reimplementations and spaced reviews, in built app
+// instances with their own user data and notes folders, against the isolated Convex backend and
+// WorkOS emulator of ./cloud.mts. Items are marked by the real drill engine and, for judged
+// parts and the oral defence, by the player's Claude Code, once per game.
+// Solo players run on a clock moved into January 2027 (PREPAIR_CLOCK_OFFSET_MS, set in main as
+// the test goes), so they can cross days and weeks; they are signed out, so the server never sees
+// those times. Signed-in players keep the machine's time, since the server dates attempts no
+// later than its own clock; a partner's weekly drops are seen by moving the viewer's clock.
+// Right answers come from the content files through e2e/answers.ts, found by reading the game's
+// start attempt from the player's own log on disk: the page never sees which items a game uses.
+// Results go to artifacts/e2e-games/<timestamp>/result.json.
+//
+// Ways ranked play can fail, and the test that covers each:
+// - Placement is offered to a player who has played, or not to a new one; a passed probe does not
+//   place above its tier or a failed one does not end placement; placement after play changes a
+//   rank: "placement".
+// - An old log (items and recall matches from before games) folds to another rank, or is offered
+//   placement: "an old log folds as before".
+// - A game view names its subconcept, pattern or item, or carries a ref, hidden test or answer:
+//   "placement" and "promotion pass".
+// - The promotion game opens below 100 RR in subtier 3, a pass does not promote, exactly 80 percent
+//   passes, a 40 to 80 percent result does not cost RR or start the cooldown, the cooldown does
+//   not hold, or below 40 does not demote: "promotion pass", "promotion miss", "promotion demote".
+// - Quitting mid-game loses the game or its answers, a game resumed after its time ran out can
+//   still be answered, or one that ran out while the app was closed is never scored (a way to
+//   dodge a result): "promotion miss".
+// - Finishing twice pays twice, or a finished game takes answers: "promotion pass".
+// - The weekly drop applies twice, is not applied while away, drops below the lowest rank, or is
+//   not shown as "since you last looked" once and only once: "weekly drops and the rank defence".
+// - A defence game is offered outside its window, a pass does not hold the rank, a fail does not
+//   drop it, or a defence in progress when the week ends drops the rank anyway: the same test.
+// - Day boundaries: a reimplementation due on the day of the solve, not due at midnight, paying
+//   twice, or due again after a pass; a spaced review that ignores its interval, a fail that
+//   costs no RR or does not reset the interval: "reimplementation and spaced review".
+// - Drills, matches, the assistant or due work stay open during a game: "a game closes the rest".
+// - A write (starting, answering, finishing, due work) is accepted on an inactive computer, a game
+//   started on one computer cannot resume on another, or the same game finished on two computers
+//   counts twice or differently on the server: "one account, two computers".
+// - New attempt kinds are refused by the server, an attempt uploaded twice counts twice, the
+//   server's fold (or its replay) differs from the app's, or a player from before games has no
+//   game state: "one account, two computers" and "recompute".
+// - The partner does not see a game result, or a weekly drop shows on one computer but not
+//   another (it derives from timestamps and the viewer's clock): "the partner sees games and drops".
+// Not driven here, and why they hold: a device clock ahead of the server's changes only what that
+// device shows until its attempts upload, since the server dates them no later than its own clock
+// and every device folds that date; ranked work that arrives late by sync, dated before a drop that was already shown, undoes that
+// drop wherever the log is folded, because drops are worked out from the log's timestamps.
+//
+// Runs under Node's test runner, like the other app suites. Run with `bun run test:e2e:games`,
+// which builds first. Needs Claude Code signed in, and the network once for the backend binary.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import type { Answer, GameKind, GameView, LadderSnapshot } from "../src/shared/ipc";
+import type { Attempt, GamePart } from "../src/shared/ladder";
+import type { PlayedAnswers } from "./answers";
+import {
+  appOf,
+  backendUrl,
+  baseEnv,
+  convexCli,
+  launch,
+  type Person,
+  type Player,
+  pageOf,
+  quit,
+  root,
+  signIn,
+  startCloud,
+  stopCloud,
+  table,
+  takeOver,
+  tokenFor,
+  untilCondition,
+  untilLadder,
+  untilSession,
+  work,
+} from "./cloud.mts";
+
+const artifactDir = join(
+  root,
+  "artifacts",
+  "e2e-games",
+  new Date().toISOString().replace(/[:.]/g, "-"),
+);
+const checks: { name: string; detail: string }[] = [];
+function passed(name: string, detail: string): void {
+  checks.push({ name, detail });
+}
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const WEEK = 7 * DAY;
+/** Solo players' "now": a Monday at noon, local time, in January 2027. */
+const T = new Date(2027, 0, 4, 12).getTime();
+
+const GOLD = [
+  "dsa.searching-and-sorting.binary-search-basics",
+  "dsa.searching-and-sorting.elementary-sorting",
+  "dsa.arrays.hash-tracking",
+  "dsa.arrays.frequency-counting",
+  "dsa.arrays.complement-and-index-lookup",
+  "dsa.two-pointers.converging-pointers",
+  "dsa.two-pointers.read-and-write-pointers",
+  "dsa.linked-lists.traversal-and-deletion",
+  "dsa.linked-lists.fast-and-slow-pointers",
+  "dsa.stacks.stack-matching",
+] as const;
+const SORTING = "dsa.searching-and-sorting.elementary-sorting";
+
+// ---------------------------------------------------------------------------------------------
+// Players, clocks and logs
+
+function solo(name: string): Player {
+  return {
+    name,
+    person: "ada",
+    character: "crab",
+    userData: join(work, name),
+    url: () => backendUrl,
+  };
+}
+
+/** Launches a player with main's clock at `at` (the machine's time when omitted). */
+function start(player: Player, at?: number): Promise<unknown> {
+  return launch(
+    player,
+    at === undefined ? {} : { PREPAIR_CLOCK_OFFSET_MS: String(at - Date.now()) },
+  );
+}
+
+/** Moves main's clock to `at`. */
+async function setClock(player: Player, at: number): Promise<void> {
+  await appOf(player).evaluate((_electron, offset) => {
+    process.env.PREPAIR_CLOCK_OFFSET_MS = String(offset);
+  }, at - Date.now());
+}
+
+/** A recall match at 100 percent: it masters the subconcept and pays 30 RR. */
+const mastery = (id: string, subconceptId: string, at: number): Attempt => ({
+  id,
+  at,
+  subconceptId,
+  contentVersion: "e2e",
+  kind: "recall",
+  percent: 100,
+  voided: false,
+});
+
+/** Writes a solo player's attempt log before their first launch, as an earlier version did. */
+function seedLog(player: Player, attempts: Attempt[]): void {
+  mkdirSync(player.userData, { recursive: true });
+  writeFileSync(
+    join(player.userData, "ladder-attempts.jsonl"),
+    attempts.map((a) => `${JSON.stringify(a)}\n`).join(""),
+  );
+}
+
+/** Every attempt in every log under the player's user data folder. */
+function logOf(player: Player): Attempt[] {
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) walk(path);
+      else if (/^(ladder|pending)-attempts\.jsonl$/.test(name)) files.push(path);
+    }
+  };
+  walk(player.userData);
+  return files.flatMap((f) =>
+    readFileSync(f, "utf8")
+      .split("\n")
+      .filter((l) => l.trim())
+      .map((l) => JSON.parse(l) as Attempt),
+  );
+}
+
+/** A game's parts, from its start attempt in the player's log. */
+function partsOf(player: Player, gameId: string): GamePart[] {
+  const found = logOf(player).find((a) => a.id === gameId && "phase" in a && a.phase === "start");
+  assert.ok(found && "parts" in found, `the start of ${gameId} is in the log`);
+  return found.parts;
+}
+
+/** True when `a` is within `slack` of `b`: main's clock keeps running while the test waits. */
+const near = (a: number | null | undefined, b: number, slack = 10 * MINUTE) =>
+  typeof a === "number" && a >= b && a - b <= slack;
+
+const ranked = (p: Player) => pageOf(p).evaluate(() => window.prepair.getRanked());
+const ladderOf = (p: Player) => pageOf(p).evaluate(() => window.prepair.getLadder());
+const startGame = (p: Player, track: "dsa" | "system-design", kind: GameKind) =>
+  pageOf(p).evaluate((a) => window.prepair.startGame(a.track, a.kind), { track, kind });
+const finishGame = (p: Player, gameId: string) =>
+  pageOf(p).evaluate((id) => window.prepair.finishGame(id), gameId);
+const dsaRank = (s: LadderSnapshot) => {
+  const t = s.me.tracks.dsa;
+  return t.state === "ranked" ? t.rank : null;
+};
+const rankText = (s: LadderSnapshot) => {
+  const r = dsaRank(s);
+  return r ? `${r.tier} ${r.subtier} ${r.rr}` : "locked";
+};
+
+// ---------------------------------------------------------------------------------------------
+// Right answers, from the content files
+
+const played: Record<string, PlayedAnswers> = {};
+
+function loadAnswers(ids: string[]): void {
+  const missing = ids.filter((id) => !(id in played));
+  if (missing.length === 0) return;
+  const run = (args: string[]) =>
+    JSON.parse(
+      execFileSync("bun", ["e2e/answers.ts", ...args], { cwd: root, env: baseEnv() }).toString(),
+    );
+  Object.assign(played, run(missing));
+}
+
+/** The solution a coding answer gives, as the oral defence talks about it. */
+function solutionText(answer: Answer | null): string {
+  if (answer?.kind === "code") {
+    const p = answer.program;
+    return typeof p === "string" ? p : p.map((f) => `# ${f.path}\n${f.code}`).join("\n\n");
+  }
+  if (answer?.kind === "form") return Object.values(answer.fields).join("\n\n");
+  return "";
+}
+
+/**
+ * The right answer to each part, or null to leave it unanswered. The oral defence is written by
+ * Claude Code as a prepared player would (e2e/defend.ts), about the coding answer given here.
+ */
+function rightAnswers(
+  view: GameView,
+  parts: GamePart[],
+  skip: (p: GamePart) => boolean = () => false,
+) {
+  loadAnswers([
+    ...new Set(parts.flatMap((p) => (p.category === "defence" ? [] : [p.subconceptId]))),
+  ]);
+  const answers = parts.map((part): Answer | null => {
+    if (skip(part) || part.category === "defence") return null;
+    const found = played[part.subconceptId]?.[`${part.section}/${part.itemId}`];
+    assert.ok(found, `a recorded answer for ${part.subconceptId} ${part.itemId}`);
+    return found.right;
+  });
+  for (const [i, part] of parts.entries()) {
+    if (part.category !== "defence" || skip(part)) continue;
+    const input = JSON.stringify({
+      questions: view.parts[i]?.item.prompt ?? [],
+      solution: solutionText(answers[part.of] ?? null),
+    });
+    const text = execFileSync("bun", ["e2e/defend.ts"], { cwd: root, env: baseEnv(), input })
+      .toString()
+      .trim();
+    assert.ok(text.length > 0, "a defence was written");
+    answers[i] = { kind: "written", text };
+  }
+  return answers;
+}
+
+async function answerAll(
+  player: Player,
+  view: GameView,
+  answers: (Answer | null)[],
+): Promise<GameView> {
+  let last = view;
+  for (const [part, answer] of answers.entries()) {
+    if (!answer) continue;
+    last = await pageOf(player).evaluate(
+      (a) => window.prepair.answerGamePart(a.id, a.part, a.answer),
+      {
+        id: view.id,
+        part,
+        answer,
+      },
+    );
+  }
+  return last;
+}
+
+/** Checks a game view shows no subconcept, item or answer. */
+function assertUnlabelled(view: GameView, parts: GamePart[]): void {
+  const json = JSON.stringify(view);
+  for (const part of parts) {
+    if (part.category === "defence") continue;
+    assert.ok(!json.includes(part.subconceptId), `the view does not name ${part.subconceptId}`);
+  }
+  assert.ok(!/"ref"|"reference"|"tests":\[|"expected"|"looksFor"|"recorded"/.test(json));
+  for (const p of view.parts) {
+    assert.match(p.title, /^(Trace|Triggers|Problem|Oral defence)( \d)?$/);
+    assert.equal(p.item.title, p.title);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+
+before(async () => {
+  mkdirSync(artifactDir, { recursive: true });
+  await startCloud();
+});
+
+after(async () => {
+  writeFileSync(
+    join(artifactDir, "result.json"),
+    `${JSON.stringify({ backend: backendUrl, solo: new Date(T).toISOString(), checks }, null, 2)}\n`,
+  );
+  await stopCloud();
+});
+
+test("an old log folds as before", async () => {
+  // Ten masteries and a drill from before games existed, with a three-week gap between them: they
+  // fold to Gold 3 at 100 RR, as they did, and placement is not offered.
+  const old = solo("old");
+  const at = Date.UTC(2026, 10, 2);
+  seedLog(old, [
+    ...GOLD.slice(0, 5).map((id, i) => mastery(`old-m${i}`, id, at + i * MINUTE)),
+    ...GOLD.slice(5).map((id, i) => mastery(`old-n${i}`, id, at + 3 * WEEK + i * MINUTE)),
+  ]);
+  await start(old, Date.UTC(2026, 11, 10));
+  const snapshot = await ladderOf(old);
+  assert.equal(rankText(snapshot), "gold 3 100");
+  const status = await ranked(old);
+  assert.equal(status.tracks.dsa.placement, null);
+  assert.equal(status.tracks.dsa.promotion.state, "available");
+  assert.equal(status.tracks.dsa.drops.length, 0);
+  await quit(old);
+  passed(
+    "old log",
+    "items and recall matches with a three-week gap before 16 Dec 2026 fold to Gold 3 100, no placement, no drops",
+  );
+});
+
+test("placement", async () => {
+  const p = solo("placement");
+  await start(p, T);
+  let status = await ranked(p);
+  assert.deepEqual(status.tracks.dsa.placement?.probes, [
+    "bronze",
+    "silver",
+    "gold",
+    "platinum",
+    "diamond",
+    "master",
+  ]);
+  assert.equal(status.tracks["system-design"].placement?.tier, "gold");
+  assert.equal(status.tracks.dsa.nextDropAt, null);
+
+  const view = await startGame(p, "dsa", "placement");
+  const parts = partsOf(p, view.id);
+  assert.deepEqual(
+    parts.map((x) => x.category),
+    ["trace", "trace", "trigger", "coding"],
+  );
+  assertUnlabelled(view, parts);
+  await assert.rejects(startGame(p, "system-design", "placement"), /in progress/);
+  await answerAll(p, view, rightAnswers(view, parts));
+  const result = await finishGame(p, view.id);
+  assert.equal(result.passed, true, JSON.stringify(result));
+  assert.deepEqual(result.after, { tier: "silver", subtier: 1, rr: 0 });
+  assert.equal(result.nextProbe, "silver");
+  // Finishing again returns the same result and changes nothing.
+  assert.deepEqual(await finishGame(p, view.id), result);
+
+  status = await ranked(p);
+  assert.equal(status.tracks.dsa.placement?.tier, "silver");
+  const second = await startGame(p, "dsa", "placement");
+  const failed = await finishGame(p, second.id);
+  assert.equal(failed.passed, false);
+  assert.equal(failed.percent, 0);
+  assert.deepEqual(failed.after, { tier: "silver", subtier: 1, rr: 0 });
+  status = await ranked(p);
+  assert.equal(status.tracks.dsa.placement, null);
+  assert.equal(status.tracks.dsa.placedTier, "silver");
+  assert.ok(near(status.tracks.dsa.nextDropAt, T + WEEK), "the probe started the week");
+  const snapshot = await ladderOf(p);
+  assert.equal(rankText(snapshot), "silver 1 0");
+  assert.ok(snapshot.myActivity.some((a) => a.event.kind === "game" && a.event.passed));
+  await quit(p);
+  passed(
+    "placement",
+    `bronze probe ${result.percent}% passed to Silver 1, silver probe left blank failed and ended placement at Silver 1; views carried no labels`,
+  );
+});
+
+/** Ten gold masteries an hour before T: Gold 3 at 100 RR. */
+const goldThree = (prefix: string) =>
+  GOLD.map((id, i) => mastery(`${prefix}-m${i}`, id, T - HOUR + i * 1000));
+
+test("promotion pass", async () => {
+  const p = solo("promote");
+  seedLog(p, goldThree("promote"));
+  await start(p, T);
+  let status = await ranked(p);
+  assert.deepEqual(status.tracks.dsa.promotion, {
+    state: "available",
+    tier: "gold",
+    minutes: 45,
+    passPercent: 80,
+  });
+  const view = await startGame(p, "dsa", "promotion");
+  const parts = partsOf(p, view.id);
+  assert.deepEqual(
+    parts.map((x) => x.category),
+    ["trace", "trace", "trace", "trigger", "trigger", "coding", "defence"],
+  );
+  assertUnlabelled(view, parts);
+  // Cumulative: some items come from tiers below Gold.
+  const tiers = execFileSync(
+    "bun",
+    [
+      "-e",
+      `import { CURRICULUM_MAP } from "./src/content/map"; console.log(JSON.stringify(CURRICULUM_MAP.dsa.map(t => [t.tier, t.patterns.flatMap(p => p.subconcepts.map(s => s.id))])))`,
+    ],
+    { cwd: root, env: baseEnv() },
+  ).toString();
+  const tierOf = new Map<string, string>(
+    (JSON.parse(tiers) as [string, string[]][]).flatMap(([tier, ids]) =>
+      ids.map((id) => [id, tier]),
+    ),
+  );
+  const below = parts.filter(
+    (x) => x.category !== "defence" && tierOf.get(x.subconceptId) !== "gold",
+  );
+  assert.ok(below.length >= 1, "a promotion game draws on the tiers below");
+  // Drills and due work are closed while it runs.
+  await assert.rejects(
+    pageOf(p).evaluate((r) => window.prepair.submitDrillAttempt(r), {
+      subconceptId: "dsa.arrays.hash-tracking",
+      ref: { section: "drills" as const, id: "x" },
+      answer: { kind: "written" as const, text: "" },
+      durationMs: 1,
+    }),
+    /ranked game is in progress/,
+  );
+  await assert.rejects(
+    pageOf(p).evaluate((c) => window.prepair.startAssistant(c), { page: "today" as const }),
+    /ranked game is in progress/,
+  );
+  passed(
+    "a game closes the rest",
+    "drills and the assistant were refused while the promotion game ran",
+  );
+
+  await answerAll(p, view, rightAnswers(view, parts));
+  const result = await finishGame(p, view.id);
+  assert.equal(result.passed, true, JSON.stringify(result));
+  assert.ok(result.percent > 80);
+  assert.deepEqual(result.after, { tier: "platinum", subtier: 1, rr: 0 });
+  assert.deepEqual(await finishGame(p, view.id), result);
+  await assert.rejects(
+    pageOf(p).evaluate((a) => window.prepair.answerGamePart(a.id, 0, a.answer), {
+      id: view.id,
+      answer: { kind: "written" as const, text: "late" },
+    }),
+    /ended/,
+  );
+  status = await ranked(p);
+  assert.equal(status.game, null);
+  assert.equal(status.lastResult?.gameId, view.id);
+  const snapshot = await ladderOf(p);
+  assert.equal(rankText(snapshot), "platinum 1 0");
+  assert.equal(
+    snapshot.myActivity.filter((a) => a.event.kind === "game" && a.event.game === "promotion")
+      .length,
+    1,
+  );
+  writeFileSync(join(artifactDir, "promotion-pass.json"), `${JSON.stringify(result, null, 2)}\n`);
+  await quit(p);
+  passed(
+    "promotion pass",
+    `${result.percent}% with the oral defence judged once: Gold 3 to Platinum 1`,
+  );
+});
+
+test("promotion miss", async () => {
+  // Everything right but the oral defence (left blank, so 80 percent at most); the app quits
+  // mid-game, reopens with the game and its answers, and the time runs out with it closed.
+  const p = solo("miss");
+  seedLog(p, goldThree("miss"));
+  await start(p, T);
+  const view = await startGame(p, "dsa", "promotion");
+  const parts = partsOf(p, view.id);
+  const answers = rightAnswers(view, parts, (x) => x.category === "defence");
+  await answerAll(p, view, answers);
+  await quit(p);
+
+  await start(p, T + 10 * MINUTE);
+  const resumed = await pageOf(p).evaluate(() => window.prepair.getGame());
+  assert.equal(resumed?.id, view.id);
+  assert.ok(resumed && resumed.timeLeftMs <= 40 * MINUTE && resumed.timeLeftMs > 30 * MINUTE);
+  assert.deepEqual(
+    resumed.parts.map((x) => x.answer !== null),
+    answers.map((a) => a !== null),
+  );
+  await quit(p);
+
+  // Reopened after the deadline: the game is scored on what was answered, and cannot be dodged.
+  await start(p, T + 2 * HOUR);
+  const status = await ranked(p);
+  assert.equal(status.game, null);
+  const result = status.lastResult;
+  assert.ok(result, "the game was finished when the app opened");
+  assert.equal(result.timedOut, true);
+  assert.ok(result.percent >= 40 && result.percent <= 80, `${result.percent}%`);
+  assert.equal(result.passed, false);
+  assert.equal(result.rrChange, -30);
+  assert.deepEqual(result.after, { tier: "gold", subtier: 3, rr: 70 });
+  assert.ok(result.cooldownUntil && result.cooldownUntil > T + 45 * MINUTE);
+  assert.equal(status.tracks.dsa.promotion.state, "locked");
+  await assert.rejects(startGame(p, "dsa", "promotion"), /100 RR/);
+  await assert.rejects(
+    pageOf(p).evaluate(
+      (a) => window.prepair.answerGamePart(a, 0, { kind: "written", text: "x" }),
+      view.id,
+    ),
+    /ended|No such game/,
+  );
+  await quit(p);
+  passed(
+    "promotion miss",
+    `quit mid-game, resumed with ${answers.filter(Boolean).length} answers kept, reopened after the deadline: scored ${result.percent}%, -30 RR to Gold 3 70, cooldown until ${new Date(result.cooldownUntil).toISOString()}`,
+  );
+});
+
+test("promotion demote", async () => {
+  const p = solo("demote");
+  seedLog(p, goldThree("demote"));
+  await start(p, T);
+  const view = await startGame(p, "dsa", "promotion");
+  const result = await finishGame(p, view.id);
+  assert.equal(result.percent, 0);
+  assert.deepEqual(result.after, { tier: "gold", subtier: 2, rr: 50 });
+  assert.equal(result.cooldownUntil, null);
+  await quit(p);
+  passed(
+    "promotion demote",
+    "an empty promotion game scored 0% and demoted Gold 3 to Gold 2 at 50 RR",
+  );
+});
+
+test("weekly drops and the rank defence", async () => {
+  // One mastery at T: Gold 1, 30 RR, and the week's clock starts.
+  const p = solo("weekly");
+  seedLog(p, [mastery("weekly-m0", "dsa.arrays.hash-tracking", T)]);
+  await start(p, T + 4 * DAY);
+  let status = await ranked(p);
+  const track = status.tracks.dsa;
+  assert.equal(track.nextDropAt, T + WEEK);
+  assert.deepEqual(track.defence, { state: "closed", opensAt: T + 5 * DAY });
+  await assert.rejects(startGame(p, "dsa", "defence"), /opens two days before/);
+  let snapshot = await ladderOf(p);
+  assert.equal(
+    snapshot.me.tracks.dsa.state === "ranked" && snapshot.me.tracks.dsa.defenceInDays,
+    3,
+  );
+
+  // A defence started ten minutes before the drop is still running when the week ends: nothing
+  // drops while it runs, and passing it holds the rank and restarts the week.
+  const startAt = T + WEEK - 10 * MINUTE;
+  await setClock(p, startAt);
+  status = await ranked(p);
+  assert.equal(status.tracks.dsa.defence.state, "available");
+  const view = await startGame(p, "dsa", "defence");
+  const parts = partsOf(p, view.id);
+  assert.deepEqual(
+    parts.map((x) => x.category),
+    ["trace", "trace", "trigger", "coding", "defence"],
+  );
+  await setClock(p, T + WEEK + 5 * MINUTE);
+  assert.equal(rankText(await ladderOf(p)), "gold 1 30");
+  await answerAll(p, view, rightAnswers(view, parts));
+  const held = await finishGame(p, view.id);
+  assert.equal(held.passed, true, JSON.stringify(held));
+  assert.deepEqual(held.after, { tier: "gold", subtier: 1, rr: 30 });
+  status = await ranked(p);
+  const heldAt = (status.tracks.dsa.nextDropAt ?? 0) - WEEK;
+  assert.ok(near(heldAt, T + WEEK + 5 * MINUTE), "passing the defence restarted the week");
+  assert.equal(status.tracks.dsa.drops.length, 0);
+
+  // Three quiet weeks: three drops, shown as one "since you last looked" list until seen.
+  await setClock(p, heldAt + 3 * WEEK + HOUR);
+  snapshot = await ladderOf(p);
+  assert.equal(rankText(snapshot), "silver 1 50");
+  status = await ranked(p);
+  assert.deepEqual(
+    status.tracks.dsa.drops.map((d) => `${d.rank.tier} ${d.rank.subtier}`),
+    ["silver 3", "silver 2", "silver 1"],
+  );
+  assert.equal(snapshot.myActivity.filter((a) => a.event.kind === "rank-dropped").length, 3);
+  await pageOf(p).evaluate(() => window.prepair.markDropsSeen());
+  status = await ranked(p);
+  assert.equal(status.tracks.dsa.drops.length, 0);
+
+  // Ranked work (a drill that pays) records the drops in the log once and restarts the week.
+  loadAnswers(["dsa.arrays.hash-tracking"]);
+  const drill = Object.entries(played["dsa.arrays.hash-tracking"] ?? {}).find(
+    ([ref, a]) => ref.startsWith("drills/") && a.kind === "predict",
+  );
+  assert.ok(drill);
+  const [section, id] = drill[0].split("/");
+  const marked = await pageOf(p).evaluate((r) => window.prepair.submitDrillAttempt(r), {
+    subconceptId: "dsa.arrays.hash-tracking",
+    ref: { section: section as "drills", id: id ?? "" },
+    answer: drill[1].right,
+    durationMs: 1000,
+  });
+  assert.equal(marked.correct, true);
+  snapshot = await ladderOf(p);
+  assert.equal(rankText(snapshot), "silver 1 52");
+  const workAt = ((await ranked(p)).tracks.dsa.nextDropAt ?? 0) - WEEK;
+  assert.ok(near(workAt, heldAt + 3 * WEEK + HOUR), "the drill restarted the week");
+  assert.equal(snapshot.myActivity.filter((a) => a.event.kind === "rank-dropped").length, 3);
+  assert.equal(
+    logOf(p).filter((a) => a.kind === "item").length,
+    1,
+    "the drops needed no attempt of their own",
+  );
+
+  // A failed defence drops one subtier at once, into the tier below from subtier 1.
+  await setClock(p, workAt + 6 * DAY);
+  const second = await startGame(p, "dsa", "defence");
+  const failed = await finishGame(p, second.id);
+  assert.equal(failed.passed, false);
+  assert.deepEqual(failed.after, { tier: "bronze", subtier: 3, rr: 50 });
+  status = await ranked(p);
+  assert.ok(
+    near(status.tracks.dsa.nextDropAt, workAt + 6 * DAY + WEEK),
+    "the defence restarted the week",
+  );
+  // Many weeks later the rank stops at Bronze 1.
+  await setClock(p, workAt + 20 * WEEK);
+  assert.equal(rankText(await ladderOf(p)), "bronze 1 50");
+  await quit(p);
+  passed(
+    "weekly drops and the rank defence",
+    "defence closed until two days before the drop; a defence running across the week's end held Gold 1; three quiet weeks dropped to Silver 1 once, shown until seen; a paying drill restarted the week; a failed defence dropped Silver 1 to Bronze 3; drops stop at Bronze 1",
+  );
+});
+
+test("reimplementation and spaced review", async () => {
+  // The insertion sort exercise is solved a minute before midnight, and Elementary Sorting is
+  // mastered the same day.
+  const p = solo("due");
+  const day = new Date(2027, 0, 4).getTime();
+  const solvedAt = day + DAY - MINUTE;
+  seedLog(p, [
+    {
+      id: "due-solve",
+      at: solvedAt,
+      subconceptId: SORTING,
+      contentVersion: "e2e",
+      kind: "item",
+      section: "exercises",
+      itemId: "insertion-sort",
+      got: 1,
+      of: 1,
+      correct: true,
+      complete: true,
+    },
+    mastery("due-m", SORTING, solvedAt + 10_000),
+  ]);
+  await start(p, solvedAt + 30_000);
+  let status = await ranked(p);
+  assert.deepEqual(status.due, [], "nothing is due the day of the solve");
+
+  // Just after midnight the reimplementation and the first review are due.
+  await setClock(p, day + DAY + 30_000);
+  status = await ranked(p);
+  assert.deepEqual(
+    status.due.map((d) => d.kind),
+    ["reimplement", "review"],
+  );
+  const re = status.due[0];
+  assert.ok(re?.kind === "reimplement");
+  assert.equal(re.problem.length > 0, true);
+  const opened = await pageOf(p).evaluate((id) => window.prepair.startDue(id), re.id);
+  assert.ok(opened.item.kind === "code" && opened.item.starter === "", "a blank editor");
+  assert.ok(!JSON.stringify(opened).includes(SORTING));
+  loadAnswers([SORTING]);
+  const reference = played[SORTING]?.["exercises/insertion-sort"]?.right;
+  assert.ok(reference);
+  const blank = await pageOf(p).evaluate((a) => window.prepair.submitDue(a.id, a.answer), {
+    id: re.id,
+    answer: { kind: "code" as const, program: "" },
+  });
+  assert.equal(blank.recorded, true);
+  assert.equal(blank.passed, false);
+  assert.equal(blank.rrChange, 0);
+  status = await ranked(p);
+  assert.ok(!status.due.some((d) => d.kind === "reimplement"), "a failed one waits for tomorrow");
+
+  // The review, without its label: a fail costs RR and resets the interval to a day.
+  const review = status.due.find((d) => d.kind === "review");
+  assert.ok(review?.kind === "review");
+  const shown = await pageOf(p).evaluate((id) => window.prepair.startDue(id), review.id);
+  assert.equal(shown.item.title, "Spaced review");
+  assert.ok(!JSON.stringify(shown).includes(SORTING));
+  const before = rankText(await ladderOf(p));
+  const wrong = await pageOf(p).evaluate((a) => window.prepair.submitDue(a.id, a.answer), {
+    id: review.id,
+    answer:
+      shown.item.kind === "code"
+        ? { kind: "code" as const, program: "" }
+        : { kind: "form" as const, fields: {} },
+  });
+  assert.equal(wrong.passed, false);
+  assert.equal(wrong.rrChange, -8);
+  assert.equal(before, "gold 1 34");
+  assert.equal(rankText(await ladderOf(p)), "gold 1 26");
+  status = await ranked(p);
+  assert.deepEqual(status.due, []);
+
+  // The next day both are due again; both pass. The reimplementation pays once.
+  await setClock(p, day + 2 * DAY + HOUR);
+  status = await ranked(p);
+  assert.deepEqual(
+    status.due.map((d) => d.kind),
+    ["reimplement", "review"],
+  );
+  const reAgain = status.due[0];
+  assert.ok(reAgain);
+  const pass = await pageOf(p).evaluate((a) => window.prepair.submitDue(a.id, a.answer), {
+    id: reAgain.id,
+    answer: reference,
+  });
+  assert.equal(pass.passed, true);
+  assert.equal(pass.rrChange, 8);
+  const reviewAgain = (await ranked(p)).due.find((d) => d.kind === "review");
+  assert.ok(reviewAgain);
+  const served = await pageOf(p).evaluate((id) => window.prepair.startDue(id), reviewAgain.id);
+  // Which item it is, by its prompt: the page is told nothing else.
+  const prompts: Record<string, Record<string, string[]>> = JSON.parse(
+    execFileSync("bun", ["e2e/answers.ts", "--prompts", SORTING], {
+      cwd: root,
+      env: baseEnv(),
+    }).toString(),
+  );
+  const ref = Object.entries(prompts[SORTING] ?? {}).find(
+    ([, prompt]) => JSON.stringify(prompt) === JSON.stringify(served.item.prompt),
+  )?.[0];
+  const right = ref ? played[SORTING]?.[ref]?.right : undefined;
+  assert.ok(right, "the review's item is a content item with a recorded answer");
+  const reviewed = await pageOf(p).evaluate((a) => window.prepair.submitDue(a.id, a.answer), {
+    id: reviewAgain.id,
+    answer: right,
+  });
+  assert.ok(reviewed.passed, "a review passed with the item's recorded answer");
+  assert.equal(reviewed.rrChange, 0);
+  status = await ranked(p);
+  assert.deepEqual(
+    status.due,
+    [],
+    "a passed reimplementation is done; the next review is in 3 days",
+  );
+  await setClock(p, day + 4 * DAY + HOUR);
+  assert.deepEqual((await ranked(p)).due, []);
+  await setClock(p, day + 5 * DAY + HOUR);
+  assert.deepEqual(
+    (await ranked(p)).due.map((d) => d.kind),
+    ["review"],
+  );
+  const snapshot = await ladderOf(p);
+  assert.equal(rankText(snapshot), "gold 1 34");
+  const kinds = snapshot.myActivity.map((a) => a.event.kind);
+  assert.ok(
+    kinds.includes("reimplemented") &&
+      kinds.includes("review-failed") &&
+      kinds.includes("review-passed"),
+  );
+  await quit(p);
+  passed(
+    "reimplementation and spaced review",
+    "not due at 23:59:30 on the day of the solve, due at 00:00:30; a blank reimplementation failed and waited a day, then paid +8 once; a failed review cost 8 RR and came back next day, a pass moved it to 3 days",
+  );
+});
+
+// ---------------------------------------------------------------------------------------------
+// Signed in
+
+const M1: Player = {
+  name: "Gus",
+  person: "gus",
+  character: "crab",
+  userData: join(work, "gus-1"),
+  deviceName: "Gus Laptop",
+  url: () => backendUrl,
+};
+const M2: Player = {
+  name: "Gus",
+  person: "gus",
+  character: "crab",
+  userData: join(work, "gus-2"),
+  notesName: "Gus 2",
+  deviceName: "Gus Desktop",
+  url: () => backendUrl,
+};
+const H: Player = {
+  name: "Hal",
+  person: "hal",
+  character: "turtle",
+  userData: join(work, "hal"),
+  url: () => backendUrl,
+};
+
+async function playerRowOf(person: Person): Promise<Record<string, unknown>> {
+  const { userId } = await tokenFor(person);
+  const row = table("players").find((p) => String(p.tokenIdentifier).endsWith(`|${userId}`));
+  assert.ok(row, `${person} has a player on the server`);
+  return row;
+}
+
+test("one account, two computers", async () => {
+  await start(M1);
+  await signIn(M1);
+  await untilSession(M1, (s) => s.state === "active", "M1 active");
+  const view = await startGame(M1, "dsa", "placement");
+  const parts = partsOf(M1, view.id);
+  const answers = rightAnswers(view, parts);
+  await answerAll(M1, view, answers.slice(0, 1));
+
+  // Gus moves to the second computer mid-game: the game follows through the log, its answers
+  // stay where they were typed, and the first computer can no longer write.
+  await start(M2);
+  await signIn(M2);
+  await untilSession(M2, (s) => s.state === "inactive", "M2 inactive");
+  await assert.rejects(startGame(M2, "dsa", "placement"), /inactive/);
+  await takeOver(M2);
+  await untilSession(M1, (s) => s.state === "inactive", "M1 inactive");
+  await assert.rejects(
+    pageOf(M1).evaluate((a) => window.prepair.answerGamePart(a.id, 1, a.answer), {
+      id: view.id,
+      answer: answers[1] ?? { kind: "written" as const, text: "" },
+    }),
+    /inactive/,
+  );
+  await assert.rejects(finishGame(M1, view.id), /inactive/);
+  await assert.rejects(
+    pageOf(M1).evaluate((id) => window.prepair.submitDue(id, { kind: "written", text: "" }), "x"),
+    /inactive/,
+  );
+  passed(
+    "inactive computer",
+    "starting, answering and finishing a game and submitting due work were refused on the inactive computer",
+  );
+
+  await untilCondition(
+    async () => (await pageOf(M2).evaluate(() => window.prepair.getGame()))?.id === view.id,
+    "M2 to see the game",
+  );
+  const resumed = await pageOf(M2).evaluate(() => window.prepair.getGame());
+  assert.ok(resumed);
+  assert.ok(resumed.parts.every((x) => x.answer === null));
+  await answerAll(M2, resumed, answers);
+  const result = await finishGame(M2, view.id);
+  assert.equal(result.passed, true, JSON.stringify(result));
+  assert.deepEqual(result.after, { tier: "silver", subtier: 1, rr: 0 });
+
+  // Both computers and the server agree; the game is on the server once.
+  await untilLadder(M1, (s) => rankText(s) === "silver 1 0", "M1 to follow the result");
+  await untilLadder(M2, (s) => s.sync.state === "synced", "M2 synced");
+  assert.equal((await ranked(M1)).game, null);
+  const gus = await playerRowOf("gus");
+  const rows = table("attempts")
+    .filter((a) => a.player === gus._id)
+    .sort((a, b) => Number(a.seq) - Number(b.seq));
+  const ids = rows.map((r) => (r.attempt as Attempt).id);
+  assert.deepEqual(ids, [view.id, `${view.id}:end`]);
+  const standing = table("playerStandings").find((r) => r.player === gus._id);
+  assert.deepEqual(standing?.ranks, [
+    { track: "dsa", tier: "silver", subtier: 1, rr: 0 },
+    { track: "system-design", tier: "gold", subtier: 1, rr: 0 },
+  ]);
+  writeFileSync(
+    join(artifactDir, "server-attempts-gus.json"),
+    `${JSON.stringify(rows, null, 2)}\n`,
+  );
+  passed(
+    "one account, two computers",
+    "a placement probe started on one computer resumed and finished on the other; the server holds its start and end once and the same rank as both computers",
+  );
+
+  // Replaying the log under the rules gives the same state and standing.
+  const state = () => {
+    const s = table("playerState").find((r) => r.player === gus._id);
+    const st = table("playerStandings").find((r) => r.player === gus._id);
+    return JSON.stringify([s?.ranks, s?.games, st?.ranks, st?.weekClocks]);
+  };
+  const live = state();
+  convexCli(["run", "attempts:recompute", JSON.stringify({ player: gus._id })]);
+  await untilCondition(() => {
+    const jobs = table("_scheduled_functions").filter((j) =>
+      String(j.name ?? "").includes("recomputeStep"),
+    );
+    return jobs.length >= 3 && jobs.every((j) => (j.state as { kind?: string }).kind === "success");
+  }, "recompute to finish");
+  assert.equal(state(), live);
+  passed("recompute", "replaying the account's games gave the same fold state, games and standing");
+});
+
+test("the partner sees games and drops", async () => {
+  await start(H);
+  await signIn(H);
+  await untilSession(H, (s) => s.state === "active", "H active");
+  const { code } = await pageOf(M2).evaluate(() => window.prepair.createInvite());
+  await pageOf(H).evaluate((c) => window.prepair.joinPair(c), code);
+  const seen = await untilLadder(
+    H,
+    (s) => s.pair?.partnerActivity.some((a) => a.event.kind === "game") ?? false,
+    "Hal to see Gus's placement",
+  );
+  const partner = seen.pair?.partner.tracks.dsa;
+  assert.ok(partner?.state === "ranked" && partner.rank.tier === "silver");
+
+  // A week after Gus's last ranked work, Hal's clock shows Gus one subtier lower, with an
+  // activity line for the drop; Gus's own computer shows the same.
+  const later = Date.now() + 8 * DAY;
+  await setClock(H, later);
+  await setClock(M2, later);
+  const dropped = await untilLadder(
+    H,
+    (s) => s.pair?.partnerActivity.some((a) => a.event.kind === "rank-dropped") ?? false,
+    "Hal to see Gus's weekly drop",
+  );
+  const after = dropped.pair?.partner.tracks.dsa;
+  assert.ok(after?.state === "ranked");
+  assert.deepEqual(after.rank, { tier: "bronze", subtier: 3, rr: 50 });
+  assert.equal(rankText(await ladderOf(M2)), "bronze 3 50");
+  passed(
+    "the partner sees games and drops",
+    "Hal saw Gus's placement result live, and with both clocks eight days on, Gus at Bronze 3 with a weekly drop line on both computers",
+  );
+});

@@ -1,19 +1,26 @@
 // Sample data for what is not built yet: lessons read, recall matches passed and notes nudges (in
-// memory), the subconcepts placed as mastered, RR for rows with no rule yet, due work, subskill
-// levels, placement and the content version. There is no sample partner. Ranks, RR and the player's activity come from the ladder snapshot main derives
+// memory), the subconcepts placed as mastered, RR for rows with no rule yet, subskill levels and
+// the content version. Due work, placement and the ladder's placed tiers come from main. There is no sample partner. Ranks, RR and the player's activity come from the ladder snapshot main derives
 // (src/main/ladder.ts); drills, exercises and questions are complete when the drill engine's
 // attempt log says so (SubconceptCompletion). data/index.ts is the only importer.
 import { CURRICULUM_MAP } from "../../../content/map";
 import type { ItemRef, SubconceptCompletion } from "../../../shared/ipc";
-import { DRILL_RR, MASTERY_RR, PRACTICE_RR, RECALL_RR } from "../../../shared/ladder";
 import {
-  type DueItem,
+  DRILL_RR,
+  GAMES,
+  MASTERY_RR,
+  PASS_PERCENT,
+  PRACTICE_RR,
+  RECALL_RR,
+  REIMPLEMENT_RR,
+  TIERS,
+} from "../../../shared/ladder";
+import {
   type ItemContent,
   type LadderTier,
   type LadderView,
   type LoopStep,
   type NextStep,
-  type PlacementView,
   type PlayerStanding,
   SECTION_IDS,
   type SectionId,
@@ -27,8 +34,9 @@ import {
 export const HASH_TRACKING_ID = "dsa.arrays.hash-tracking";
 
 /**
- * The most RR each kind of row pays (src/shared/ladder.ts). LeetCode problems and reviews have no
- * rule yet and show placeholders.
+ * The most RR each kind of row pays (src/shared/ladder.ts). LeetCode problems have no rule yet and
+ * show a placeholder; a review row shows what a next-day reimplementation pays (a spaced review
+ * pays nothing and costs REVIEW_FAIL_RR on a fail).
  */
 const ITEM_RR: Record<ItemContent["kind"], number> = {
   lesson: 0,
@@ -39,7 +47,7 @@ const ITEM_RR: Record<ItemContent["kind"], number> = {
   problem: 4,
   exercise: PRACTICE_RR,
   question: PRACTICE_RR,
-  review: 3,
+  review: REIMPLEMENT_RR,
 };
 
 /**
@@ -78,12 +86,6 @@ export const initialState: SampleState = {
   },
   nudges: {},
 };
-
-export const due: DueItem[] = [
-  { id: "due-1", kind: "reimplement", problem: "Search Insert Position", rrUpTo: 12 },
-  { id: "due-2", kind: "review", fromTier: "gold", rrOnFail: 8 },
-  { id: "due-3", kind: "review", fromTier: "silver", rrOnFail: 6 },
-];
 
 /** The next step of Hash Tracking, the subconcept in progress. */
 export function nextStep(state: SampleState, pages: Pages): NextStep | null {
@@ -252,12 +254,14 @@ const TIER_BLURBS: Record<Track, Partial<Record<Tier, string>>> = {
   },
 };
 
+/** The ladder of a track. Tiers below the current one and below `placedTier` were placed over. */
 export function ladder(
   state: SampleState,
   pages: Pages,
   me: PlayerStanding,
   partner: PlayerStanding | null,
   track: Track,
+  placedTier: Tier,
 ): LadderView {
   const map = CURRICULUM_MAP[track];
   const own = me.tracks[track];
@@ -274,8 +278,14 @@ export function ladder(
       tier,
       blurb: TIER_BLURBS[track][tier] ?? "",
       subconceptCount: patterns.reduce((n, pattern) => n + pattern.subconcepts.length, 0),
-      // The local player was placed straight into Gold in both tracks.
-      state: i === currentIndex ? "current" : i < currentIndex ? "placed" : "locked",
+      state:
+        i === currentIndex
+          ? "current"
+          : i > currentIndex
+            ? "locked"
+            : TIERS.indexOf(tier) < TIERS.indexOf(placedTier)
+              ? "placed"
+              : "cleared",
       players,
       patterns:
         i <= currentIndex
@@ -290,7 +300,11 @@ export function ladder(
           : [],
     };
   });
-  return { track, tiers, promotion: { minutes: 45, passPercent: 80 } };
+  return {
+    track,
+    tiers,
+    promotion: { minutes: GAMES.promotion.minutes, passPercent: PASS_PERCENT },
+  };
 }
 
 /** Sample subskill levels by subskill id. Unlisted subskills are at 4 once mastered, else 0. */
@@ -355,12 +369,6 @@ export function dismissNudge(state: SampleState, id: string): SampleState {
 }
 
 export const contentVersion = "2026.12.1";
-
-export const placement: PlacementView = {
-  track: "dsa",
-  tiers: ["gold", "platinum", "diamond"],
-  minutesEach: 10,
-};
 
 /**
  * Opens the subconcept's LeetCode set or question set after a passed recall match, and nudges the

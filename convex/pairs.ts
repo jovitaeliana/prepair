@@ -15,6 +15,7 @@ import {
   requirePlayer,
   standingOf,
   storedTrackRank,
+  weekClock,
 } from "./model";
 
 /** No 0, O, 1, I or L, so a code read aloud or retyped survives. */
@@ -126,6 +127,8 @@ const partner = v.object({
   masteredCount: v.number(),
   /** 15-minute RR buckets for the last 48 hours; client sums local "today" from these. */
   recentRr: v.array(recentRrBucket),
+  /** Each track's weekly clock, for weekly drops and `defenceInDays`. */
+  weekClocks: v.array(weekClock),
 });
 
 /**
@@ -186,6 +189,7 @@ export const view = query({
           ranks: standing.ranks,
           masteredCount: standing.masteredCount,
           recentRr: standing.recentRr,
+          weekClocks: standing.weekClocks ?? [],
         },
       ];
     });

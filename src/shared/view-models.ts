@@ -35,7 +35,10 @@ export type TrackStanding =
       rank: TrackRank;
       /** RR gained or lost today. */
       rrToday: number;
-      /** Days until a rank defence is due, or null when none is near. */
+      /**
+       * Days until the next weekly drop (a week with no ranked work drops one subtier; a rank
+       * defence game holds the rank), or null when none is near.
+       */
       defenceInDays: number | null;
     }
   /** System design opens once DSA reaches this rank. */
@@ -74,8 +77,30 @@ export type ActivityEvent =
   | { kind: "recall"; subconcept: string; percent: number; rr: number }
   | { kind: "mastered"; subconcept: string; rr: number }
   | { kind: "review-passed" }
+  /** `rr` is what the failed review cost. */
   | { kind: "review-failed"; rr: number }
+  /** A next-day reimplementation that paid RR. */
+  | { kind: "reimplemented"; subconcept: string; rr: number }
+  /**
+   * A finished placement probe, promotion game or rank defence: its score, whether it passed,
+   * the RR it cost (negative or 0) and the rank it left.
+   */
+  | {
+      kind: "game";
+      game: "placement" | "promotion" | "defence";
+      track: Track;
+      tier: Tier;
+      percent: number;
+      passed: boolean;
+      rr: number;
+      rank: Rank;
+    }
   | { kind: "rank-reached"; track: Track; rank: Rank }
+  /**
+   * A week with no ranked work in the track dropped the player one subtier, to `rank`. `at` is
+   * when the week ended, which is also the activity item's time.
+   */
+  | { kind: "rank-dropped"; track: Track; rank: Rank; at: number }
   | { kind: "streak"; days: number };
 
 export interface ActivityItem {

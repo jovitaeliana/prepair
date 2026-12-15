@@ -559,6 +559,7 @@ test("forged ownership", async () => {
   const dan = await clientFor("dan", "turtle");
   const [ada] = await serverAttemptsOf("ada");
   const stolen = attemptOf(ada?.attempt);
+  if (stolen.kind !== "item") throw new Error("A's first attempt is a drill");
 
   // No call takes a player id: the validator refuses one.
   await assert.rejects(
@@ -1154,6 +1155,7 @@ test("two machines on one account sync attempts and drill completion live", asyn
 
   // Open Hash Tracking and expand Drills on M2 while it is still signed out: once M2 signs in it is
   // inactive, and the page stays open (and live) under the session cover, which takes no clicks.
+  await nav(M2, "Ladder");
   await pageOf(M2)
     .getByRole("button", { name: /Hash Tracking/ })
     .click();
@@ -2032,6 +2034,7 @@ test("active session: sole computer, write blocking, graceful handoff, switch ba
 
     // 3. Graceful handoff: K1 types into Note.tsx (real 500 ms debounce!) + plays a drill, then
     //    K2 takes over. Both report intermediate states and K2 receives the debounced edit + drill.
+    await nav(K1, "Ladder");
     await pageOf(K1)
       .getByRole("button", { name: /Hash Tracking/ })
       .click();

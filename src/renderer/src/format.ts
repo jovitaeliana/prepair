@@ -1,6 +1,12 @@
 // Text formatting shared by the screens.
 import { type ActivityEvent, LOOP_STEPS, type LoopStep } from "../../shared/view-models";
-import { rankLabel, trackLabel } from "./rank";
+import { rankLabel, tierLabel, trackLabel } from "./rank";
+
+const GAME_NAMES = {
+  placement: "placement probe",
+  promotion: "promotion game",
+  defence: "rank defence",
+} as const;
 
 /** "2h", "1d": how long ago, in the largest whole unit. */
 export function ago(at: number, now = Date.now()): string {
@@ -46,7 +52,13 @@ export function activityText(event: ActivityEvent, subject?: string): string {
             ? "passed a spaced review"
             : event.kind === "review-failed"
               ? "failed a spaced review"
-              : `reached ${rankLabel(event.rank)} in ${trackLabel(event.track)}`;
+              : event.kind === "reimplemented"
+                ? `reimplemented a problem in ${event.subconcept}`
+                : event.kind === "game"
+                  ? `${event.passed ? "passed" : "failed"} the ${tierLabel(event.tier)} ${GAME_NAMES[event.game]} in ${trackLabel(event.track)} (${event.percent}%)`
+                  : event.kind === "rank-dropped"
+                    ? `dropped to ${rankLabel(event.rank)} in ${trackLabel(event.track)} after a week away`
+                    : `reached ${rankLabel(event.rank)} in ${trackLabel(event.track)}`;
   return subject
     ? `${subject} ${predicate}`
     : predicate.charAt(0).toUpperCase() + predicate.slice(1);
@@ -58,6 +70,8 @@ export function activityRr(event: ActivityEvent): number | null {
     case "solved":
     case "recall":
     case "mastered":
+    case "reimplemented":
+    case "game":
       return event.rr;
     case "review-failed":
       return -event.rr;

@@ -2,7 +2,8 @@ import type { FSWatcher } from "node:fs";
 import { join } from "node:path";
 import { app, BrowserWindow, Menu, type MenuItemConstructorOptions, shell } from "electron";
 import { aiHandlers } from "./ai";
-import { drillHandlers } from "./drills";
+import { openDrills } from "./drills";
+import { type Games, openGames } from "./games";
 import { registerIpcHandlers } from "./ipc";
 import { openLadder } from "./ladder";
 import { notesHandlers, notesRoot, openNotesBundle, watchNotes } from "./notes";
@@ -115,7 +116,22 @@ void app.whenReady().then(async () => {
   sync.session.setBeforeSignOut(() => sessionManager.releaseBeforeSignOut());
   sync.session.setWriteGuard(() => sessionManager.assertCanWriteWhenReady());
   notesSync.setCanPush(() => sessionManager.canWrite());
-  const ai = aiHandlers(notes, ladder, () => sessionManager.assertCanWrite());
+  // Ranked play needs the drill engine and Claude; drills, matches and the assistant close while a
+  // game runs, so each side reaches the other through `games`, set just below.
+  let games: Games | null = null;
+  const assertNoGame = () => games?.assertNoGame();
+  const ai = aiHandlers(notes, ladder, () => sessionManager.assertCanWrite(), assertNoGame);
+  const drills = openDrills(ai.claude, ladder, () => {
+    sessionManager.assertCanWrite();
+    assertNoGame();
+  });
+  games = openGames({
+    ladder,
+    engine: drills.engine,
+    claude: ai.claude,
+    canWrite: () => sessionManager.canWrite(),
+    assertCanWrite: () => sessionManager.assertCanWrite(),
+  });
   registerIpcHandlers({
     getAppInfo: () => ({
       name: app.getName(),
@@ -127,11 +143,15 @@ void app.whenReady().then(async () => {
     ...notesSync.handlers,
     ...sessionManager.handlers,
     ...pageHandlers(),
-    ...drillHandlers(ai.claude, ladder, () => sessionManager.assertCanWrite()),
+    ...drills.handlers,
+    ...games.handlers,
     ...sync.handlers,
   });
   Menu.setApplicationMenu(appMenu());
   createWindow(notesSync, sessionManager);
+  // Works out ranked status once: finishes a game that ran out while the app was closed.
+  games.changed();
+  sessionManager.onChange(() => games?.changed());
   startUpdates();
   let watcher: FSWatcher | null = null;
   let quitting = false;

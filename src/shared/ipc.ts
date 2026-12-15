@@ -12,20 +12,29 @@ import type {
   MatchEvent,
 } from "../ai-host/types";
 import type {
+  Answer,
   AttemptRequest,
   AttemptResult,
+  ItemView,
+  ProgramAnswer,
   ScratchRunRequest,
   ScratchRunResult,
   SubconceptCompletion,
   SubconceptDrills,
 } from "../drill-host/types";
+import type { GameKind, GamePartCategory } from "./ladder";
 import type { NoteTree } from "./notes";
 import type {
   ActivityItem,
+  DueItem,
   PlayerIdentity,
   PlayerStanding,
+  Rank,
   RecallOutcome,
   SubconceptPage,
+  Tier,
+  Track,
+  TrackRank,
 } from "./view-models";
 
 export type {
@@ -37,6 +46,7 @@ export type {
   MatchEvent,
 } from "../ai-host/types";
 export type * from "../drill-host/types";
+export type { GameKind, GamePartCategory } from "./ladder";
 
 export interface AppInfo {
   name: string;
@@ -174,6 +184,156 @@ export type LadderData = Omit<LadderSnapshot, "sync">;
 /** What a graded recall match did to the player's rank; the renderer adds the unlocked problems. */
 export type RecallResult = Omit<RecallOutcome, "easyUnlocked">;
 
+// Ranked play (src/main/games.ts): placement probes, promotion games, rank defences, next-day
+// reimplementations and spaced reviews. Nothing here names an item's subconcept or pattern, and
+// no answer key, hidden test or rubric crosses this boundary.
+
+/** An item as a game or due work shows it: the drill engine's view without its `ref`. */
+export type RankedItemView = ItemView extends infer V
+  ? V extends ItemView
+    ? Omit<V, "ref">
+    : never
+  : never;
+
+/** A game the player can start in a track, or why not. */
+export type GameOffer =
+  | { state: "available"; tier: Tier; minutes: number; passPercent: number }
+  /** A promotion game scored 40 to 80 percent: the next one opens at `until`. */
+  | { state: "cooling-down"; tier: Tier; until: number }
+  | { state: "locked"; tier: Tier; why: string };
+
+/** What ranked play a track offers now. */
+export interface TrackRanked {
+  /**
+   * The next placement probe, offered until the player plays anything else in the track:
+   * `probes` are it and the probes above it, in order.
+   */
+  placement: { tier: Tier; probes: Tier[]; minutes: number; passPercent: number } | null;
+  /** The promotion game out of the tier held. */
+  promotion: GameOffer;
+  /**
+   * When the next weekly drop happens: a week with no ranked work in the track (no RR earned,
+   * no ranked game played) drops one subtier. Null before any ranked work in the track.
+   */
+  nextDropAt: number | null;
+  /**
+   * The rank defence game, which holds the rank through a quiet week: it opens DEFENCE_WINDOW_MS
+   * before the next drop. Passing it counts as the week's ranked work; failing drops a subtier.
+   */
+  defence:
+    | { state: "available"; tier: Tier; minutes: number; passPercent: number }
+    | { state: "closed"; opensAt: number | null };
+  /**
+   * Weekly drops the player has not been shown yet (see markDropsSeen), oldest first: when each
+   * week ended and the rank it left, as in "you dropped to Gold 2 after a week away".
+   */
+  drops: { at: number; rank: Rank }[];
+  /** Tiers below this one were skipped by placement or the start rank, not cleared. */
+  placedTier: Tier;
+}
+
+/** One part of a game as the renderer shows it. */
+export interface GamePartView {
+  index: number;
+  category: GamePartCategory;
+  /** "Trace 2", "Problem", "Oral defence": never the subconcept or pattern. */
+  title: string;
+  /** The saved answer, so a resumed game shows what was typed; null when unanswered. */
+  answer: Answer | null;
+  /** The oral defence is a written answer about the coding part. */
+  item: RankedItemView;
+}
+
+/** A game in progress. */
+export interface GameView {
+  id: string;
+  kind: GameKind;
+  track: Track;
+  tier: Tier;
+  /** Epoch milliseconds by main's clock. */
+  startedAt: number;
+  endsAt: number;
+  /** Milliseconds left when main sent this; count down from it rather than the page's clock. */
+  timeLeftMs: number;
+  passPercent: number;
+  parts: GamePartView[];
+}
+
+/** What a finished game did. */
+export interface GameResult {
+  gameId: string;
+  kind: GameKind;
+  track: Track;
+  tier: Tier;
+  /** 0 to 100, to one decimal: parts' credit by weight, unmarked parts left out. */
+  percent: number;
+  /** Above passPercent. */
+  passed: boolean;
+  passPercent: number;
+  before: TrackRank;
+  after: TrackRank;
+  /** RR lost (negative) or 0; a promotion, demotion or placement moves `after` instead. */
+  rrChange: number;
+  /** A promotion game at 40 to 80 percent: no promotion game before this. */
+  cooldownUntil: number | null;
+  /** A passed placement probe: the next probe, now offered. */
+  nextProbe: Tier | null;
+  /** The game ran out of time before the player finished it. */
+  timedOut: boolean;
+  /**
+   * Per part, in order: credit 0 to 1 (0 when unanswered), or null when unmarked (the judge was
+   * unavailable). The oral defence also gets the judge's feedback; other parts get none, so
+   * their answers stay unrevealed.
+   */
+  parts: {
+    category: GamePartCategory;
+    title: string;
+    credit: number | null;
+    feedback: string | null;
+  }[];
+}
+
+/** Everything ranked the screens need, pushed on rankedChanged. */
+export interface RankedStatus {
+  tracks: Record<Track, TrackRanked>;
+  /** The game in progress, or null. A game started on another computer resumes here. */
+  game: GameView | null;
+  /** The last game finished on this computer since launch. */
+  lastResult: GameResult | null;
+  /** Due now, for Today: next-day reimplementations, then spaced reviews. */
+  due: DueItem[];
+}
+
+/** A due reimplementation or review, opened. */
+export interface DueView {
+  id: string;
+  kind: DueItem["kind"];
+  /** A reimplementation starts from a blank editor; a review shows no subconcept or pattern. */
+  item: RankedItemView;
+  /** What a pass pays (reimplementation) or a fail costs (review). */
+  rr: number;
+}
+
+/** A submitted reimplementation or review. */
+export interface DueResult {
+  id: string;
+  kind: DueItem["kind"];
+  /**
+   * False when a part could not be marked (the judge was unavailable): nothing was recorded, and
+   * the work stays due.
+   */
+  recorded: boolean;
+  passed: boolean;
+  rrChange: number;
+  before: TrackRank;
+  after: TrackRank;
+  /** The marks, as a drill shows them, without the item's ref or subconcept. */
+  marks: Pick<
+    AttemptResult,
+    "score" | "correct" | "complete" | "parts" | "code" | "followUpRuns" | "reveal"
+  >;
+}
+
 export interface PrepairInvoke {
   getAppInfo(): Promise<AppInfo>;
   detectClaude(): Promise<ClaudeStatus>;
@@ -269,6 +429,47 @@ export interface PrepairInvoke {
   getSessionStatus(): Promise<SessionStatus>;
   /** Requests graceful handoff to make this computer the active session ("use this computer"). */
   takeOverSession(): Promise<void>;
+
+  // Ranked play (src/main/games.ts). Starting, answering, finishing and submitting are writes:
+  // they fail on an inactive computer, like drills. While a game runs, drills, recall matches,
+  // the assistant and due work are refused. Times are epoch milliseconds by main's clock.
+  /** Games on offer per track, the game in progress, the last result and the due work. */
+  getRanked(): Promise<RankedStatus>;
+  /**
+   * Starts the track's placement probe, promotion game or rank defence, as getRanked offers it.
+   * Fails when it is not available, another game is in progress, or the game has judged parts
+   * and Claude Code is not ready.
+   */
+  startGame(track: Track, kind: GameKind): Promise<GameView>;
+  /** The game in progress, or null. A game whose time ran out is finished first. */
+  getGame(): Promise<GameView | null>;
+  /**
+   * Saves the answer to one part; it may be changed until the game ends. Nothing is marked
+   * before the end. Fails once time is up (the game is then finished).
+   */
+  answerGamePart(gameId: string, part: number, answer: Answer): Promise<GameView>;
+  /** Runs the player's program for a coding part, ungraded, like runDrillCode. */
+  runGameCode(
+    gameId: string,
+    part: number,
+    program: ProgramAnswer,
+    entry?: string,
+  ): Promise<ScratchRunResult>;
+  /**
+   * Ends the game: marks every answered part (one judge request for the judged ones), records
+   * the result and returns it. Unanswered parts score 0.
+   */
+  finishGame(gameId: string): Promise<GameResult>;
+  /** The result of a game finished on this computer since launch, by the timer or the player. */
+  getGameResult(gameId: string): Promise<GameResult>;
+  /** Opens a due item from RankedStatus.due. Fails when it is no longer due. */
+  startDue(dueId: string): Promise<DueView>;
+  /** Runs the player's program for a due item, ungraded. */
+  runDueCode(dueId: string, program: ProgramAnswer, entry?: string): Promise<ScratchRunResult>;
+  /** Marks and records a due reimplementation or review. */
+  submitDue(dueId: string, answer: Answer): Promise<DueResult>;
+  /** The weekly drops in RankedStatus have been shown: they leave `drops`. */
+  markDropsSeen(): Promise<void>;
 }
 
 export interface PrepairEvents {
@@ -288,6 +489,11 @@ export interface PrepairEvents {
   sessionStatusChanged: SessionStatus;
   /** Synced attempts or an account switch changed drill completion for these subconcepts (null = all). */
   completionsChanged: { subconceptIds: string[] | null };
+  /**
+   * Ranked play changed: a game started, was answered, ended (by the player, the timer or
+   * another computer), an offer opened or closed, or due work changed (including at midnight).
+   */
+  rankedChanged: RankedStatus;
 }
 
 export type EventChannel = keyof PrepairEvents;

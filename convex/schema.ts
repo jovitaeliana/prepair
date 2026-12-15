@@ -6,7 +6,16 @@
 // gives a single small cursor document per player.
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { activityEvent, attempt, character, recentRrBucket, storedTrackRank, track } from "./model";
+import {
+  activityEvent,
+  attempt,
+  character,
+  recentRrBucket,
+  storedTrackGames,
+  storedTrackRank,
+  track,
+  weekClock,
+} from "./model";
 
 export default defineSchema({
   /**
@@ -26,6 +35,8 @@ export default defineSchema({
     masteredCount: v.number(),
     /** 15-minute RR buckets for the last 48 hours; client sums local "today" from these. */
     recentRr: v.array(recentRrBucket),
+    /** Each track's weekly clock, so the partner sees weekly drops and `defenceInDays`. */
+    weekClocks: v.optional(v.array(weekClock)),
   }).index("by_player", ["player"]),
 
   /** Private fold state (src/shared/ladder.ts), without the solved item list. */
@@ -36,9 +47,17 @@ export default defineSchema({
     ranks: v.array(storedTrackRank),
     recallPaid: v.record(v.string(), v.number()),
     mastered: v.array(v.string()),
+    /**
+     * Games, placement and rank defence per track (TrackGames). Missing on players from before
+     * games existed: attempts.submit rebuilds it from their log once.
+     */
+    games: v.optional(v.array(storedTrackGames)),
   }).index("by_player", ["player"]),
 
-  /** Solved item keys, one row per solved item per player, for O(1) lookup on upload. */
+  /**
+   * Keys paid once per player (src/shared/ladder.ts paidKey): solved items and reimplemented
+   * exercises, one row each, for O(1) lookup on upload.
+   */
   solvedItems: defineTable({
     player: v.id("players"),
     key: v.string(),

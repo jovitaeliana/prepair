@@ -2,7 +2,8 @@
 // reference solution, every phrase the judge looks for) and wrong ones that must lose marks.
 // drills.test.ts plays them straight through the engine; app.e2e.mts runs this file under Bun,
 // `bun e2e/answers.ts <subconcept id>...`, which prints one right and one wrong answer per item
-// as JSON, and types them into the app window.
+// as JSON, and types them into the app window. `bun e2e/answers.ts --prompts <subconcept id>...`
+// prints each item's prompt keyed "section/id", so games.e2e.mts can tell which item it was served.
 import { contentFiles, loadContent } from "../scripts/content/load";
 import {
   type ContentItem,
@@ -241,7 +242,21 @@ export function wrongAnswers(
 /** One right and one wrong answer per item, keyed "section/id"; for code, a wrong solution. */
 export type PlayedAnswers = Record<string, { kind: Answer["kind"]; right: Answer; wrong: Answer }>;
 
-if (import.meta.main) {
+if (import.meta.main && process.argv[2] === "--prompts") {
+  const ids = new Set(process.argv.slice(3));
+  const out: Record<string, Record<string, string[]>> = {};
+  for (const file of await contentFiles([])) {
+    const loaded = await loadContent(file);
+    if (!loaded.ok || !ids.has(loaded.subconcept.id)) continue;
+    out[loaded.subconcept.id] = Object.fromEntries(
+      contentItems(loaded.subconcept).map((item) => [
+        `${item.ref.section}/${item.ref.id}`,
+        item.prompt,
+      ]),
+    );
+  }
+  process.stdout.write(JSON.stringify(out));
+} else if (import.meta.main) {
   const ids = new Set(process.argv.slice(2));
   const out: Record<string, PlayedAnswers> = {};
   for (const file of await contentFiles([])) {

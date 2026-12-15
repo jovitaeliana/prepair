@@ -22,6 +22,7 @@ import { subconceptContent } from "../shared/content";
 import type { IpcHandlers } from "../shared/ipc";
 import type { Attempt } from "../shared/ladder";
 import type { MainClaude } from "./ai";
+import { now } from "./clock";
 import type { Ladder } from "./ladder";
 
 type DrillHandlers = Pick<
@@ -56,16 +57,18 @@ export function pyodideCacheDir(): string {
 }
 
 /**
- * The drill channels. The host is created on first use, and its Python pool boots only when a DSA
- * subconcept's drills are opened or Python code runs. Completion summaries come from the synced
- * ladder log so checkmarks, best scores and section unlocks follow the player across devices.
- * Each submitted attempt is appended directly to the ladder log before the result is returned.
+ * The drill channels, and the engine for ranked play (src/main/games.ts). The host is created on
+ * first use, and its Python pool boots only when a DSA subconcept's drills are opened or Python
+ * code runs. Completion summaries come from the synced ladder log so checkmarks, best scores and
+ * section unlocks follow the player across devices. Each submitted attempt is appended directly
+ * to the ladder log before the result is returned. `assertCanWrite` throws when a drill may not
+ * be submitted (an inactive computer, a game in progress).
  */
-export function drillHandlers(
+export function openDrills(
   claude: MainClaude,
   ladder: Ladder,
   assertCanWrite?: () => void,
-): DrillHandlers {
+): { handlers: DrillHandlers; engine: () => DrillHost } {
   let host: DrillHost | null = null;
   const engine = (): DrillHost => {
     if (host) return host;
@@ -100,7 +103,7 @@ export function drillHandlers(
     return host;
   };
   app.on("will-quit", () => void host?.close());
-  return {
+  const handlers: DrillHandlers = {
     getDrills: (subconceptId) => engine().drills(SubconceptId.parse(subconceptId)),
     submitDrillAttempt: async (request) => {
       assertCanWrite?.();
@@ -109,7 +112,7 @@ export function drillHandlers(
       const item = subconcept ? findItem(subconcept, result.ref) : undefined;
       const attempt: Attempt = {
         id: result.attemptId,
-        at: Date.now(),
+        at: now(),
         subconceptId: result.subconceptId,
         contentVersion: item
           ? createHash("sha256").update(JSON.stringify(item)).digest("hex").slice(0, 16)
@@ -159,4 +162,5 @@ export function drillHandlers(
       return out;
     },
   };
+  return { handlers, engine };
 }

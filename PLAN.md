@@ -142,11 +142,18 @@ Each step unlocks the next.
   This keeps rank a statement about current preparedness rather than past effort.
 - Zero-RR rule: losing RR while at 0 RR demotes the player one subtier.
   It never drops the player below subtier 1 of their tier.
-- Rank defence: after a period of inactivity in a track, the player must play a defence game before earning RR in that track again.
-  It is a shorter version of the promotion game for the tier they hold.
-  The period is 7 days without a ranked match in that track.
-  Assumed: the pass mark matches the promotion game, and a fail demotes one subtier, crossing into the tier below from subtier 1.
-  Assumed: missed reviews cost no RR on their own, since rank defence already covers inactivity.
+- Weekly drop: each track has a weekly clock that starts at the player's last ranked work there.
+  Ranked work is any attempt that earns RR in the track, or any ranked game (placement, promotion, defence) whatever its result.
+  A week with no ranked work drops the player one subtier, crossing into the tier below from subtier 1, never below the lowest rank of the track.
+  The clock then restarts from the drop, so three weeks away is three subtiers.
+  The drop is worked out from timestamps, so every computer and the server apply it the same way, and no attempt is written when it happens.
+  Earning RR is never paused.
+- Rank defence: the way to hold a rank through a quiet week.
+  It is a shorter version of the promotion game for the tier the player holds, and opens in the last 2 days before a weekly drop.
+  The pass mark matches the promotion game.
+  A pass counts as the week's ranked work and restarts the clock with no rank change; a fail drops one subtier at once and restarts the clock.
+  A defence still running when the week ends holds the clock until it is finished.
+  Missed reviews cost no RR on their own, since the weekly drop already covers inactivity.
 - Promotion game: at 100 RR in subtier 3 of a tier.
   It is timed, unlabelled, and cumulative across that tier and every tier below it.
   It mixes tracing, trigger naming, a coding problem, and an oral defence.
@@ -278,4 +285,5 @@ There is no deadline.
 
 ## Open questions
 
-1. What does failing a rank defence cost?
+None at the moment.
+Failing a rank defence drops one subtier (decided on 2026-12-15 with the weekly drop).

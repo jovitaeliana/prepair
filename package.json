@@ -20,6 +20,7 @@
     "test:e2e:app": "electron-vite build && node --test --test-timeout=900000 e2e/app.e2e.mts",
     "test:e2e:pair": "electron-vite build && node --test --test-timeout=900000 e2e/pair.e2e.mts",
     "test:e2e:account": "electron-vite build && node --test --test-timeout=900000 e2e/account.e2e.mts",
+    "test:e2e:games": "electron-vite build && node --test --test-timeout=900000 e2e/games.e2e.mts",
     "package": "electron-vite build && rm -rf release && electron-builder --mac --publish never && bun scripts/release/manifest.ts",
     "test:packaged": "bun run package && node --test --test-timeout=900000 e2e/packaged.e2e.mts",
     "package:win": "electron-vite build && electron-builder --win --publish never",
