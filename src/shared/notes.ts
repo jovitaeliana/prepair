@@ -3,6 +3,9 @@
 // Pure helpers, shared by main (which owns the files) and the renderer (which shows them).
 // Paths are relative to the bundle root and always use "/".
 
+/** Maximum UTF-8 byte size of a single synced note (512 KiB). */
+export const MAX_NOTE_BYTES = 512 * 1024;
+
 /** One entry of the bundle tree, as listNotes returns it. */
 export type NoteEntry =
   | {

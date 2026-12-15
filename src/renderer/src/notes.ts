@@ -1,6 +1,7 @@
 // The notes bundle as the renderer sees it: the tree, kept fresh on notesChanged; note paths and
 // links; and saves, which run one at a time per note and are flushed if the page unloads.
 import { useSyncExternalStore } from "react";
+import type { WriteNoteResult } from "../../shared/ipc";
 import { type NoteEntry, type NoteTree, playerWords, splitFrontmatter } from "../../shared/notes";
 
 let tree: NoteTree | null = null;
@@ -16,7 +17,9 @@ function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   if (!watching) {
     watching = true;
-    window.prepair.on("notesChanged", () => void refresh());
+    window.prepair.on("notesChanged", ({ treeChanged }) => {
+      if (treeChanged) void refresh();
+    });
     void refresh();
   }
   return () => listeners.delete(listener);
@@ -127,12 +130,16 @@ function replaceWords(entries: NoteEntry[], path: string, words: number): NoteEn
 }
 
 /** Writes a note after any earlier save of it. */
-export function saveNote(path: string, content: string): Promise<void> {
+export function saveNote(
+  path: string,
+  content: string,
+  expectedBase?: string,
+): Promise<WriteNoteResult> {
   unsaved.set(path, content);
   return enqueue(path, async () => {
-    await window.prepair.writeNote(path, content);
+    const result = await window.prepair.writeNote(path, content, expectedBase);
     if (unsaved.get(path) === content) unsaved.delete(path);
-    if (tree) {
+    if (!result.conflictPath && tree) {
       const words = playerWords(splitFrontmatter(content).body);
       const children = replaceWords(tree.children, path, words);
       if (children !== tree.children) {
@@ -140,6 +147,7 @@ export function saveNote(path: string, content: string): Promise<void> {
         for (const listener of listeners) listener();
       }
     }
+    return result;
   });
 }
 

@@ -6,6 +6,7 @@ import { drillHandlers } from "./drills";
 import { registerIpcHandlers } from "./ipc";
 import { openLadder } from "./ladder";
 import { notesHandlers, notesRoot, openNotesBundle, watchNotes } from "./notes";
+import { type NotesSync, openNotesSync } from "./notes-sync";
 import { pageHandlers } from "./page";
 import { openSync, type Sync } from "./sync";
 import { startUpdates, updateMenuItems } from "./updates";
@@ -61,7 +62,7 @@ function appMenu(sync: Sync): Menu {
   return Menu.buildFromTemplate(template);
 }
 
-function createWindow(): void {
+function createWindow(notesSync: NotesSync): void {
   const window = new BrowserWindow({
     // The renderer is laid out for 1280 by 800 and stays usable down to the minimum.
     width: 1280,
@@ -80,6 +81,9 @@ function createWindow(): void {
   });
 
   window.once("ready-to-show", () => window.show());
+  // Active session rule: pull latest notes on return, flush pending edits when leaving.
+  window.on("focus", () => notesSync.onReturn());
+  window.on("blur", () => void notesSync.flushNow());
 
   // External links (LeetCode, Hello Interview) open in the default browser, never in the app.
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -107,6 +111,7 @@ void app.whenReady().then(async () => {
   const ladder = openLadder();
   const ai = aiHandlers(notes, ladder);
   const sync = await openSync(ladder);
+  const notesSync = openNotesSync(notes, sync.session);
   registerIpcHandlers({
     getAppInfo: () => ({
       name: app.getName(),
@@ -115,27 +120,33 @@ void app.whenReady().then(async () => {
     }),
     ...ai.handlers,
     ...notesHandlers(notes),
+    ...notesSync.handlers,
     ...pageHandlers(),
     ...drillHandlers(ai.claude, ladder),
     ...sync.handlers,
   });
   Menu.setApplicationMenu(appMenu(sync));
-  createWindow();
+  createWindow(notesSync);
   startUpdates();
   let watcher: FSWatcher | null = null;
   let quitting = false;
+  app.on("before-quit", () => {
+    void notesSync.flushNow();
+  });
   app.on("will-quit", () => {
     quitting = true;
     watcher?.close();
     watcher = null;
+    notesSync.close();
   });
   void notes.ready.then(
     () => {
-      if (!quitting) watcher = watchNotes(root, notes);
+      if (!quitting)
+        watcher = watchNotes(root, notes, (paths) => notesSync.onExternalChange(paths));
     },
     (error: unknown) => console.error("Notes bundle generation failed:", error),
   );
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (BrowserWindow.getAllWindows().length === 0) createWindow(notesSync);
   });
 });

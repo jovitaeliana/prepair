@@ -232,6 +232,8 @@ export interface Ladder {
   mine(): Promise<{ standing: Standing; activity: ActivityItem[] }>;
   /** Completion summary for one subconcept from confirmed + pending attempts. */
   completion(subconceptId: string, refs: readonly ItemRef[]): Promise<SubconceptCompletion>;
+  /** True when the active log has any attempt (local or synced) for this item. */
+  attempted(subconceptId: string, ref: ItemRef): Promise<boolean>;
   /** Records one drill attempt directly (O(1)) without re-reading drill-attempts.jsonl. */
   recordDrill(attempt: Attempt, advanceDrillCursor: boolean): Promise<void>;
   /**
@@ -508,6 +510,20 @@ export function openLadder(start: LadderTarget = { kind: "solo" }): Ladder {
         completed: items.filter((i) => i.completed).length,
         items,
       };
+    },
+
+    async attempted(subconceptId, ref) {
+      const state = await ensureLoaded();
+      if (state.confirmedCompletions.get(subconceptId)?.has(refKey(ref.section, ref.id))) {
+        return true;
+      }
+      return state.pending.some(
+        (a) =>
+          a.kind === "item" &&
+          a.subconceptId === subconceptId &&
+          a.section === ref.section &&
+          a.itemId === ref.id,
+      );
     },
 
     async recordDrill(attempt, advanceDrillCursor) {

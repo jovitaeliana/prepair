@@ -26,8 +26,12 @@ const api = {
   closeAssistant: (sessionId) => invoke("closeAssistant", sessionId),
   listNotes: () => invoke("listNotes"),
   readNote: (path) => invoke("readNote", path),
-  writeNote: (path, content) => invoke("writeNote", path, content),
+  writeNote: (path, content, expectedBase) => invoke("writeNote", path, content, expectedBase),
   createNote: (folder, name) => invoke("createNote", folder, name),
+  getNotesSyncStatus: () => invoke("getNotesSyncStatus"),
+  listPartnerNotes: () => invoke("listPartnerNotes"),
+  readPartnerNote: (path) => invoke("readPartnerNote", path),
+  watchPartnerLatest: (active) => invoke("watchPartnerLatest", active),
   getSubconceptPage: (subconceptId) => invoke("getSubconceptPage", subconceptId),
   // Drills (src/main/drills.ts).
   getDrills: (subconceptId) => invoke("getDrills", subconceptId),

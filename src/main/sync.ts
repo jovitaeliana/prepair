@@ -64,6 +64,10 @@ export interface SyncSession {
   head(): SyncHead | null;
   /** Called whenever `syncHeads` advances for the signed-in player (attempts or notes). */
   onHeadChange(listener: (head: SyncHead) => void): () => void;
+  /** True while the shared Convex WebSocket is connected. */
+  connected(): boolean;
+  /** Called whenever the Convex WebSocket connects or disconnects. */
+  onConnectionChange(listener: (connected: boolean) => void): () => void;
   /** A random id for this install, kept in device.json in the user data folder. */
   readonly deviceId: string;
   /** The signed-in account's folder on this machine (accounts/<key>), or null. */
@@ -207,6 +211,7 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
   let reauth: NodeJS.Timeout | null = null;
   const playerListeners = new Set<(player: SignedInPlayer | null) => void>();
   const headListeners = new Set<(head: SyncHead) => void>();
+  const connectionListeners = new Set<(connected: boolean) => void>();
 
   let lastLadderJson: string | null = null;
   let lastSyncJson: string | null = null;
@@ -546,6 +551,7 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
       if (epoch !== sessionEpoch || client !== c) return;
       if (state.isWebSocketConnected === connected) return;
       connected = state.isWebSocketConnected;
+      for (const listener of connectionListeners) listener(connected);
       if (connected && authenticated && player) {
         retryAttempt = 0;
         needPull = true;
@@ -595,8 +601,12 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
     retryAttempt = 0;
     const c = client;
     client = null;
+    const wasConnected = connected;
     authenticated = false;
     connected = false;
+    if (wasConnected) {
+      for (const listener of connectionListeners) listener(false);
+    }
     view = null;
     localLastSeq = 0;
     serverHeadSeq = 0;
@@ -665,6 +675,11 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
     onHeadChange(listener) {
       headListeners.add(listener);
       return () => headListeners.delete(listener);
+    },
+    connected: () => connected,
+    onConnectionChange(listener) {
+      connectionListeners.add(listener);
+      return () => connectionListeners.delete(listener);
     },
     deviceId,
     accountDir: () => active?.dir ?? null,

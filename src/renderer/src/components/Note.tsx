@@ -50,46 +50,60 @@ function useNoteFile(path: string) {
   const latest = useRef(file);
   latest.current = file;
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const liveRef = useRef(true);
 
-  useEffect(() => {
-    let live = true;
-    async function load() {
+  const load = useCallback(
+    async (force = false) => {
       const text = await loadNote(path).catch(() => null);
-      if (!live) return;
+      if (!liveRef.current) return;
       setFile((current) => {
-        // Unsaved edits win over the disk; the next save writes them.
-        if (current.status === "ready" && current.draft !== current.saved) return current;
+        // Unsaved edits win over local disk edits unless a remote conflict copy already saved them.
+        if (!force && current.status === "ready" && current.draft !== current.saved) return current;
         if (text === null) return { status: "missing" };
         const { frontmatter, body } = splitFrontmatter(text);
-        if (current.status === "ready" && current.frontmatter === frontmatter) {
+        if (!force && current.status === "ready" && current.frontmatter === frontmatter) {
           // The echo of this tab's own save: nothing changed.
           if (current.saved === body) return current;
         }
         return { status: "ready", frontmatter, saved: body, draft: body, error: null };
       });
-    }
+    },
+    [path],
+  );
+
+  useEffect(() => {
+    liveRef.current = true;
     void load();
-    const off = window.prepair.on("notesChanged", () => {
+    const off = window.prepair.on("notesChanged", ({ paths }) => {
+      if (paths !== null && !paths.includes(path)) return;
       const current = latest.current;
       if (current.status === "ready" && current.draft !== current.saved) return;
       void load();
     });
     return () => {
-      live = false;
+      liveRef.current = false;
       off();
     };
-  }, [path]);
+  }, [path, load]);
 
   const flush = useCallback(() => {
     clearTimeout(timer.current);
     const current = latest.current;
     if (current.status !== "ready" || current.draft === current.saved) return;
     const body = current.draft;
-    saveNote(path, current.frontmatter + body).then(
-      () => setFile((s) => (s.status === "ready" ? { ...s, saved: body, error: null } : s)),
+    const expectedBase = current.frontmatter + current.saved;
+    saveNote(path, current.frontmatter + body, expectedBase).then(
+      (result) => {
+        if (result.conflictPath) {
+          // A newer remote revision won the canonical path; reload it (draft is in conflictPath).
+          void load(true);
+        } else {
+          setFile((s) => (s.status === "ready" ? { ...s, saved: body, error: null } : s));
+        }
+      },
       (e: unknown) => setFile((s) => (s.status === "ready" ? { ...s, error: message(e) } : s)),
     );
-  }, [path]);
+  }, [path, load]);
 
   // Leaving the tab saves what is pending.
   useEffect(() => flush, [flush]);

@@ -45,8 +45,27 @@
 //   different server-ordered logs, missing or duplicate attempts, or different ranks; or a crash
 //   between server commit and local bookkeeping loses an unsent attempt or duplicates a committed
 //   one: "two machines offline on one account converge in either reconnect order".
-// - Signing out mid-sync and signing in as another account leaks queued attempts, cursor state or
-//   completions into the wrong account: "signing out mid-sync and switching accounts leaks nothing".
+// - Signing out mid-sync and signing in as another account leaks queued attempts, cursor state,
+//   notes or completions into the wrong account, or deletes the first account's notes on disk:
+//   "signing out mid-sync and switching accounts leaks nothing".
+// - A trace or predict drill solved on one machine fails to unlock scratch "Run" on another
+//   machine: "two machines on one account sync attempts and drill completion live".
+// - Untouched generated starter notes upload on sign-in, an edit on one machine fails to update
+//   the other machine's disk and open note tab live without a reload, or a pulled note echoes
+//   back in an upload loop: "notes sync live across two machines, skip untouched starters, and do not loop".
+// - Notes edited by an outside tool while closed are missed on launch, renames or deletes fail
+//   to propagate, or deleting a curriculum note deletes it instead of resetting to the starter:
+//   "external edits while closed, deletes, renames and curriculum reset sync cleanly".
+// - Offline edits to the same note on two machines lose one player's text, fail to sync the
+//   conflict copy to both devices, or an idempotent retry after a dropped response creates a
+//   false conflict: "offline note conflict creates a synced conflict copy, and idempotent retry makes no false conflict".
+// - A machine left with a stale open note overwrites a newer revision when the player returns:
+//   "active session rule prevents a stale open note from overwriting a newer revision".
+// - A note over 512 KiB uploads anyway, is truncated or deleted locally, or fails to report its
+//   oversized warning in sync status: "a note over 512 KiB stays intact locally, does not upload, and reports oversized status".
+// - A partner cannot see real synced notes on the Pair screen or via list/read, can write the
+//   other player's notes, or a signed-out caller reads private notes:
+//   "partner lists and reads notes live on Pair screen, cannot write them, and signed-out callers get nothing".
 //
 // Runs under Node's test runner, like app.e2e.mts. Run with `bun run test:e2e:pair`, which
 // builds first. Needs the network once, to download the backend binary into the Convex CLI's cache.
@@ -62,6 +81,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -75,7 +95,7 @@ import { ConvexClient, ConvexHttpClient } from "convex/browser";
 import { makeFunctionReference } from "convex/server";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 import { api } from "../convex/_generated/api.js";
-import type { Answer, LadderSnapshot, PrepairApi } from "../src/shared/ipc";
+import type { Answer, LadderSnapshot, NotesSyncStatus, PrepairApi } from "../src/shared/ipc";
 import type { Attempt } from "../src/shared/ladder";
 import type { PlayedAnswers } from "./answers";
 
@@ -462,6 +482,7 @@ async function launch(player: Player, env: Record<string, string> = {}): Promise
     env: {
       ...baseEnv(),
       PREPAIR_NOTES_DIR: join(notesDir, player.name),
+      PREPAIR_NOTES_DEBOUNCE_MS: "250",
       PREPAIR_CONVEX_URL: player.url(),
       PREPAIR_WORKOS_API: workosUrl,
       PREPAIR_WORKOS_CLIENT_ID: CLIENT_ID,
@@ -638,6 +659,47 @@ async function playerRowOf(person: Person): Promise<Record<string, unknown>> {
 async function serverAttemptsOf(person: Person): Promise<Record<string, unknown>[]> {
   const player = await playerRowOf(person);
   return table("attempts").filter((a) => a.player === player._id);
+}
+
+/** A person's noteMeta rows on the server. */
+async function serverNotesOf(person: Person): Promise<Record<string, unknown>[]> {
+  const player = await playerRowOf(person);
+  return table("noteMeta").filter((n) => n.player === player._id);
+}
+
+const notesFolderOf = (player: Player) => join(notesDir, player.name);
+
+const notesSyncStatus = (player: Player) =>
+  pageOf(player).evaluate(() => window.prepair.getNotesSyncStatus());
+
+async function untilNotesSync(
+  player: Player,
+  check: (s: NotesSyncStatus) => boolean,
+  what: string,
+  timeout = 60_000,
+): Promise<NotesSyncStatus> {
+  const started = Date.now();
+  for (;;) {
+    const status = await notesSyncStatus(player);
+    if (check(status)) return status;
+    if (Date.now() - started > timeout) {
+      throw new Error(`${player.name}: timed out waiting for ${what}: ${JSON.stringify(status)}`);
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
+async function untilCondition(
+  check: () => boolean | Promise<boolean>,
+  what: string,
+  timeout = 30_000,
+): Promise<void> {
+  const started = Date.now();
+  for (;;) {
+    if (await check()) return;
+    if (Date.now() - started > timeout) throw new Error(`Timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 150));
+  }
 }
 
 const feedLines = (player: Player, text: string) =>
@@ -1563,6 +1625,14 @@ test("two machines on one account sync attempts and drill completion live", asyn
   );
   assert.equal(compM2.completed, 1);
   assert.equal(compM2.items.find((i) => i.ref.id === "first-repeat")?.completed, true);
+  // A trace drill attempted on M1 also unlocks scratch "Run" on M2 without a local drill log entry.
+  const scratchM2 = await pageOf(M2).evaluate((req) => window.prepair.runDrillCode(req), {
+    subconceptId: HASH_TRACKING,
+    ref: { section: "drills" as const, id: "first-repeat" },
+    program: 'print("unlocked-from-m1")\n',
+  });
+  assert.equal(scratchM2.cancelled, false);
+  assert.match(scratchM2.stdout, /unlocked-from-m1/);
   await capture(M2, "subconcept-live-completion");
 
   // Reverse direction: M2 plays a drill, M1 pulls it live.
@@ -1739,6 +1809,426 @@ test("two machines offline on one account converge in either reconnect order", a
   );
 });
 
+const HASH_NOTE = "dsa/arrays/hash-tracking.md";
+
+test("notes sync live across two machines, skip untouched starters, and do not loop", async () => {
+  await Promise.all([
+    untilNotesSync(M1, (s) => s.state === "synced" && s.pending === 0, "M1 notes synced"),
+    untilNotesSync(M2, (s) => s.state === "synced" && s.pending === 0, "M2 notes synced"),
+  ]);
+  // None of the 136 untouched generated starter notes were uploaded.
+  assert.equal((await serverNotesOf("ivy")).length, 0, "untouched starters are not uploaded");
+
+  // Open hash-tracking.md in M2's sidebar (M2 is already on the Hash Tracking page).
+  const sidebarM2 = pageOf(M2).getByRole("complementary", { name: "Sidebar" });
+  const openBtn = sidebarM2.getByRole("button", { name: "Open sidebar" });
+  if (await openBtn.count()) await openBtn.click();
+  await sidebarM2.getByRole("tab", { name: "hash-tracking.md" }).click();
+  await sidebarM2.getByTestId("note-rendered").waitFor();
+  await pageOf(M2).evaluate(() => {
+    (window as Window & { notesNotReloaded?: true }).notesNotReloaded = true;
+  });
+
+  // Edit hash-tracking.md on M1; M2's disk and open note update live without reload.
+  const baseM1 = await pageOf(M1).evaluate((p) => window.prepair.readNote(p), HASH_NOTE);
+  assert.ok(baseM1, "M1 has seeded hash-tracking.md");
+  const edited = `${baseM1}\nKey invariant: check membership before inserting into seen.\n`;
+  await pageOf(M1).evaluate(([p, body]) => window.prepair.writeNote(p, body), [
+    HASH_NOTE,
+    edited,
+  ] as const);
+
+  await untilCondition(
+    () => readFileSync(join(notesFolderOf(M2), HASH_NOTE), "utf8") === edited,
+    "M2 disk received M1's note edit",
+  );
+  await sidebarM2
+    .getByTestId("note-rendered")
+    .getByText("check membership before inserting into seen", { exact: false })
+    .waitFor({ timeout: 15_000 });
+  assert.equal(
+    await pageOf(M2).evaluate(
+      () => (window as Window & { notesNotReloaded?: true }).notesNotReloaded,
+    ),
+    true,
+    "M2 window did not reload",
+  );
+  await capture(M2, "notes-live-sync");
+
+  const metaAfter = await serverNotesOf("ivy");
+  assert.equal(metaAfter.length, 1, "only the edited note uploaded, never untouched starters");
+  assert.equal(metaAfter[0]?.path, HASH_NOTE);
+  assert.equal(metaAfter[0]?.rev, 1);
+
+  // Confirm no upload echo loop: rev stays 1 after waiting past several debounce periods.
+  await new Promise((r) => setTimeout(r, 900));
+  const metaLater = await serverNotesOf("ivy");
+  assert.equal(metaLater.length, 1);
+  assert.equal(metaLater[0]?.rev, 1, "pulled note was not uploaded back in a loop");
+  passed(
+    "notes-live",
+    "0 of 136 untouched starters uploaded; M1 edit reached M2 disk and open note tab live without reload; rev stayed 1 with no echo loop",
+  );
+});
+
+test("external edits while closed, deletes, renames and curriculum reset sync cleanly", async () => {
+  // Edit an existing note and add a custom note externally while M1 is closed.
+  await quit(M1);
+  const m1HashPath = join(notesFolderOf(M1), HASH_NOTE);
+  const extText = `${readFileSync(m1HashPath, "utf8")}\nAdded in external editor while closed.\n`;
+  writeFileSync(m1HashPath, extText, "utf8");
+  mkdirSync(join(notesFolderOf(M1), "custom"), { recursive: true });
+  const customOld = "custom/external-note.md";
+  const customNew = "custom/renamed-note.md";
+  const customBody = "# External Note\n\nWritten outside prepair.\n";
+  writeFileSync(join(notesFolderOf(M1), customOld), customBody, "utf8");
+
+  await launch(M1);
+  await untilNotesSync(
+    M1,
+    (s) => s.state === "synced" && s.pending === 0,
+    "M1 synced external edits",
+  );
+  await untilCondition(
+    () =>
+      readFileSync(join(notesFolderOf(M2), HASH_NOTE), "utf8") === extText &&
+      existsSync(join(notesFolderOf(M2), customOld)) &&
+      readFileSync(join(notesFolderOf(M2), customOld), "utf8") === customBody,
+    "M2 received external edits made while M1 was closed",
+  );
+
+  // Rename custom note on disk on M1 -> propagates as delete + create on M2.
+  renameSync(join(notesFolderOf(M1), customOld), join(notesFolderOf(M1), customNew));
+  await untilCondition(
+    () =>
+      !existsSync(join(notesFolderOf(M2), customOld)) &&
+      existsSync(join(notesFolderOf(M2), customNew)) &&
+      readFileSync(join(notesFolderOf(M2), customNew), "utf8") === customBody,
+    "rename propagated to M2",
+  );
+
+  // Delete custom note on M1 -> removed on M2.
+  rmSync(join(notesFolderOf(M1), customNew));
+  await untilCondition(
+    () => !existsSync(join(notesFolderOf(M2), customNew)),
+    "custom note delete propagated to M2",
+  );
+
+  // Delete curriculum note on M1 -> resets to blank starter on M2 (still present, 0 player words).
+  rmSync(m1HashPath);
+  await untilCondition(() => {
+    const p = join(notesFolderOf(M2), HASH_NOTE);
+    if (!existsSync(p)) return false;
+    const text = readFileSync(p, "utf8");
+    return (
+      !text.includes("check membership before inserting") &&
+      !text.includes("Added in external editor") &&
+      text.includes("## Relationships")
+    );
+  }, "deleted curriculum note reset to blank starter on M2");
+
+  passed(
+    "notes-external-ops",
+    "external edits while closed synced on relaunch; rename and custom delete propagated; deleted curriculum note reset to blank starter on M2",
+  );
+});
+
+test("offline note conflict creates a synced conflict copy, and idempotent retry makes no false conflict", async () => {
+  const shared = "custom/shared.md";
+  const v1 = "# Shared\n\nInitial synced version.\n";
+  await pageOf(M1).evaluate(([p, body]) => window.prepair.writeNote(p, body), [
+    shared,
+    v1,
+  ] as const);
+  await untilCondition(
+    () =>
+      existsSync(join(notesFolderOf(M2), shared)) &&
+      readFileSync(join(notesFolderOf(M2), shared), "utf8") === v1,
+    "shared.md synced to M2",
+  );
+  await Promise.all([
+    untilNotesSync(M1, (s) => s.state === "synced" && s.pending === 0, "M1 synced v1"),
+    untilNotesSync(M2, (s) => s.state === "synced" && s.pending === 0, "M2 synced v1"),
+  ]);
+
+  // Both machines go offline and edit the same note differently.
+  await Promise.all([proxyM1.down(), proxyM2.down()]);
+  await Promise.all([
+    untilNotesSync(M1, (s) => s.state === "offline", "M1 notes offline"),
+    untilNotesSync(M2, (s) => s.state === "offline", "M2 notes offline"),
+  ]);
+  const m1Edit = "# Shared\n\nM1 offline version wins canonical path.\n";
+  const m2Edit = "# Shared\n\nM2 offline version preserved in conflict copy.\n";
+  await pageOf(M1).evaluate(([p, b]) => window.prepair.writeNote(p, b), [shared, m1Edit] as const);
+  await pageOf(M2).evaluate(([p, b]) => window.prepair.writeNote(p, b), [shared, m2Edit] as const);
+
+  // M1 reconnects first (server copy becomes M1's edit at rev 2), then M2 reconnects.
+  await proxyM1.up();
+  await untilNotesSync(
+    M1,
+    (s) => s.state === "synced" && s.pending === 0,
+    "M1 synced rev 2",
+    90_000,
+  );
+  await proxyM2.up();
+  await Promise.all([
+    untilNotesSync(
+      M1,
+      (s) => s.state === "synced" && s.pending === 0 && s.conflicts.length >= 1,
+      "M1 got conflict copy",
+      90_000,
+    ),
+    untilNotesSync(
+      M2,
+      (s) => s.state === "synced" && s.pending === 0 && s.conflicts.length >= 1,
+      "M2 synced conflict copy",
+      90_000,
+    ),
+  ]);
+
+  const status1 = await notesSyncStatus(M1);
+  const status2 = await notesSyncStatus(M2);
+  assert.equal(status1.state, "synced");
+  assert.equal(status2.state, "synced");
+  const conflictPath = status2.conflicts.find((p) => p.startsWith("custom/shared.conflict-"));
+  assert.ok(conflictPath, `conflict copy listed in status: ${JSON.stringify(status2.conflicts)}`);
+  assert.ok(status1.conflicts.includes(conflictPath), "conflict copy synced to M1 too");
+  assert.equal(readFileSync(join(notesFolderOf(M1), shared), "utf8"), m1Edit);
+  assert.equal(readFileSync(join(notesFolderOf(M2), shared), "utf8"), m1Edit);
+  assert.equal(readFileSync(join(notesFolderOf(M1), conflictPath), "utf8"), m2Edit);
+  assert.equal(readFileSync(join(notesFolderOf(M2), conflictPath), "utf8"), m2Edit);
+
+  // Dropped response + retry with stale expectedRev=1 and identical hash returns noop (no false conflict).
+  const ivyClient = await clientFor("ivy");
+  const retryHash = createHash("sha256").update(m1Edit, "utf8").digest("hex");
+  const retryRes = await ivyClient.http.mutation(api.notes.upsertBatch, {
+    deviceId: "retry-test",
+    items: [
+      {
+        path: shared,
+        expectedRev: 1,
+        deleted: false,
+        hash: retryHash,
+        words: 6,
+        title: "Shared",
+        updatedAt: Date.now(),
+        content: m1Edit,
+      },
+    ],
+  });
+  assert.equal(retryRes.results[0]?.status, "noop");
+  assert.equal(retryRes.results[0]?.rev, 2);
+  passed(
+    "notes-conflict",
+    `offline divergence kept M1 at ${shared} and synced M2's draft as ${conflictPath} to both machines; stale-rev identical-hash retry returned noop`,
+  );
+});
+
+test("active session rule prevents a stale open note from overwriting a newer revision", async () => {
+  const shared = "custom/shared.md";
+  const staleBase = readFileSync(join(notesFolderOf(M2), shared), "utf8");
+
+  // Open custom/shared.md in M2's Source mode, then cut M2's network while M1 updates it.
+  const sidebarM2 = pageOf(M2).getByRole("complementary", { name: "Sidebar" });
+  const crumbs = sidebarM2.getByRole("navigation", { name: "Path" });
+  await crumbs.getByRole("button").first().click();
+  await sidebarM2.getByRole("button", { name: /custom/ }).click();
+  await sidebarM2.getByRole("button", { name: /shared\.md/ }).click();
+  const modeBtn = sidebarM2.getByRole("button", { name: "Source" });
+  if ((await modeBtn.getAttribute("aria-pressed")) !== "true") await modeBtn.click();
+  const sourceM2 = sidebarM2.getByLabel("Note source");
+  await untilCondition(
+    async () => (await sourceM2.inputValue()).includes("M1 offline version"),
+    "M2 opened shared.md in source mode",
+  );
+
+  await proxyM2.down();
+  await untilNotesSync(M2, (s) => s.state === "offline", "M2 offline before M1 active edit");
+
+  const newer = "# Shared\n\nM1 newer active edit rev 3.\n";
+  await pageOf(M1).evaluate(([p, b]) => window.prepair.writeNote(p, b), [shared, newer] as const);
+  await untilNotesSync(M1, (s) => s.state === "synced" && s.pending === 0, "M1 synced rev 3");
+
+  // Return to M2 (reconnect + focus): M2 pulls rev 3 and updates its open editor before writing.
+  await proxyM2.up();
+  await appOf(M2).evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.emit("focus");
+  });
+  await untilNotesSync(
+    M2,
+    (s) => s.state === "synced" && s.pending === 0,
+    "M2 pulled on return",
+    90_000,
+  );
+  await untilCondition(
+    async () => (await sourceM2.inputValue()).includes("M1 newer active edit rev 3"),
+    "M2 open source editor updated to rev 3 on return",
+  );
+
+  // Even if a stale tab flushes a draft based on the old version, expectedBase protects rev 3.
+  const staleDraft = "# Shared\n\nStale tab draft that must not overwrite rev 3.\n";
+  const writeRes = await pageOf(M2).evaluate(
+    ([p, body, base]) => window.prepair.writeNote(p, body, base),
+    [shared, staleDraft, staleBase] as const,
+  );
+  assert.ok(writeRes.conflictPath, "stale expectedBase diverted draft to a conflict copy");
+  await untilNotesSync(
+    M1,
+    (s) => s.state === "synced" && s.pending === 0,
+    "M1 synced after stale guard",
+  );
+  await untilNotesSync(
+    M2,
+    (s) => s.state === "synced" && s.pending === 0,
+    "M2 synced after stale guard",
+  );
+  assert.equal(readFileSync(join(notesFolderOf(M1), shared), "utf8"), newer);
+  assert.equal(readFileSync(join(notesFolderOf(M2), shared), "utf8"), newer);
+  assert.equal(readFileSync(join(notesFolderOf(M2), writeRes.conflictPath), "utf8"), staleDraft);
+  passed(
+    "notes-active-session",
+    "returning to M2 pulled rev 3 into its open editor; a stale-base save preserved rev 3 and saved the draft to a conflict copy",
+  );
+});
+
+test("a note over 512 KiB stays intact locally, does not upload, and reports oversized status", async () => {
+  const hugePath = "custom/huge.md";
+  const hugeContent = `# Huge Note\n\n${"x".repeat(540 * 1024)}\n`;
+  await pageOf(M1).evaluate(([p, body]) => window.prepair.writeNote(p, body), [
+    hugePath,
+    hugeContent,
+  ] as const);
+  const status = await untilNotesSync(
+    M1,
+    (s) => s.state === "synced" && s.oversized.some((o) => o.path === hugePath),
+    "M1 reports huge.md oversized",
+  );
+  assert.equal(status.state, "synced");
+  const warning = status.oversized.find((o) => o.path === hugePath);
+  assert.ok(warning && warning.bytes > 512 * 1024 && warning.limitBytes === 512 * 1024);
+  assert.equal(readFileSync(join(notesFolderOf(M1), hugePath), "utf8"), hugeContent);
+  assert.equal(
+    existsSync(join(notesFolderOf(M2), hugePath)),
+    false,
+    "oversized note never synced to M2",
+  );
+  assert.equal(
+    (await serverNotesOf("ivy")).some((n) => n.path === hugePath),
+    false,
+    "oversized note never uploaded to Convex",
+  );
+  // A normal note written afterwards still syncs cleanly.
+  const okPath = "custom/after-huge.md";
+  const okBody = "# Still Syncing\n\nNormal note.\n";
+  await pageOf(M1).evaluate(([p, b]) => window.prepair.writeNote(p, b), [okPath, okBody] as const);
+  await untilCondition(
+    () => existsSync(join(notesFolderOf(M2), okPath)),
+    "normal note after oversized note synced to M2",
+  );
+  passed(
+    "notes-size-cap",
+    `540 KiB note stayed intact locally, did not upload, reported ${warning.bytes} B > ${warning.limitBytes} B in status, and did not block other notes`,
+  );
+});
+
+test("partner lists and reads notes live on Pair screen, cannot write them, and signed-out callers get nothing", async () => {
+  // Ada writes two notes; Bo sees Ada's latest note live on Pair screen and can list/read both.
+  await nav(B, "Pair");
+  const adaHash = await pageOf(A).evaluate((p) => window.prepair.readNote(p), HASH_NOTE);
+  assert.ok(adaHash, "Ada has hash-tracking.md");
+  const adaEdited = `${adaHash}\nUse a set for O(1) membership checks.\n`;
+  await pageOf(A).evaluate(([p, body]) => window.prepair.writeNote(p, body), [
+    HASH_NOTE,
+    adaEdited,
+  ] as const);
+  const adaPlanPath = "custom/study-plan.md";
+  const adaPlanBody = "# Study Plan\n\nReview arrays and graphs before Friday.\n";
+  await pageOf(A).evaluate(([p, body]) => window.prepair.writeNote(p, body), [
+    adaPlanPath,
+    adaPlanBody,
+  ] as const);
+  await untilNotesSync(A, (s) => s.state === "synced" && s.pending === 0, "Ada synced notes");
+
+  // Bo's Pair screen shows Ada's real notes card live with no reload.
+  await pageOf(B).locator(".notes-card").waitFor({ timeout: 20_000 });
+  const cardText = (await pageOf(B).locator(".notes-card").textContent()) ?? "";
+  assert.match(cardText, /Ada's notes:/);
+  assert.ok(
+    cardText.includes("Review arrays and graphs") || cardText.includes("O(1) membership checks"),
+    `partner card showed real note text: ${cardText}`,
+  );
+  await capture(B, "pair-partner-notes");
+
+  const tree = await pageOf(B).evaluate(() => window.prepair.listPartnerNotes());
+  assert.ok(tree, "Bo listed Ada's notes tree");
+  const readPlan = await pageOf(B).evaluate((p) => window.prepair.readPartnerNote(p), adaPlanPath);
+  assert.equal(readPlan, adaPlanBody);
+  const readHash = await pageOf(B).evaluate((p) => window.prepair.readPartnerNote(p), HASH_NOTE);
+  assert.equal(readHash, adaEdited);
+
+  // Bo cannot write Ada's notes: a player arg is rejected, and upsertBatch writes only under Bo.
+  const boClient = await clientFor("bo", "turtle");
+  await assert.rejects(
+    boClient.http.mutation(makeFunctionReference<"mutation">("notes:upsertBatch"), {
+      player: (await playerRowOf("ada"))._id,
+      deviceId: "bo-forge",
+      items: [],
+    }),
+    /player/,
+  );
+  const boAttemptedOverwrite = "# Hijack\n\nShould only belong to Bo.\n";
+  await boClient.http.mutation(api.notes.upsertBatch, {
+    deviceId: "bo-own",
+    items: [
+      {
+        path: adaPlanPath,
+        expectedRev: 0,
+        deleted: false,
+        hash: createHash("sha256").update(boAttemptedOverwrite, "utf8").digest("hex"),
+        words: 5,
+        title: "Hijack",
+        updatedAt: Date.now(),
+        content: boAttemptedOverwrite,
+      },
+    ],
+  });
+  assert.equal(
+    await pageOf(B).evaluate((p) => window.prepair.readPartnerNote(p), adaPlanPath),
+    adaPlanBody,
+    "Ada's note is untouched by Bo's write",
+  );
+  assert.equal(readFileSync(join(notesFolderOf(A), adaPlanPath), "utf8"), adaPlanBody);
+
+  // Signed-out caller gets nothing from partner queries and is refused on private note calls.
+  const anon = new ConvexHttpClient(backendUrl);
+  assert.equal(await anon.query(api.notes.partnerLatest, {}), null);
+  assert.deepEqual(await anon.query(api.notes.partnerList, {}), []);
+  assert.equal(await anon.query(api.notes.partnerRead, { path: adaPlanPath }), null);
+  await assert.rejects(anon.query(api.notes.changes, { afterTs: 0n }), /signed-out/);
+  await assert.rejects(anon.query(api.notes.getBodies, { ids: [] }), /signed-out/);
+  await assert.rejects(
+    anon.mutation(api.notes.upsertBatch, { deviceId: "anon", items: [] }),
+    /signed-out/,
+  );
+
+  writeFileSync(
+    join(artifactDir, "notes-sync-summary.json"),
+    `${JSON.stringify(
+      {
+        adaServerNotes: await serverNotesOf("ada"),
+        ivyServerNotes: await serverNotesOf("ivy"),
+        partnerTree: tree,
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  passed(
+    "notes-partner",
+    "Bo saw Ada's real note live on Pair screen and read both notes; Bo could not modify Ada's notes; signed-out callers got nothing",
+  );
+});
+
 test("signing out mid-sync and switching accounts leaks nothing", async () => {
   const ivyDir = await accountDir(M1, "ivy");
   await proxyM1.down();
@@ -1757,8 +2247,19 @@ test("signing out mid-sync and switching accounts leaks nothing", async () => {
     "Jay signed in on M1",
   );
 
-  // Jay has none of Ivy's drills, and Jay's own drill goes only to Jay.
+  // Jay has none of Ivy's drills or notes; notes sync pauses on the shared folder with no deleted files.
   assert.equal(rrOf(await ladder(M1)), 0);
+  const jayNotesStatus = await untilNotesSync(
+    M1,
+    (s) => s.state === "paused" && s.reason === "different-account",
+    "Jay notes sync paused on Ivy's machine folder",
+  );
+  assert.deepEqual(jayNotesStatus, { state: "paused", reason: "different-account" });
+  assert.equal((await serverNotesOf("jay")).length, 0, "none of Ivy's notes uploaded to Jay");
+  assert.ok(
+    existsSync(join(notesFolderOf(M1), "custom/shared.md")),
+    "Ivy's local notes were not deleted on account switch",
+  );
   await playDrill(M1, "drills/name-the-trigger");
   await untilLadder(
     M1,
@@ -1823,6 +2324,13 @@ test("signing out mid-sync and switching accounts leaks nothing", async () => {
   ]);
   assert.equal((await serverAttemptsOf("ivy")).length, 11);
   assert.equal((await serverAttemptsOf("jay")).length, 1);
+  assert.equal((await serverNotesOf("jay")).length, 0, "Jay still has 0 leaked notes");
+  await untilNotesSync(
+    M1,
+    (s) => s.state === "synced" && s.pending === 0,
+    "Ivy notes sync resumed on return",
+  );
+  assert.ok(existsSync(join(notesFolderOf(M1), "custom/shared.md")), "Ivy's note still intact");
 
   await Promise.all([quit(M1), quit(M2)]);
   await Promise.all([proxyM1.down(), proxyM2.down()]);

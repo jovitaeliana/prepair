@@ -71,6 +71,7 @@ export function drillHandlers(claude: MainClaude, ladder: Ladder): DrillHandlers
       logPath: drillLogPath(),
       snapshotCacheDir: pyodideCacheDir(),
       content: subconceptContent,
+      attempted: (subconceptId, ref) => ladder.attempted(subconceptId, ref),
       // Judged parts go to the player's Claude Code; when it is not ready, or does not answer
       // before the engine's deadline (which aborts the session), they come back unmarked.
       judge: {

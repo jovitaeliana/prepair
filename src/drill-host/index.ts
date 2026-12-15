@@ -14,6 +14,7 @@ import {
   type AttemptRequest,
   AttemptRequestSchema,
   type AttemptResult,
+  type ItemRef,
   type ScratchRunRequest,
   ScratchRunRequestSchema,
   type ScratchRunResult,
@@ -41,6 +42,8 @@ export interface DrillHostOptions {
   spares?: number;
   /** Optional folder for caching the Pyodide memory snapshot across launches. */
   snapshotCacheDir?: string | undefined;
+  /** Optional check for attempts synced from other devices, used to unlock trace/predict Run. */
+  attempted?: (subconceptId: string, ref: ItemRef) => boolean | Promise<boolean>;
 }
 
 export interface DrillHost {
@@ -155,7 +158,8 @@ export function createDrillHost(options: DrillHostOptions): DrillHost {
       const allowed =
         item.kind === "code" ||
         ((item.kind === "trace" || item.kind === "predict") &&
-          (await log.attempted(s.id, item.ref)));
+          ((await log.attempted(s.id, item.ref)) ||
+            Boolean(await options.attempted?.(s.id, item.ref))));
       if (!allowed) {
         throw new Error(
           item.kind === "trace" || item.kind === "predict"

@@ -13,6 +13,8 @@ import type {
   AttemptRequest,
   AttemptResult,
   LadderData,
+  NotesSyncStatus,
+  PartnerLatestNote,
   SubconceptCompletion,
   SubconceptDrills,
   SyncStatus,
@@ -44,6 +46,10 @@ interface Store extends sample.Pages {
   ladder: LadderData | null;
   /** Sync connection and outbox state, updated separately from ladder data. */
   sync: SyncStatus | null;
+  /** Notes sync status (including oversized warnings, conflict copies and pause state). */
+  notesSync: NotesSyncStatus | null;
+  /** The partner's latest written note, subscribed only while the Pair screen is mounted. */
+  partnerLatest: PartnerLatestNote | null;
 }
 
 let store: Store = {
@@ -53,6 +59,8 @@ let store: Store = {
   drills: {},
   ladder: null,
   sync: null,
+  notesSync: null,
+  partnerLatest: null,
 };
 const listeners = new Set<() => void>();
 
@@ -120,6 +128,8 @@ async function refreshLoadedCompletions(subconceptIds: readonly string[] | null)
 // Initial snapshot asked for once, then ladder data, sync status and completions update separately.
 window.prepair.on("ladderChanged", (ladder) => set({ ...store, ladder }));
 window.prepair.on("syncStatusChanged", (sync) => set({ ...store, sync }));
+window.prepair.on("notesSyncStatusChanged", (notesSync) => set({ ...store, notesSync }));
+window.prepair.on("partnerLatestChanged", (partnerLatest) => set({ ...store, partnerLatest }));
 window.prepair.on("completionsChanged", ({ subconceptIds }) => {
   void refreshLoadedCompletions(subconceptIds);
 });
@@ -250,6 +260,21 @@ export function useSyncStatus(): SyncStatus | null {
   return useSelect((s) => s.sync);
 }
 
+/** Notes sync status, oversized-note warnings and conflict copy list. */
+export function useNotesSyncStatus(): NotesSyncStatus | null {
+  const status = useSelect((s) => s.notesSync);
+  useEffect(() => {
+    if (store.notesSync !== null) return;
+    void window.prepair
+      .getNotesSyncStatus()
+      .then((next) => {
+        if (store.notesSync === null) set({ ...store, notesSync: next });
+      })
+      .catch((e: unknown) => console.error(`Notes sync status did not load: ${message(e)}`));
+  }, []);
+  return status;
+}
+
 export function useShell(): ShellView {
   const { me, partner } = usePlayers();
   return { me, partner, dueCount: sample.due.length };
@@ -359,12 +384,31 @@ export async function submitDrillAttempt(request: AttemptRequest): Promise<Attem
 
 export function usePair(): PairView {
   const { me, partner, myActivity, partnerActivity, pair } = usePlayers();
+  const partnerLatest = useSelect((s) => s.partnerLatest);
+  const paired = pair !== null;
+  useEffect(() => {
+    if (!paired) return;
+    let live = true;
+    void window.prepair
+      .watchPartnerLatest(true)
+      .then((latest) => {
+        if (live && latest !== store.partnerLatest) set({ ...store, partnerLatest: latest });
+      })
+      .catch((e: unknown) => console.error(`Partner notes did not load: ${message(e)}`));
+    return () => {
+      live = false;
+      void window.prepair.watchPartnerLatest(false).catch(() => undefined);
+    };
+  }, [paired]);
   return {
     me,
     partner,
     activity: [...myActivity, ...partnerActivity].sort((a, b) => b.at - a.at),
-    // Notes are not synced yet: a real partner's notes are never stood in for by sample text.
-    partnerNotes: pair ? null : sample.partnerLatestNotes,
+    partnerNotes: paired
+      ? partnerLatest
+        ? { subconcept: partnerLatest.title, body: partnerLatest.body }
+        : null
+      : sample.partnerLatestNotes,
   };
 }
 

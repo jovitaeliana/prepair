@@ -104,4 +104,42 @@ export default defineSchema({
     n: v.number(),
     event: activityEvent,
   }).index("by_player_at", ["player", "at"]),
+
+  /** Synced note metadata: small rows for path lookup, commitTs delta sync and partner tree. */
+  noteMeta: defineTable({
+    player: v.id("players"),
+    /** Normalized POSIX relative path, e.g. "dsa/arrays/hash-tracking.md". */
+    path: v.string(),
+    /** Lowercased path for cross-platform case-insensitive collision checks. */
+    pathLower: v.string(),
+    /** Present when live; undefined on soft-deleted tombstones. */
+    bodyId: v.optional(v.id("noteBodies")),
+    /** SHA-256 hex of full file text, or "" when deleted. */
+    hash: v.string(),
+    /** Player-written words (playerWords(body)), or 0 when deleted. */
+    words: v.number(),
+    /** Frontmatter title or filename stem. */
+    title: v.string(),
+    /** Populated when path matches a curriculum subconcept note. */
+    subconceptId: v.optional(v.string()),
+    /** Soft-delete tombstone so commitTs delta sync propagates deletes. */
+    deleted: v.boolean(),
+    /** Monotonic per-note revision (1, 2, 3...) for optimistic concurrency. */
+    rev: v.number(),
+    /** Random per-install deviceId that committed this revision. */
+    updatedBy: v.string(),
+    /** Wall-clock ms for display, clamped to <= server time. */
+    updatedAt: v.number(),
+    /** Strictly increasing commit timestamp for delta pulls. */
+    updatedTs: v.commitTs(),
+  })
+    .index("by_player_path", ["player", "path"])
+    .index("by_player_path_lower", ["player", "pathLower"])
+    .index("by_player_updated", ["player", "updatedTs"]),
+
+  /** Synced note text, kept in its own unindexed table so text uses 1x DB storage. */
+  noteBodies: defineTable({
+    player: v.id("players"),
+    content: v.string(),
+  }),
 });

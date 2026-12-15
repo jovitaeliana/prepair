@@ -10,6 +10,7 @@
 
 import type * as attempts from "../attempts.js";
 import type * as model from "../model.js";
+import type * as notes from "../notes.js";
 import type * as pairs from "../pairs.js";
 import type * as players from "../players.js";
 
@@ -22,6 +23,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   attempts: typeof attempts;
   model: typeof model;
+  notes: typeof notes;
   pairs: typeof pairs;
   players: typeof players;
 }>;

@@ -86,6 +86,7 @@ export type ErrorCode =
   | "signed-out"
   | "no-player"
   | "bad-input"
+  | "note-too-large"
   | "invite-not-found"
   | "invite-used"
   | "own-invite"

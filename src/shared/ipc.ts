@@ -58,6 +58,51 @@ export type SyncStatus =
   | { state: "signing-in" }
   | { state: "offline" | "syncing" | "synced"; pending: number; error: string | null };
 
+/** A local note that exceeds the 512 KiB sync cap; kept locally intact but not uploaded. */
+export interface OversizedNote {
+  path: string;
+  bytes: number;
+  limitBytes: number;
+}
+
+/**
+ * Where notes sync stands on this machine. Exposed over IPC so a future UI can surface sync
+ * state, size warnings, conflict copies, or a paused shared-machine folder without new queries.
+ */
+export type NotesSyncStatus =
+  | { state: "signed-out" }
+  | { state: "paused"; reason: "different-account" }
+  | {
+      state: "offline" | "syncing" | "synced";
+      pending: number;
+      oversized: OversizedNote[];
+      conflicts: string[];
+      error: string | null;
+    };
+
+/** The partner's latest written note, shown in the Pair screen's notes card. */
+export interface PartnerLatestNote {
+  path: string;
+  title: string;
+  subconceptId: string | null;
+  words: number;
+  updatedAt: number;
+  body: string;
+}
+
+/** Narrowed notesChanged payload so unrelated tabs do not reload and unchanged trees do not re-walk. */
+export interface NotesChangedEvent {
+  /** Normalized POSIX paths that changed, or null if the whole bundle may have changed. */
+  paths: string[] | null;
+  /** True when files were created/deleted/renamed or remote word counts changed. */
+  treeChanged: boolean;
+}
+
+/** Result of writing a note; `conflictPath` is set if a newer remote edit protected the canonical file. */
+export interface WriteNoteResult {
+  conflictPath: string | null;
+}
+
 /** The ladder as main derives it (src/main/ladder.ts) and syncs it (src/main/sync.ts). */
 export interface LadderSnapshot {
   /** The local player, folded from the local attempt log, so it shows offline and unpaired. */
@@ -107,13 +152,28 @@ export interface PrepairInvoke {
   listNotes(): Promise<NoteTree>;
   /** A note's full text, or null when it does not exist. Only .md paths inside the bundle. */
   readNote(path: string): Promise<string | null>;
-  /** Replaces a note atomically, creating its folders. Only .md paths inside the bundle. */
-  writeNote(path: string, content: string): Promise<void>;
+  /**
+   * Replaces a note atomically, creating its folders. Only .md paths inside the bundle.
+   * When `expectedBase` is given and a newer synced revision from another device already landed
+   * on disk, the newer file is kept and the draft is saved to a sibling conflict copy instead.
+   */
+  writeNote(path: string, content: string, expectedBase?: string): Promise<WriteNoteResult>;
   /**
    * Creates <kebab-name>.md in a bundle folder ("" is the root) with minimal frontmatter.
    * An existing note of that name is kept as it is. Returns the note's path either way.
    */
   createNote(folder: string, name: string): Promise<{ path: string }>;
+  /** Current notes sync status (including oversized warnings, conflict copies and shared-machine pause). */
+  getNotesSyncStatus(): Promise<NotesSyncStatus>;
+  /** The partner's synced notes as a read-only tree, or null when signed out or unpaired. */
+  listPartnerNotes(): Promise<NoteTree | null>;
+  /** Reads one synced note of the partner, or null when signed out, unpaired or missing. */
+  readPartnerNote(path: string): Promise<string | null>;
+  /**
+   * Turns the live partner-latest-note subscription on or off (refcounted by active views).
+   * Returns the latest known partner note, or null.
+   */
+  watchPartnerLatest(active: boolean): Promise<PartnerLatestNote | null>;
 
   /**
    * A subconcept page's public content (src/main/page.ts), or null when the subconcept has no
@@ -165,8 +225,12 @@ export interface PrepairInvoke {
 export interface PrepairEvents {
   matchEvent: { matchId: string; event: MatchEvent };
   assistantEvent: { sessionId: string; event: AssistantEvent };
-  /** Something in the notes bundle changed on disk, by the app or another editor. */
-  notesChanged: null;
+  /** Something in the notes bundle changed on disk, by sync or another editor. */
+  notesChanged: NotesChangedEvent;
+  /** Notes sync status, oversized warnings or conflict copies changed. */
+  notesSyncStatusChanged: NotesSyncStatus;
+  /** The partner's latest written note changed (pushed only while watched). */
+  partnerLatestChanged: PartnerLatestNote | null;
   /** Standing, activity, account or pair changed (sync status is pushed on syncStatusChanged). */
   ladderChanged: LadderData;
   /** Connection, sign-in or pending upload state changed. */

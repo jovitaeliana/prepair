@@ -153,10 +153,25 @@ Sync states: `signed-out` (solo), `signing-in`, `offline`, `syncing` and `synced
 Until the player has signed in and paired, the partner shown is sample data.
 The screens for signing in, inviting, joining and sync state wait on a pick of the mocks in `design/mocks/sign-in/`; meanwhile `signIn`, `cancelSignIn`, `signOut`, `createInvite`, `joinPair` and `updateAccount` are typed IPC calls.
 The name and character the partner sees are the ones set up on the machine (`identity.json`), sent to the account when they differ.
-`openSync` also returns a `SyncSession` for multi-device sync (including stage 3 notes sync): the authenticated client, the signed-in player with a listener for sign-out and account switches, the shared `watchHead` cursor and change listener, a random per-install id (`device.json`) and the account's folder.
+`openSync` also returns a `SyncSession` for multi-device sync: the authenticated client, the signed-in player with a listener for sign-out and account switches, the shared `watchHead` cursor and connection listeners, a random per-install id (`device.json`) and the account's folder.
 
-Convex (`convex/`): `players` (the WorkOS identity's `tokenIdentifier`, name and character), `playerStandings` (partner-visible ranks, mastery count and 15-minute `recentRr` buckets), `playerState` (private fold state and `lastSeq`), `solvedItems` (O(1) solved item keys), `syncHeads` (per-player sync cursor), `groups`, `memberships`, `invites`, `attempts` and `activity`.
-Public functions: `players.ensure`, `players.update`, `players.watchHead`, `pairs.createInvite`, `pairs.join`, `pairs.view`, `attempts.submit`, `attempts.mine`; `attempts.recompute` (with its scheduled `recomputeStep`) is internal and replays a player's log in bounded batches.
+### Notes sync
+
+`src/main/notes-sync.ts` syncs Markdown notes through Convex using `SyncSession` while keeping the notes folder a plain folder of Markdown files on disk.
+All sync bookkeeping stays outside the notes folder, in `accounts/<key>/notes-sync.json` and `userData/notes-owner.json`.
+Untouched generated starter notes are never uploaded, and deleting a synced curriculum note resets it to the blank starter on other devices.
+The active device uploads edited notes after a 4-second quiet debounce (capped at 30 seconds while typing, and flushed on blur and quit) in batches of up to 20 notes through `notes.upsertBatch`.
+Other online devices follow live through `players.watchHead`, pulling metadata deltas from `notes.changes` by commit timestamp and fetching only changed bodies from `notes.getBodies`.
+Returning to a device (window focus, wake or reconnect) pulls the latest changes before uploading anything, and an active-session check keeps a stale open tab from overwriting a newer remote revision.
+Offline divergence uses optimistic `expectedRev` checks: the server copy keeps the canonical path and the local draft is saved beside it as `<name>.conflict-YYYY-MM-DD-<device>.md` and synced to every device.
+Idempotent retries match on content hash and deleted state before checking `expectedRev`, so a dropped response never creates a false conflict.
+Synced notes are capped at 512 KiB; larger files stay intact locally and are listed in `getNotesSyncStatus()` (`notesSyncStatusChanged`).
+On a shared machine, the first account that signs in claims the machine's notes folder (`notes-owner.json`) and uploads its solo non-starter notes after pulling; any other account signing in on the same folder pauses notes sync (`state: "paused"`, `reason: "different-account"`) so nothing crosses accounts and no files are deleted.
+Paired partners read each other's synced notes on demand (`notes.partnerLatest` while the Pair screen is open, plus `listPartnerNotes` and `readPartnerNote`) and cannot write them.
+`notesChanged` carries `{ paths, treeChanged }` so only the affected open note tab reloads and the sidebar tree refreshes only when files or word counts change.
+
+Convex (`convex/`): `players` (the WorkOS identity's `tokenIdentifier`, name and character), `playerStandings` (partner-visible ranks, mastery count and 15-minute `recentRr` buckets), `playerState` (private fold state and `lastSeq`), `solvedItems` (O(1) solved item keys), `syncHeads` (per-player sync cursor for attempts and notes), `noteMeta` (small indexed note metadata and soft-delete tombstones), `noteBodies` (unindexed note text), `groups`, `memberships`, `invites`, `attempts` and `activity`.
+Public functions: `players.ensure`, `players.update`, `players.watchHead`, `pairs.createInvite`, `pairs.join`, `pairs.view`, `attempts.submit`, `attempts.mine`, `notes.upsertBatch`, `notes.changes`, `notes.getBodies`, `notes.partnerLatest`, `notes.partnerList`, `notes.partnerRead`; `attempts.recompute` (with its scheduled `recomputeStep`) is internal and replays a player's log in bounded batches.
 `pairs.view` takes no time cutoff, reads only the partner's standing and recent feed, and does not re-run on the caller's own devices or on attempts that change nothing visible.
 Functions learn who is calling only from the WorkOS token: `requirePlayer` in `convex/model.ts` looks the caller up by `tokenIdentifier` (`getPlayer` when signed out is allowed).
 `convex/auth.config.ts` accepts tokens whose issuer is `WORKOS_API_URL/user_management/WORKOS_CLIENT_ID`, both deployment env values declared in `convex/convex.config.ts`.
@@ -254,7 +269,7 @@ To deploy on Railway, once:
 
 ## Layout
 
-- `src/main`: Electron main process. `notes.ts` owns the notes folder; `ladder.ts` the ladder log; `auth.ts` the WorkOS sign-in and session; `sync.ts` the signed-in account, upload and pair; `updates.ts` and `update-install.sh` the updater.
+- `src/main`: Electron main process. `notes.ts` owns the notes folder; `notes-sync.ts` syncs notes and reads partner notes; `ladder.ts` the ladder log; `auth.ts` the WorkOS sign-in and session; `sync.ts` the signed-in account, upload and pair; `updates.ts` and `update-install.sh` the updater.
 - `src/preload`: exposes the typed `window.prepair` bridge.
 - `src/shared/ipc.ts`: the IPC contract shared by main, preload and renderer.
 - `src/renderer`: React UI. Screens read view models (`src/shared/view-models.ts`) from `src/renderer/src/data`, which combines the page content main serves, the attempt log, the ladder snapshot, and sample data for what is not built yet.
