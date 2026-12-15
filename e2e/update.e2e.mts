@@ -200,18 +200,26 @@ function profile(scenario: string, parent = work): string {
   return dir;
 }
 
-function running(app: string): boolean {
-  try {
-    execFileSync("pgrep", ["-f", join(app, "Contents", "MacOS", "prepair")]);
-    return true;
-  } catch {
-    return false;
-  }
+/**
+ * Main processes of this test's own copy of the app: its executable starts the command line. The
+ * test's copies live in its own folders, so the player's own prepair is never matched.
+ */
+function pids(app: string): number[] {
+  const executable = join(app, "Contents", "MacOS", "prepair");
+  const ps = execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" });
+  return ps.split("\n").flatMap((line) => {
+    const [, pid, command] = /^\s*(\d+) (.*)$/.exec(line) ?? [];
+    return command === executable || command?.startsWith(`${executable} `) ? [Number(pid)] : [];
+  });
 }
 
+function running(app: string): boolean {
+  return pids(app).length > 0;
+}
+
+/** Stops this test's copy of the app by its pids, and waits for it to exit. */
 async function stop(app: string): Promise<void> {
-  if (running(app))
-    execFileSync("pkill", ["-TERM", "-f", join(app, "Contents", "MacOS", "prepair")]);
+  for (const pid of pids(app)) process.kill(pid, "SIGTERM");
   await until("the app to exit", () => !running(app), 20_000);
 }
 

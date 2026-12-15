@@ -61,7 +61,14 @@ interface SliceResult {
   translated: boolean;
   version: string;
   claude: ClaudeStatus;
-  drill: { item: string; firstScore: string; secondScore: string; correct: boolean };
+  drill: {
+    item: string;
+    firstScore: string;
+    secondScore: string;
+    correct: boolean;
+    /** Each hidden test's timed part, in ms, for the reference solution; the limit is 2,000. */
+    testMs: number[];
+  };
   notes: string[];
   pyodideCache: boolean;
   updateLog: boolean;
@@ -79,32 +86,56 @@ async function until<T>(what: string, poll: () => T | undefined, timeout = 60_00
   }
 }
 
-function running(): boolean {
+function alive(pid: number): boolean {
   try {
-    execFileSync("pgrep", ["-f", executable]);
+    process.kill(pid, 0);
     return true;
   } catch {
     return false;
   }
 }
 
-/** Starts the app and returns how to stop it: through Launch Services on macOS. */
-function start(arch: string, userData: string, notesDir: string): () => Promise<void> {
+/**
+ * The main process `open` started: this bundle's executable with this run's own profile folder.
+ * Matching both means no other copy of prepair, such as the player's own, is ever touched.
+ */
+function launchedPid(userData: string): number | undefined {
+  const ps = execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" });
+  for (const line of ps.split("\n")) {
+    const [, pid, command] = /^\s*(\d+) (.*)$/.exec(line) ?? [];
+    if (command?.startsWith(`${executable} `) && command.includes(`--user-data-dir=${userData}`)) {
+      return Number(pid);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Starts the app (through Launch Services on macOS) and returns its main process and how to stop
+ * it. Only that process is stopped, by its pid.
+ */
+async function start(
+  arch: string,
+  userData: string,
+  notesDir: string,
+): Promise<{ pid: number; stop: () => Promise<void> }> {
   const args = [`--user-data-dir=${userData}`, "--remote-debugging-port=0"];
   if (windows) {
     const child = spawn(executable, args, {
       env: { ...process.env, PREPAIR_NO_UPDATES: "1", PREPAIR_NOTES_DIR: notesDir },
       stdio: "ignore",
     });
-    return async () => {
+    const pid = child.pid ?? 0;
+    const stop = async () => {
       // The app's helper processes go with it (/T).
-      execFileSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+      execFileSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
       await until(
         "the app to exit",
         () => (child.exitCode !== null || child.signalCode ? true : undefined),
         20_000,
       );
     };
+    return { pid, stop };
   }
   execFileSync("open", [
     "-n",
@@ -122,10 +153,12 @@ function start(arch: string, userData: string, notesDir: string): () => Promise<
     "--args",
     ...args,
   ]);
-  return async () => {
-    if (running()) execFileSync("pkill", ["-TERM", "-f", executable]);
-    await until("the app to exit", () => (running() ? undefined : true), 20_000);
+  const pid = await until("the app's process", () => launchedPid(userData));
+  const stop = async () => {
+    if (alive(pid)) process.kill(pid, "SIGTERM");
+    await until("the app to exit", () => (alive(pid) ? undefined : true), 20_000);
   };
+  return { pid, stop };
 }
 
 /** Attaches to the app's window through the DevTools port Chromium writes to the profile. */
@@ -150,7 +183,7 @@ for (const arch of windows ? ["x64"] : ["arm64", "x86_64"]) {
     const userData = mkdtempSync(join(tmpdir(), "prepair-packaged-"));
     const notesParent = mkdtempSync(join(tmpdir(), "prepair-packaged-notes-"));
     const notesDir = join(notesParent, "prepair");
-    const stop = start(arch, userData, notesDir);
+    const { pid, stop } = await start(arch, userData, notesDir);
     const { browser, page } = await attach(userData);
     try {
       await page.waitForSelector("h1", { timeout: 60_000 });
@@ -159,8 +192,9 @@ for (const arch of windows ? ["x64"] : ["arm64", "x86_64"]) {
       // Rosetta marks a translated process with P_TRANSLATED in its flags.
       let translated = false;
       if (!windows) {
-        const pid = execFileSync("pgrep", ["-f", executable], { encoding: "utf8" }).trim();
-        const flags = execFileSync("ps", ["-o", "flags=", "-p", pid], { encoding: "utf8" });
+        const flags = execFileSync("ps", ["-o", "flags=", "-p", String(pid)], {
+          encoding: "utf8",
+        });
         translated = (Number.parseInt(flags.trim(), 16) & 0x20000) !== 0;
         assert.equal(translated, arch === "x86_64", `main process flags ${flags.trim()}`);
       }
@@ -190,6 +224,7 @@ for (const arch of windows ? ["x64"] : ["arm64", "x86_64"]) {
           firstScore: `${first.score.got}/${first.score.of}`,
           secondScore: `${second.score.got}/${second.score.of}`,
           correct: second.correct && second.complete,
+          testMs: second.code?.tests.map((t) => Math.round(t.durationMs)) ?? [],
         };
       }, subconceptId);
       assert.ok(drill.correct, `the reference solution is marked right: ${JSON.stringify(drill)}`);

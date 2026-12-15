@@ -24,8 +24,13 @@ import type {
   TestResult,
 } from "./types";
 
-/** Each hidden test's time limit, as in the checker (pyrun.TEST_SECONDS). */
+/**
+ * Each hidden test's time limit, as in the checker (pyrun.TEST_SECONDS). It covers importing the
+ * solution, the test's setup and the call; writing the test's files before it does not count.
+ */
 const TEST_MS = 2_000;
+/** Writing a test's files and removing the last test's: engine work, not the player's. */
+const PREPARE_MS = 10_000;
 /**
  * A submission's hidden tests stop once this much time is used, or at the first timeout, which is
  * nearly always a loop that never ends; the rest are reported as skipped.
@@ -674,10 +679,19 @@ async function runTests(
         });
         continue;
       }
+      const prepared = await run({ kind: "prepare", files: solution }, PREPARE_MS);
+      if (prepared.status !== "done") {
+        tests.push({
+          ...base,
+          outcome: "error",
+          detail: "The engine failed on this test.",
+          unmarked: prepared.status === "harness" ? prepared.message : prepared.status,
+        });
+        continue;
+      }
       const outcome = await run(
         {
           kind: "test",
-          files: solution,
           single,
           keep,
           test: { ...(test.setup ? { setup: test.setup } : {}), call: test.call },

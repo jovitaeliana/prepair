@@ -29,6 +29,10 @@
 // 10. Set ordering: the same set prints the same way in every interpreter (fixed hash seed).
 //     wasm32 hashes are 32-bit, so sets of strings, tuples and negative ints iterate in another
 //     order than on 64-bit CPython; the agreement run above is what keeps content clear of it.
+// 11. Time limits that count the engine's work: each hidden test's 2 s covers importing the
+//     solution, the setup and the call, not writing and compiling its files (on x86_64 under
+//     Rosetta that work alone took longer than a test). A right answer that takes 2.5 s per call
+//     and a loop at the module's top level still time out; a quick right answer passes.
 // 12. The player redefining a name a test uses (`type`), assigning to `builtins`, or returning
 //     an object whose __eq__ always says yes: none of them passes a test it should fail.
 // 13. Exceptions inside the harness itself: a malformed job, an exception whose __str__ raises,
@@ -435,6 +439,30 @@ describe("failure modes", () => {
       "the worker is killed after the grace period, the test times out, the next run works",
       `test 1 ${r.code?.tests[0]?.outcome} in ${Math.round(r.code?.tests[0]?.durationMs ?? 0)} ms; next run ${brief(next)}`,
       r.code?.tests[0]?.outcome === "timeout" && next.stdout === "alive\n",
+    );
+  });
+
+  test("11. time limits count the player's code", async () => {
+    const right = "def missing(expected, got):\n    return sorted(set(expected) - set(got))\n";
+    const slow = await submitCode(
+      hashTracking,
+      missingRef,
+      `import time\n${right.replace("    return", "    start = time.perf_counter()\n    while time.perf_counter() - start < 2.5:\n        pass\n    return")}`,
+    );
+    const topLevel = await submitCode(hashTracking, missingRef, `while True:\n    pass\n${right}`);
+    const quick = await submitCode(hashTracking, missingRef, right);
+    const outcomes = (r: typeof slow) => r.code?.tests.map((t) => t.outcome) ?? [];
+    const timedOutFirst = (r: typeof slow) =>
+      outcomes(r)[0] === "timeout" &&
+      outcomes(r)
+        .slice(1)
+        .every((o) => o === "skipped");
+    const slowest = Math.max(...(quick.code?.tests.map((t) => t.durationMs) ?? [Infinity]));
+    mode(
+      "time limits",
+      "a right answer taking 2.5 s per call times out; a loop at the top level times out on import; a quick right answer passes with each test far under 2 s",
+      `slow ${outcomes(slow).join(",")}; top-level loop ${outcomes(topLevel).join(",")}; quick ${quick.score.got}/${quick.score.of}, slowest test ${Math.round(slowest)} ms`,
+      timedOutFirst(slow) && timedOutFirst(topLevel) && quick.correct && slowest < 1_000,
     );
   });
 

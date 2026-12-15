@@ -63,9 +63,11 @@ export interface Probe {
 export type HarnessJob =
   | { kind: "run"; files: PyFile[]; entry: string }
   | { kind: "trace"; files: PyFile[]; entry: string; probes: Probe[] }
+  /** Writes a hidden test's files to a fresh workspace, outside the player's time limit. */
+  | { kind: "prepare"; files: PyFile[] }
+  /** Runs one hidden test in the workspace the last prepare job made. */
   | {
       kind: "test";
-      files: PyFile[];
       single: boolean;
       /** Builtin names the reference solution also defines, which the solution may shadow. */
       keep: string[];

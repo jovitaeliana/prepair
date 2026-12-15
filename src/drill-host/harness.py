@@ -27,10 +27,12 @@ import ast
 import builtins
 import collections
 import contextlib
+import importlib.machinery
 import io
 import json
 import math
 import os
+import py_compile
 import re
 import shutil
 import sys
@@ -332,49 +334,79 @@ def names_job(job):
     return {"names": sorted(n for n in top_level_names(job["source"]) if n in PRISTINE)}
 
 
+# The workspace of the hidden test being run. prepare_job opens it and removes the one before;
+# test_job runs in it. They are separate jobs so the player's time limit, which applies to
+# test_job only, does not count writing and removing files, which on a slow machine (x86_64 under
+# Rosetta) can take longer than the test itself.
+open_workspace = None
+
+
+def prepare_job(job):
+    """Removes the last test's workspace and the modules imported from it, then writes this
+    test's files to a fresh one. It also does the import system's own work that runs none of the
+    player's code: compiling the files to bytecode and listing the folder, so `from solution
+    import *` in test_job only loads the bytecode and runs it."""
+    global open_workspace
+    if open_workspace is not None:
+        open_workspace.__exit__(None, None, None)
+        open_workspace = None
+    open_workspace = Workspace(job["files"]).__enter__()
+    for path in open_workspace.sources:
+        if path.endswith(".py"):
+            try:
+                py_compile.compile(path, doraise=True)
+            except py_compile.PyCompileError:
+                pass  # The import in test_job raises the SyntaxError, as before.
+    importlib.machinery.PathFinder.find_spec("solution", [open_workspace.root])
+    return {}
+
+
 def test_job(job):
     """One hidden test, run the way pyrun.tests_job runs it: a fresh namespace, `from solution
-    import *` for a single file, the setup, then the call. Reports what the call returned or
-    raised; whether that passes is decided by compare_job in another interpreter."""
+    import *` for a single file, the setup, then the call, in the workspace prepare_job made.
+    Reports what the call returned or raised; whether that passes is decided by compare_job in
+    another interpreter."""
     test = job["test"]
-    with Workspace(job["files"]) as ws:
+    ws = open_workspace
+    if ws is None:
+        raise RuntimeError("test_job without prepare_job")
+    reset_interpreter()
+    # The test's own namespace gets its own copy of the builtins, so a player's module that
+    # assigns to `builtins` while it is imported cannot change what the call means.
+    ns = {"__builtins__": dict(PRISTINE), "__name__": "__test__"}
+    out = Capped()
+    result = {}
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(Capped(0)):
+            if job["single"]:
+                exec("from solution import *", ns)
+                shield(ns, job["keep"])
+            if test.get("setup"):
+                exec(test["setup"], ns)
+            got = eval(test["call"], ns)
+    except BaseException as e:
         reset_interpreter()
-        # The test's own namespace gets its own copy of the builtins, so a player's module that
-        # assigns to `builtins` while it is imported cannot change what the call means.
-        ns = {"__builtins__": dict(PRISTINE), "__name__": "__test__"}
-        out = Capped()
-        result = {}
+        name = type(e).__name__
+        result = {
+            "outcome": "raised",
+            "error": describe(e, ws.root),
+            "exception": {
+                "name": name,
+                "builtinName": name in PRISTINE,
+                "real": type(e) is PRISTINE.get(name),
+            },
+        }
+    else:
+        reset_interpreter()
         try:
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(Capped(0)):
-                if job["single"]:
-                    exec("from solution import *", ns)
-                    shield(ns, job["keep"])
-                if test.get("setup"):
-                    exec(test["setup"], ns)
-                got = eval(test["call"], ns)
-        except BaseException as e:
-            reset_interpreter()
-            name = type(e).__name__
-            result = {
-                "outcome": "raised",
-                "error": describe(e, ws.root),
-                "exception": {
-                    "name": name,
-                    "builtinName": name in PRISTINE,
-                    "real": type(e) is PRISTINE.get(name),
-                },
-            }
-        else:
-            reset_interpreter()
-            try:
-                result = {"outcome": "returned", "value": encode(got, ws.root)}
-            except Unencodable as e:
-                result = {"outcome": "foreign", "detail": e.args[0]}
-            except BaseException:
-                result = {"outcome": "foreign", "detail": "a value the tests cannot read"}
-        result["stdout"] = out.value()
-        result["stdoutTruncated"] = out.truncated
-        return result
+            result = {"outcome": "returned", "value": encode(got, ws.root)}
+        except Unencodable as e:
+            result = {"outcome": "foreign", "detail": e.args[0]}
+        except BaseException:
+            result = {"outcome": "foreign", "detail": "a value the tests cannot read"}
+    result["stdout"] = out.value()
+    result["stdoutTruncated"] = out.truncated
+    return result
 
 
 def compare_job(job):
@@ -647,6 +679,7 @@ def block_runtime_modules():
 JOBS = {
     "run": run_job,
     "trace": trace_job,
+    "prepare": prepare_job,
     "test": test_job,
     "compare": compare_job,
     "names": names_job,
