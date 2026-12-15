@@ -13,7 +13,7 @@
 :root{--sans:"Host Grotesk",ui-sans-serif,system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace}
 html,body{height:auto}
 body{overflow:auto;padding:24px 16px 64px}
-.doc{max-width:1140px;margin:0 auto;display:grid;gap:40px}
+.doc{max-width:1284px;margin:0 auto;display:grid;gap:40px}
 .doc>header h1{font-size:30px;font-weight:600;letter-spacing:-.02em}
 .doc>header p{color:var(--muted);max-width:72ch;margin-top:8px}
 .opt{display:grid;gap:16px}
@@ -23,7 +23,7 @@ body{overflow:auto;padding:24px 16px 64px}
 figure{margin:0;display:grid;gap:8px}
 figcaption{font-size:13px;color:var(--muted)}
 .scroll{overflow-x:auto}
-.win{width:1100px;height:600px;border:1px solid var(--line-2);border-radius:12px;overflow:hidden;background:var(--ground);position:relative}
+.win{width:1280px;height:800px;border:1px solid var(--line-2);border-radius:12px;overflow:hidden;background:var(--ground);position:relative}
 .win .app{height:100%}
 .win main{overflow:hidden}
 .nav-item{border:0;background:none;width:100%;text-align:left}
@@ -52,45 +52,77 @@ figcaption{font-size:13px;color:var(--muted)}
 .devs{display:grid;gap:2px}
 .confirm{display:grid;gap:12px;padding:16px 18px;border-top:1px solid var(--line)}
 .confirm .row{justify-content:flex-end}
+.app.with-side{--right:440px}
+.notice{display:flex;align-items:center;gap:10px;padding:8px 16px;border-bottom:1px solid var(--line);font-size:13px;color:var(--warn)}
+.notice .btn{margin-left:auto}
+.spanel .trow .meta.warn{color:var(--warn)}
+.spanel .trow .ro{width:16px;height:16px;border-radius:50%}
+.lesson .list li{grid-template-columns:1fr auto}
+.reader{display:grid;grid-template-columns:280px minmax(0,1fr);min-height:430px;border-top:1px solid var(--line)}
+.reader .tree{border-right:1px solid var(--line);padding:8px 0}
+.reader .sbody{padding:0 20px 20px}
+.reader .nhead,.nhead{display:flex;gap:10px;align-items:baseline;padding:14px 20px 0}
+.pop{position:absolute;right:28px;top:76px;width:420px;z-index:3;padding:6px 0;display:grid}
+.pop .kv{grid-template-columns:0 110px 1fr auto;padding:10px 16px}
+.pop .sec{padding:10px 16px 4px;font-size:13px;font-weight:600}
+.pop .item{display:grid;grid-template-columns:1fr auto;gap:4px 10px;padding:8px 16px;border-top:1px solid var(--line);font-size:13px}
+.pop .item .num{font-size:12px;overflow-wrap:anywhere}
+.pop .item .acts{display:flex;gap:6px;align-items:start}
+.pr.hot{background:var(--panel-2);border-radius:8px}
+.acct.pend{color:var(--warn)}
+.pr .lnk{font-size:12px;color:var(--soft-ink)}
 </style>
 </head>
 <body>
 <div class="doc">
 <header>
   <h1>Sign in with Google: three directions</h1>
-  <p>Static mocks of the account and pairing screens once accounts are Google sign-ins. Sign-in finishes in the browser and returns to the app. Signing in is optional: with no account the app plays solo, and progress made solo joins the account at the first sign-in. Ranks, names and addresses are sample data.</p>
+  <p>Static mocks of the account and pairing screens once accounts are Google sign-ins. Sign-in finishes in the browser and returns to the app. Signing in is optional: with no account the app plays solo, and progress made solo joins the account at the first sign-in. Each direction also shows the partner's notes, a note too large to sync, a conflict copy, and one sync status covering attempts and notes, including notes paused on a shared computer. Ranks, names, notes and addresses are sample data.</p>
 </header>
 
 <section class="opt" id="a">
   <h2>A. Setup step and Profile</h2>
-  <p>Setup gains a sign-in step that can be skipped. Profile holds the account, the computers signed in, the pair and sign out. Sync state is a second status line in the sidebar.</p>
+  <p>Setup gains a sign-in step that can be skipped. Profile holds the account, the computers signed in, the pair and sign out. Sync state is a second status line in the sidebar, one line for attempts and notes. The partner's notes open from the right sidebar's New tab menu. Notes that need a look are flagged where they open, and listed in Profile.</p>
   <div class="frames">
     <figure><figcaption>A1. Setup, signed out</figcaption><div class="scroll"><div class="win" id="a1"></div></div></figure>
     <figure><figcaption>A2. Setup, finishing sign-in in the browser</figcaption><div class="scroll"><div class="win" id="a2"></div></div></figure>
     <figure><figcaption>A3. Profile, signed in, not paired yet</figcaption><div class="scroll"><div class="win" id="a3"></div></div></figure>
     <figure><figcaption>A4. Profile, paired, offline, sign out asked</figcaption><div class="scroll"><div class="win" id="a4"></div></div></figure>
+    <figure><figcaption>A5. Jun's notes, from the New tab menu</figcaption><div class="scroll"><div class="win" id="a5"></div></div></figure>
+    <figure><figcaption>A6. One of Jun's notes, read only</figcaption><div class="scroll"><div class="win" id="a6"></div></div></figure>
+    <figure><figcaption>A7. A conflict copy, open</figcaption><div class="scroll"><div class="win" id="a7"></div></div></figure>
+    <figure><figcaption>A8. Profile: a note too large and a conflict copy</figcaption><div class="scroll"><div class="win" id="a8"></div></div></figure>
+    <figure><figcaption>A9. Profile, signed in on a computer whose notes folder belongs to another account: notes paused</figcaption><div class="scroll"><div class="win" id="a9"></div></div></figure>
   </div>
 </section>
 
 <section class="opt" id="b">
   <h2>B. The Pair screen</h2>
-  <p>Setup stays as it is. The Pair screen leads: signed out, the partner's column asks for sign-in; signed in, it holds the invite and the join field. The account and sign out sit at the end of the Pair header. Sync state shows there too.</p>
+  <p>Setup stays as it is. The Pair screen leads: signed out, the partner's column asks for sign-in; signed in, it holds the invite and the join field. The account and sign out sit at the end of the Pair header. Sync state shows there too, and opens a list of what needs a look. The partner's notes are browsed on the Pair screen itself.</p>
   <div class="frames">
     <figure><figcaption>B1. Pair, signed out</figcaption><div class="scroll"><div class="win" id="b1"></div></div></figure>
     <figure><figcaption>B2. Pair, finishing sign-in in the browser</figcaption><div class="scroll"><div class="win" id="b2"></div></div></figure>
     <figure><figcaption>B3. Pair, signed in, no partner yet</figcaption><div class="scroll"><div class="win" id="b3"></div></div></figure>
     <figure><figcaption>B4. Pair, paired, offline, account menu open</figcaption><div class="scroll"><div class="win" id="b4"></div></div></figure>
+    <figure><figcaption>B5. Pair, Jun's notes</figcaption><div class="scroll"><div class="win" id="b5"></div></div></figure>
+    <figure><figcaption>B6. Pair, sync status open: a conflict copy and a note too large</figcaption><div class="scroll"><div class="win" id="b6"></div></div></figure>
+    <figure><figcaption>B7. A conflict copy, opened from the list</figcaption><div class="scroll"><div class="win" id="b7"></div></div></figure>
+    <figure><figcaption>B8. Pair on a shared computer: notes paused</figcaption><div class="scroll"><div class="win" id="b8"></div></div></figure>
   </div>
 </section>
 
 <section class="opt" id="c">
   <h2>C. Account sheet from the sidebar</h2>
-  <p>The sidebar's own standing is the entry point: "Sign in" under the name when signed out, a sync mark when signed in, and "Add partner" in the partner's place. One sheet holds sign-in, the account, invite and join.</p>
+  <p>The sidebar's own standing is the entry point: "Sign in" under the name when signed out, a sync mark when signed in, and "Add partner" in the partner's place. One sheet holds sign-in, the account, invite and join. The partner's name in the sidebar opens their notes in the right sidebar. Notes that need a look are marked in the notes tree, and sync detail is in the sheet.</p>
   <div class="frames">
     <figure><figcaption>C1. Signed out, sheet open</figcaption><div class="scroll"><div class="win" id="c1"></div></div></figure>
     <figure><figcaption>C2. Finishing sign-in in the browser</figcaption><div class="scroll"><div class="win" id="c2"></div></div></figure>
     <figure><figcaption>C3. Signed in, account tab</figcaption><div class="scroll"><div class="win" id="c3"></div></div></figure>
     <figure><figcaption>C4. Join with a used code</figcaption><div class="scroll"><div class="win" id="c4"></div></div></figure>
+    <figure><figcaption>C5. Jun's notes, opened from Jun in the sidebar</figcaption><div class="scroll"><div class="win" id="c5"></div></div></figure>
+    <figure><figcaption>C6. Own notes: a conflict copy and a note too large, marked in the tree</figcaption><div class="scroll"><div class="win" id="c6"></div></div></figure>
+    <figure><figcaption>C7. A conflict copy, open</figcaption><div class="scroll"><div class="win" id="c7"></div></div></figure>
+    <figure><figcaption>C8. Sheet on a shared computer: notes paused</figcaption><div class="scroll"><div class="win" id="c8"></div></div></figure>
   </div>
 </section>
 </div>
@@ -139,7 +171,7 @@ set("a3", app(side({ current: "Profile", partner: "", lines: [...READY, ["ready"
     ${kv("", "Invite", inviteRow, '<button class="btn xs">Copy</button>')}
     ${kv("", "Join", joinInput, '<button class="btn xs">Join</button>')}
   </div></section>`));
-set("a4", app(side({ current: "Profile", lines: [...READY, ["warn", "Offline, 2 to upload"]] }),
+set("a4", app(side({ current: "Profile", lines: [...READY, ["warn", "Offline, 2 attempts and 1 note waiting"]] }),
   `<section class="screen">${profileTop}
   <div class="panel">
     ${kv("", "Account", "ada.l@gmail.com, Google", '<button class="btn xs" aria-pressed="true">Sign out</button>')}
@@ -147,7 +179,7 @@ set("a4", app(side({ current: "Profile", lines: [...READY, ["warn", "Offline, 2 
       <div class="row"><button class="btn sm">Cancel</button><button class="btn sm primary">Sign out</button></div></div>
     ${kv('<img class="av" src="turtle.png" alt="">', "Partner", "Jun, paired 2 Dec")}
     ${kv("", "Computers", devices)}
-    ${kv("", "Sync", '<span class="pend">Offline, 2 attempts waiting</span>')}
+    ${kv("", "Sync", '<span class="pend">Offline, 2 attempts and 1 note waiting</span>')}
   </div></section>`));
 
 // B
@@ -166,7 +198,7 @@ set("b3", app(side({ current: "Pair", partner: "", lines: [...READY, ["ready", "
     <div class="codebox"><span class="code-in sm">KRAB-7Q4M</span><button class="btn sm">Copy</button></div>
     <div class="join"><div class="field"><label>Or enter theirs</label><input placeholder="XXXX-XXXX"></div><button class="btn sm">Join</button></div>`)}</section>`));
 set("b4", app(side({ current: "Pair", lines: [...READY, ["warn", "Offline"]] }),
-  `<section class="screen">${head("Pair", '<span class="pend">Offline, 2 waiting</span><button class="btn sm">ada.l@gmail.com</button>')}
+  `<section class="screen">${head("Pair", '<span class="pend">Offline, 3 waiting</span><button class="btn sm">ada.l@gmail.com</button>')}
   <div style="position:absolute;right:28px;top:76px;width:280px;z-index:2;padding:14px 16px;display:grid;gap:10px" class="panel">
     <span class="acct">Signed in with Google</span>${devices}
     <div class="row" style="justify-content:flex-end"><button class="btn xs">Sign out</button></div>
@@ -196,6 +228,164 @@ set("c3", app(side({ meExtra: '<div class="acct">Synced</div>', partner: addPart
 set("c4", app(side({ meExtra: '<div class="acct">Synced</div>', partner: addPartner }), today) + sheet(["Account", "Invite", "Join"], "Join",
   `<div class="field" style="max-width:none"><label>Partner's code</label><input class="num" value="KRAB-7Q4M"></div><div class="err">That code has been used. Ask for a new one.</div>`,
   '<button class="btn">Close</button><button class="btn primary">Join</button>'));
+
+// Notes: the right sidebar, as the app draws it (SidePanel.tsx, Note.tsx).
+const svg = (cls, d) => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const NOTE_D = '<path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5z"/><path d="M14 3.5v5h5M9 13h6M9 16.5h4"/>';
+const IC = {
+  note: svg("kind-note", NOTE_D),
+  doc: svg("doc", NOTE_D),
+  right: svg("chev", '<path d="M9.5 6l6 6-6 6"/>'),
+  down: svg("chev", '<path d="M6 9.5l6 6 6-6"/>'),
+  x: svg("", '<path d="M7 7l10 10M17 7 7 17"/>'),
+  plus: svg("", '<path d="M12 5.5v13M5.5 12h13"/>'),
+  panel: svg("", '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15"/>'),
+  sep: '<svg class="sep" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6"/></svg>',
+  jun: '<img class="ro" src="turtle.png" alt="" style="width:16px;height:16px">',
+};
+const tab = ({ icon = IC.note, name, active = false }) =>
+  `<div class="tab"${active ? " data-active" : ""}><button role="tab" aria-selected="${active}">${icon}<span class="name">${name}</span></button><button class="x">${IC.x}</button></div>`;
+const crumbs = (parts) =>
+  `<nav class="crumbs">${parts.map((p, i) => `<span class="crumb">${i ? IC.sep : ""}${i === parts.length - 1 ? `<span data-state="current">${p}</span>` : `<button>${p}</button>`}</span>`).join("")}</nav>`;
+const newtab = (extra) => `<div class="newtab" role="menu"><div class="head">New tab<span class="num muted">Cmd T</span></div>
+  <button role="menuitem">${IC.note}Note<kbd>N</kbd></button>
+  <button role="menuitem">${svg("kind-thread", '<path d="M4.5 5.5h15v10h-8l-4.5 3.5v-3.5h-2.5z"/>')}Thread<kbd>T</kbd></button>${extra}</div>`;
+function rside({ tabs, path, end = "", notice = "", body, kind = "note", menu = "" }) {
+  return `<aside class="mpanel spanel"><div class="tabs"><div role="tablist">${tabs.map(tab).join("")}</div>
+    <span class="newwrap"><button class="tbtn">${IC.plus}</button>${menu}</span><button class="tbtn end">${IC.panel}</button></div>
+    <div class="srow">${crumbs(path)}<span class="end">${end}</span></div>${notice}
+    <div class="sbody ${kind}">${body}</div></aside>`;
+}
+/** Tree rows: [depth, "folder" | "note", name, meta, flags] */
+const tree = (rows) => `<div class="tree">${rows.map(([depth, kind, name, meta, f = {}]) =>
+  `<button class="trow" style="padding-left:${8 + depth * 16}px"${f.current ? ' aria-current="true"' : ""}${f.here ? " data-here" : ""}>${kind === "folder" ? (f.open ? IC.down : IC.right) : IC.doc}<span class="name">${name}</span><span class="meta${f.warn ? " warn" : ""}">${meta}</span></button>`).join("")}</div>`;
+const search = '<label class="search"><svg viewBox="0 0 24 24" class="ic"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg><input placeholder="Search notes"></label>';
+const props = (text) => `<div class="props"><button>${IC.right}<b>Properties</b><span class="muted">${text}</span></button></div>`;
+const withSide = (sideHtml, mainHtml, aside) => `<div class="app with-side">${sideHtml}<main>${mainHtml}</main>${aside}</div>`;
+const lesson = `<section class="screen lesson">${head("Hash Tracking", '<span class="muted">Ladder, DSA, Gold, Arrays</span>')}
+  <div class="panel" style="padding:4px 18px"><ul class="list">
+  ${["first_repeat on [4, 7, 1, 7, 4]", "Set operations on two lists", "has_dup with the add first", "missing(expected, got)", "A set of lists", "unique_in_order and its cost"].map((t, i) => `<li><span>${t}</span><span class="num muted">${i < 2 ? "100%" : "2 RR"}</span></li>`).join("")}
+  </ul></div></section>`;
+
+const junTree = tree([
+  [0, "folder", "dsa", "14 notes", { open: true }],
+  [1, "folder", "arrays", "4 notes"],
+  [1, "folder", "classes", "3 notes", { open: true, here: true }],
+  [2, "note", "inheritance-and-overriding.md", "214 words", { current: true }],
+  [2, "note", "classes-and-instances.md", "160 words"],
+  [2, "note", "encapsulation-and-invariants.md", "88 words"],
+  [1, "folder", "lookup-structures", "2 notes"],
+  [1, "folder", "efficiency", "5 notes"],
+  [0, "folder", "system-design", "3 notes"],
+]);
+const junNote = `${props("Concept, silver, 3 tags")}<div class="md">
+  <h1>Inheritance and Overriding</h1>
+  <p>Method lookup goes instance, then class, then parents in MRO order. The first match wins.</p>
+  <p><code>super().__init__()</code> runs the parent's init on the same object, not a new one.</p>
+  <h2>Traps</h2>
+  <ul><li>A default argument that is a list is made once, so every call shares it.</li>
+  <li>Overriding <code>__eq__</code> without <code>__hash__</code> makes instances unhashable.</li>
+  <li>Calling an overridden method from the parent's init runs the child's version.</li></ul></div>`;
+const conflictName = "hash-tracking.conflict-2026-12-14-3f9a2c.md";
+const conflictNote = `${props("Concept, gold, 4 tags")}<div class="md">
+  <h1>Hash Tracking</h1>
+  <p>Seen-set pattern: one pass, check before add. A set answers "have I seen this?" in O(1) on average.</p>
+  <h2>Trigger words</h2>
+  <ul><li>"appears twice", "contains duplicate", "first repeat"</li><li>"in both lists": two sets, then <code>&amp;</code></li></ul></div>`;
+const ownTree = tree([
+  [0, "folder", "dsa", "23 notes", { open: true }],
+  [1, "folder", "arrays", "6 notes", { open: true, here: true }],
+  [2, "note", "index.md", ""],
+  [2, "note", "hash-tracking.md", "312 words"],
+  [2, "note", conflictName, "conflict copy", { warn: true, current: true }],
+  [2, "note", "hash-tracking-trace-log.md", "640 KB, not synced", { warn: true }],
+  [2, "note", "frequency-counting.md", "188 words"],
+  [2, "note", "complement-and-index-lookup.md", "96 words"],
+  [1, "folder", "classes", "4 notes"],
+  [0, "folder", "system-design", "2 notes"],
+]);
+
+// A: the New tab menu, notices where the note opens, Profile lists the rest.
+set("a5", withSide(side({ current: "Ladder", lines: [...READY, ["ready", "Synced"]] }), lesson,
+  rside({ tabs: [{ name: "hash-tracking.md" }, { icon: IC.jun, name: "Jun's notes", active: true }],
+    path: ["Jun", "dsa", "classes"], end: '<span class="muted">Read only</span>', kind: "folder",
+    body: search + junTree,
+    menu: newtab(`<button role="menuitem">${IC.jun}Jun's notes<kbd>P</kbd></button>`) })));
+set("a6", withSide(side({ current: "Ladder", lines: [...READY, ["ready", "Synced"]] }), lesson,
+  rside({ tabs: [{ name: "hash-tracking.md" }, { icon: IC.jun, name: "inheritance-and-overriding.md", active: true }],
+    path: ["Jun", "dsa", "classes", "inheritance-and-overriding.md"], end: '<span class="muted">Read only</span>',
+    body: junNote })));
+set("a7", withSide(side({ current: "Ladder", lines: [...READY, ["ready", "Synced"]] }), lesson,
+  rside({ tabs: [{ name: "hash-tracking.md" }, { name: conflictName, active: true }],
+    path: ["prepair", "dsa", "arrays", conflictName], end: '<span class="muted">Saved</span><button class="mode">Source</button>',
+    notice: '<div class="notice">Conflict copy: offline edits that clashed with hash-tracking.md<button class="btn xs">Open original</button></div>',
+    body: conflictNote })));
+set("a8", app(side({ current: "Profile", lines: [...READY, ["warn", "2 notes to check"]] }),
+  `<section class="screen">${profileTop}
+  <div class="panel">
+    ${kv("", "Account", "ada.l@gmail.com, Google", '<button class="btn xs">Sign out</button>')}
+    ${kv('<img class="av" src="turtle.png" alt="">', "Partner", "Jun, paired 2 Dec")}
+    ${kv("", "Attempts", "Synced now")}
+    ${kv("", "Notes", "Synced, 41 notes")}
+    ${kv("", "Not synced", '<span class="num">dsa/arrays/hash-tracking-trace-log.md</span>, 640 KB, over 512 KB', '<button class="btn xs">Open</button>')}
+    ${kv("", "Conflict copy", '<span class="num">dsa/arrays/hash-tracking.conflict-2026-12-14-3f9a2c.md</span>', '<button class="btn xs">Open</button>')}
+  </div></section>`));
+set("a9", app(side({ current: "Profile", lines: [...READY, ["warn", "Notes paused"]] }),
+  `<section class="screen">${profileTop}
+  <div class="panel">
+    ${kv("", "Account", "ada.l@gmail.com, Google", '<button class="btn xs">Sign out</button>')}
+    ${kv("", "Attempts", "Synced now")}
+    ${kv("", "Notes", '<span class="pend">Paused on this computer: its notes folder belongs to another account. Your notes stay on your other computers, and this folder is left as it is.</span>')}
+  </div></section>`));
+
+// B: the Pair screen holds the partner's notes; the header's status opens what needs a look.
+const pairEnd = (status) => `${status}<button class="btn sm">ada.l@gmail.com</button>`;
+const reader = `<div class="panel"><div class="nhead"><h2>Jun's notes</h2><span class="muted">29 notes, read only</span></div>
+  <div class="reader"><div class="spanel">${junTree}</div>
+  <div class="spanel"><div class="nhead"><b class="num">dsa/classes/inheritance-and-overriding.md</b><span class="muted">214 words, 2h ago</span></div><div class="sbody note">${junNote}</div></div></div></div>`;
+set("b5", app(side({ current: "Pair", lines: [...READY, ["ready", "Synced"]] }),
+  `<section class="screen">${head("Pair", pairEnd('<button class="btn sm">Synced</button>'))}${reader}</section>`));
+const syncPop = (rows) => `<div class="panel pop">${rows}</div>`;
+set("b6", app(side({ current: "Pair", lines: [...READY, ["warn", "2 notes to check"]] }),
+  `<section class="screen">${head("Pair", pairEnd('<button class="btn sm pend" aria-expanded="true">2 notes to check</button>'))}
+  ${syncPop(`${kv("", "Attempts", "Synced now")}${kv("", "Notes", "Synced, 41 notes")}
+    <div class="sec">To check</div>
+    <div class="item"><span><span class="num">dsa/arrays/hash-tracking.conflict-2026-12-14-3f9a2c.md</span><br><span class="muted">Conflict copy of hash-tracking.md, from the computer that was offline</span></span><span class="acts"><button class="btn xs">Open</button><button class="btn xs">Original</button></span></div>
+    <div class="item"><span><span class="num">dsa/arrays/hash-tracking-trace-log.md</span><br><span class="muted">640 KB, over 512 KB: stays on this computer</span></span><span class="acts"><button class="btn xs">Open</button></span></div>`)}
+  ${reader}</section>`));
+set("b7", withSide(side({ current: "Pair", lines: [...READY, ["warn", "2 notes to check"]] }),
+  `<section class="screen">${head("Pair", pairEnd('<button class="btn sm pend">2 notes to check</button>'))}
+  <div class="panel feed"><h2>Activity</h2><ul class="list">
+    <li><div class="who"><img class="av" src="turtle.png" alt="">Jun mastered Inheritance and Polymorphism</div><span class="num plus">+24</span><span class="num muted">2h</span></li>
+    <li><div class="who"><img class="av" src="crab.png" alt="">You solved a drill in Hash Tracking</div><span class="num plus">+2</span><span class="num muted">3h</span></li>
+  </ul></div></section>`,
+  rside({ tabs: [{ name: conflictName, active: true }, { name: "hash-tracking.md" }],
+    path: ["prepair", "dsa", "arrays", conflictName], end: '<span class="muted">Saved</span><button class="mode">Source</button>',
+    notice: '<div class="notice">Conflict copy of hash-tracking.md<button class="btn xs">Open original</button></div>',
+    body: conflictNote })));
+set("b8", app(side({ current: "Pair", lines: [...READY, ["warn", "Notes paused"]] }),
+  `<section class="screen">${head("Pair", pairEnd('<button class="btn sm pend" aria-expanded="true">Notes paused</button>'))}
+  ${syncPop(`${kv("", "Attempts", "Synced now")}${kv("", "Notes", '<span class="pend">Paused</span>')}
+    <div class="item"><span class="muted">This computer's notes folder belongs to another account, so your notes do not sync here. They stay on your other computers, and this folder is left as it is.</span><span></span></div>`)}
+  ${reader}</section>`));
+
+// C: the partner's name opens their notes; marks live in the notes tree; detail in the sheet.
+const junHot = `<div class="pr hot"><img class="av" src="turtle.png" alt=""><div><b>Jun</b><small>${emblem}Silver 3</small><span class="lnk">Notes</span></div><span class="num">88</span></div>`;
+set("c5", withSide(side({ meExtra: '<div class="acct">Synced</div>', partner: junHot }), today,
+  rside({ tabs: [{ name: "hash-tracking.md" }, { icon: IC.jun, name: "Jun", active: true }],
+    path: ["Jun", "dsa", "classes"], end: '<span class="muted">Read only</span>', kind: "folder", body: search + junTree })));
+set("c6", withSide(side({ meExtra: '<div class="acct pend">2 notes to check</div>', partner: standing(jun) }), today,
+  rside({ tabs: [{ name: "prepair", active: true }],
+    path: ["prepair", "dsa", "arrays"], kind: "folder", body: search + ownTree })));
+set("c7", withSide(side({ meExtra: '<div class="acct pend">2 notes to check</div>', partner: standing(jun) }), today,
+  rside({ tabs: [{ name: "prepair" }, { name: conflictName, active: true }],
+    path: ["prepair", "dsa", "arrays", conflictName], end: '<span class="muted">Saved</span><button class="mode">Source</button>',
+    notice: '<div class="notice">Conflict copy of hash-tracking.md<button class="btn xs">Open original</button></div>',
+    body: conflictNote })));
+set("c8", app(side({ meExtra: '<div class="acct pend">Notes paused</div>', partner: standing(jun) }), today) + sheet(["Account", "Invite", "Join"], "Account",
+  `${kv("", "Signed in", "ada.l@gmail.com, Google")}${kv("", "Attempts", "Synced now")}
+   ${kv("", "Notes", '<span class="pend">Paused on this computer: its notes folder belongs to another account. Your notes stay on your other computers.</span>')}`,
+  '<button class="btn">Sign out</button><button class="btn primary">Done</button>'));
 }
 </script>
 </body>
