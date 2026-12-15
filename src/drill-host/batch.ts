@@ -4,7 +4,7 @@
 // then all waiting parts go to the judge together.
 import type { Subconcept } from "../content/schema";
 import type { ContentItem } from "./items";
-import { type Marked, markItem, VerdictCache } from "./mark";
+import { type Marked, markItem, type VerdictCache } from "./mark";
 import type { PythonPool } from "./pool";
 import type { Answer, AnswerJudge, JudgeRequest, JudgeVerdict } from "./types";
 
@@ -32,6 +32,7 @@ export async function markBatch(
   pool: PythonPool,
   judge: AnswerJudge | null,
   judgeTimeoutMs: number,
+  verdicts: VerdictCache,
   entries: readonly BatchEntry[],
 ): Promise<Marked[]> {
   const waiting: Waiting[] = [];
@@ -66,7 +67,7 @@ export async function markBatch(
       pool,
       judge: judge ? collect : null,
       judgeTimeoutMs: WAIT_MS,
-      verdicts: new VerdictCache(),
+      verdicts,
       subconcept: entry.subconcept,
     };
     return markItem(ctx, entry.item, entry.answer).finally(() => {
@@ -79,7 +80,11 @@ export async function markBatch(
   return Promise.all(marks);
 }
 
-/** One judge request for every waiting item, each part's question prefixed with its item. */
+/**
+ * One judge request for every waiting item. Each part's question gets its item's title (and its
+ * prompt when the part does not already open with it), and large batches get proportionally more
+ * time than a single item, capped at 3x `timeoutMs`.
+ */
 async function judgeTogether(
   judge: AnswerJudge,
   timeoutMs: number,
@@ -96,21 +101,24 @@ async function judgeTogether(
             title: "Several items",
             prompt: ["Each part's question starts with the item it belongs to."],
           },
-          parts: waiting.flatMap((w, k) =>
-            w.request.parts.map((p) => ({
+          parts: waiting.flatMap((w, k) => {
+            const itemPrompt = w.request.item.prompt.join("\n");
+            return w.request.parts.map((p) => ({
               ...p,
               id: `${k}.${p.id}`,
-              question: [
-                `Item: ${w.request.item.title}`,
-                ...w.request.item.prompt,
-                "",
-                p.question,
-              ].join("\n"),
-            })),
-          ),
+              question: (itemPrompt && !p.question.startsWith(itemPrompt)
+                ? [`Item: ${w.request.item.title}`, itemPrompt, "", p.question]
+                : [`Item: ${w.request.item.title}`, p.question]
+              ).join("\n"),
+            }));
+          }),
         };
+  const extraParts = Math.max(0, request.parts.length - 4);
+  const scale =
+    waiting.length > 1 || extraParts > 0 ? Math.min(3, 1 + Math.ceil(extraParts / 8) * 0.5) : 1;
+  const batchTimeoutMs = Math.round(timeoutMs * scale);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), batchTimeoutMs);
   try {
     const verdicts = await Promise.race([
       judge.judge(request, controller.signal),

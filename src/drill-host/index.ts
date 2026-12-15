@@ -173,6 +173,7 @@ export function createDrillHost(options: DrillHostOptions): DrillHost {
         pool,
         options.judge,
         options.judgeTimeoutMs ?? 60_000,
+        verdicts,
         entries,
       );
       return marked.map(scored);
