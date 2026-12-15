@@ -1110,8 +1110,9 @@ button.cl {
   gap: var(--s16);
   min-width: 0;
 }
-/* A staged item (Drill.tsx isStaged) fills its pane: the stem holds at most half of it and
-   scrolls inside itself, and the questions scroll beneath it, so the program stays in view. Below
+/* A staged item (Drill.tsx isStaged) fills its pane: the stem takes what it needs, up to about
+   two thirds of it, and scrolls inside itself past that; the questions keep the rest and scroll
+   beneath it, so the whole program stays in view where it can. Below
    the minimum height the pane around it scrolls instead. */
 .drill.staged {
   flex: 1;
@@ -1128,7 +1129,7 @@ button.cl {
 }
 .drill.staged > .qs {
   flex: 1 1 0;
-  min-height: 50%;
+  min-height: max(34%, 150px);
   overflow: auto;
   border-top: 1px solid var(--line);
 }

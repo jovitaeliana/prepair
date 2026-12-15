@@ -99,7 +99,7 @@ All types come from `src/shared/ipc.ts`, which re-exports `src/drill-host/types.
 4. `getDrillCompletion(subconceptId)` (or `getDrillCompletions(subconceptIds)` for a batch) gives attempts, best score and completion per item, from the attempt log.
 
 The drill pane (`src/renderer/src/components/Drill.tsx`, with the attempt in progress in `src/renderer/src/drill.ts`) is this client.
-An item with a stem shared by several questions (trace, predict, trigger, table and form) shows the stem, its instruction and program, fixed above the questions, which scroll on their own; the questions keep at least half of the pane, so a tall stem scrolls inside itself.
+An item with a stem shared by several questions (trace, predict, trigger, table and form) shows the stem, its instruction and program, fixed above the questions, which scroll on their own; the questions keep at least a third of the pane (150 px at the least), so only a stem taller than the rest scrolls inside itself.
 Keyboard focus and the jump after submit to the first part not marked right scroll the questions, never the page.
 The game and due screens show items through the same `ItemBody`.
 Read first folds to one line with its count; it starts folded once every row in it is read, and the player's toggle is kept for the item until the app closes.

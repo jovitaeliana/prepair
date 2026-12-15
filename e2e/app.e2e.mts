@@ -46,7 +46,7 @@
 //
 // Ways the drill layout can fail, and the test that covers each ("the stem stays in view ..."):
 // - The stem (the instruction and its program, table or scenario) scrolls away with the
-//   questions, in a normal or a short window; a stem taller than half the pane pushes the
+//   questions, in a normal or a short window; a stem taller than its share of the pane pushes the
 //   questions off screen; a short window leaves no room to answer.
 // - Keyboard focus moving to a question, or the jump to the first part not right after submit,
 //   scrolls the page instead of the questions area.
@@ -807,12 +807,17 @@ test("the stem stays in view while the questions scroll, and Read first folds", 
     await lastBox.evaluate((el) => el === document.activeElement),
     "Tab reached the last box",
   );
+  // The whole focused box comes into view (on its own the browser shows only a text area's
+  // first line), a frame after the key press.
+  await until("the last box to scroll into view", async () => {
+    const { last, qs } = await stemLayout();
+    return last !== null && qs !== null && last.bottom <= qs.bottom + 1;
+  });
   const scrolled = await stemLayout();
-  assert.ok(scrolled.stem && scrolled.qs && scrolled.last);
+  assert.ok(scrolled.stem);
   assert.equal(scrolled.mainScroll, 0);
   assert.ok(scrolled.qsScroll > 0, "the questions scrolled");
   assert.equal(scrolled.stem.top, before.stem.top, "the stem did not move");
-  assert.ok(scrolled.last.bottom <= scrolled.qs.bottom + 1, "the last box is in view");
   await capture("drill-stem-questions-scrolled");
 
   // After submit the questions jump to the first part not right (the third), and only they move.
@@ -833,8 +838,8 @@ test("the stem stays in view while the questions scroll, and Read first folds", 
   assert.equal(marked.stem?.top, before.stem.top);
   await capture("drill-stem-after-submit");
 
-  // The shortest window (the minimum height): the stem takes at most half the drill and stays on
-  // screen, and the last box can still be reached and seen.
+  // The shortest window (the minimum height): the stem leaves the questions their share (a third
+  // of the drill, at least 150 px) and stays on screen, and the last box can still be reached and seen.
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 680),
   );
@@ -843,7 +848,7 @@ test("the stem stays in view while the questions scroll, and Read first folds", 
   await lastBox.focus();
   const short = await stemLayout();
   assert.ok(short.stem && short.drill && short.last && short.qs);
-  assert.ok(short.stem.height <= short.drill.height / 2 + 1, JSON.stringify(short));
+  assert.ok(short.qs.height >= Math.max(short.drill.height * 0.34, 150) - 1, JSON.stringify(short));
   assert.ok(short.stem.top >= 0 && short.stem.bottom <= short.window, "the stem is on screen");
   assert.ok(short.last.top >= 0 && short.last.bottom <= short.window, "the last box is on screen");
   assert.ok(short.focusedInQs);

@@ -1107,7 +1107,7 @@ function Written({ draft, set, locked, result }: KindProps<"written">) {
 
 /**
  * Kinds with a stem (the instruction and its program, table or scenario) shared by several
- * questions. The stem stays in view, capped at about half the pane, while the questions scroll
+ * questions. The stem stays in view, capped at about two thirds of the pane, while the questions scroll
  * beneath it. Their container takes the "staged" class (see app.css) and fills its pane.
  */
 const STAGED: ReadonlySet<RankedItemView["kind"]> = new Set([
@@ -1135,10 +1135,26 @@ export function Prompt({ view }: { view: RankedItemView }) {
 
 /**
  * The questions under a stem, scrolling on their own. Once a result arrives it scrolls to the
- * first part not marked right, moving this box only, never the page.
+ * first part not marked right, and a box that takes focus is brought wholly into view (the
+ * browser alone shows only a text area's first line). Both move this box only, never the page.
  */
 function Questions({ result, children }: { result: Marks | null; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const reveal = (event: FocusEvent) => {
+      if (!(event.target instanceof Element)) return;
+      const view = el.getBoundingClientRect();
+      const rect = event.target.getBoundingClientRect();
+      const below = rect.bottom + 8 - view.bottom;
+      const above = rect.top - 8 - view.top;
+      if (below > 0) el.scrollTo({ top: el.scrollTop + Math.min(below, above) });
+      else if (above < 0) el.scrollTo({ top: el.scrollTop + above });
+    };
+    el.addEventListener("focusin", reveal);
+    return () => el.removeEventListener("focusin", reveal);
+  }, []);
   useEffect(() => {
     const el = box.current;
     const first = result && el?.querySelector('[data-mark]:not([data-mark="right"])');
