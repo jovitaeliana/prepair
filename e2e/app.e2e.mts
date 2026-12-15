@@ -979,14 +979,17 @@ test("subconcept rows open in a split view: lesson, step-through, drill, problem
   await sectionHead("Recall match").waitFor();
   assert.equal(await splitOutline().count(), 0);
 
-  // A drill opens on what to read first, then its prompt, numbered code and one input per
-  // question, empty.
+  // A drill opens on what to read first, folded since every lesson in it is read, then its
+  // prompt, numbered code and one input per question, empty.
   await expand("Drills");
   await overviewRow("first_repeat on").click();
-  const readFirst = page.locator(".readfirst");
+  const readFirst = page.getByTestId("read-first");
   await readFirst.getByText("Read first").waitFor();
+  assert.equal(await readFirst.getAttribute("data-open"), "false");
+  assert.match((await readFirst.textContent()) ?? "", /^Read first(\d+) of \1 read$/);
+  await readFirst.getByRole("button", { name: /^Read first/ }).click();
   await readFirst.getByRole("link", { name: "Python tutorial: Data Structures" }).waitFor();
-  assert.ok((await readFirst.getByRole("button").count()) >= 1, "the drill links a lesson");
+  assert.ok((await readFirst.getByRole("button").count()) >= 2, "the drill links a lesson");
   await drill().locator(".listing", { hasText: "def first_repeat(nums):" }).waitFor();
   assert.equal(await drill().locator('[data-part^="checkpoint-"]').count(), 4);
   assert.equal(await drill().locator(".tin").count(), 4);
