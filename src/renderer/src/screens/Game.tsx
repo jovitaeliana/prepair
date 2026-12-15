@@ -457,7 +457,7 @@ export function GameResultScreen({ result }: { result: GameResult }) {
           <span />
           <span>Part</span>
           <span />
-          <span className="num">Score</span>
+          <span className="num score">Score</span>
         </div>
         {result.parts.map((p, i) => {
           const pct = p.credit === null ? null : Math.round(p.credit * 100);
@@ -468,7 +468,7 @@ export function GameResultScreen({ result }: { result: GameResult }) {
               <span className="num muted">{i + 1}</span>
               <span>{p.title}</span>
               <div className="gbar">{pct !== null && <i style={{ width: `${pct}%` }} />}</div>
-              <span className={`num ${tone}`}>{pct === null ? "not marked" : `${pct}%`}</span>
+              <span className={`num score ${tone}`}>{pct === null ? "not marked" : `${pct}%`}</span>
               {p.feedback && <span className="fb sub">{p.feedback}</span>}
             </div>
           );

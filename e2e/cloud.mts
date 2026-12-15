@@ -366,9 +366,14 @@ export const launched = new Set<ElectronApplication>();
 
 /**
  * Launches a player's app with setup already done: this computer's name and character saved in
- * main (unless `skipSeedIdentity`) and setup marked complete, unless `firstRun`.
+ * main (unless `skipSeedIdentity`) and setup marked complete, unless `firstRun`. It waits for
+ * Today, or with `until: "window"` for any first screen (a ranked game or its result covers Today).
  */
-export async function launch(player: Player, env: Record<string, string> = {}): Promise<Page> {
+export async function launch(
+  player: Player,
+  env: Record<string, string> = {},
+  until: "today" | "window" = "today",
+): Promise<Page> {
   const app = await _electron.launch({
     args: [root, `--user-data-dir=${player.userData}`, "--force-color-profile=srgb"],
     cwd: root,
@@ -413,7 +418,11 @@ export async function launch(player: Player, env: Record<string, string> = {}): 
     );
     await page.reload();
   }
-  await page.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+  if (until === "window") {
+    await page.waitForSelector('[data-testid="game"], [data-testid="game-result"], h1');
+  } else {
+    await page.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+  }
   player.app = app;
   player.page = page;
   return page;

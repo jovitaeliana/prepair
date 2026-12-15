@@ -4,7 +4,9 @@
 // Main keeps the answers (answerGamePart): a draft is saved shortly after each change, so a game
 // resumed after a restart, or ended by the timer, has what was typed. The engine lets an answer
 // change until the game ends; this screen does not go back: parts before `at` are locked in,
-// and `at` is kept in localStorage so a restart resumes on the same part.
+// and `at` is kept in localStorage from the first time the game shows, so a restart resumes on
+// the same part. A game first shown here after a restart elsewhere starts on its first
+// unanswered part.
 import { useSyncExternalStore } from "react";
 import type { Answer, GameView } from "../../shared/ipc";
 import { finishRankedGame } from "./data";
@@ -64,10 +66,14 @@ export function useGameSession(view: GameView): GameSession {
   if (!sessions.has(view.id)) {
     const firstOpen = view.parts.findIndex((p) => p.answer === null);
     const last = view.parts.length - 1;
-    const at = storedAt(view.id) ?? (firstOpen === -1 ? last : firstOpen);
+    const at = Math.max(
+      0,
+      Math.min(storedAt(view.id) ?? (firstOpen === -1 ? last : firstOpen), last),
+    );
+    storeAt(view.id, at);
     sessions.set(view.id, {
       gameId: view.id,
-      at: Math.max(0, Math.min(at, last)),
+      at,
       drafts: {},
       runs: {},
       files: {},

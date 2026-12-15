@@ -111,7 +111,9 @@ export function DueScreen({ session }: { session: DueSession }) {
       ...(result?.recorded
         ? {
             end: (
-              <span className={`num ${result.rrChange < 0 ? "minus" : "plus"}`}>
+              <span
+                className={`num ${result.rrChange < 0 ? "minus" : result.rrChange > 0 ? "plus" : "muted"}`}
+              >
                 {signed(result.rrChange)}
               </span>
             ),
@@ -130,7 +132,8 @@ export function DueScreen({ session }: { session: DueSession }) {
   const action = done ? (
     next ? (
       <button type="button" className="btn primary" onClick={() => showDue(session.at + 1)}>
-        Next: {railName(next).toLowerCase()}
+        Next: {railName(next).charAt(0).toLowerCase()}
+        {railName(next).slice(1)}
       </button>
     ) : (
       <button type="button" className="btn primary" onClick={closeDue}>

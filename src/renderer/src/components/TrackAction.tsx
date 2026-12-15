@@ -94,7 +94,7 @@ export function TrackAction({
     <div className={className} data-testid={`offer-${track}`} data-tone={offer.tone}>
       {offer.tone === "wait" && <Icon name="lock" className="ic muted" />}
       <span
-        className={error ? "sub minus" : offer.tone === "due" ? "sub warn" : "sub"}
+        className={error ? "sub err" : offer.tone === "due" ? "sub warn" : "sub"}
         role={error ? "alert" : undefined}
       >
         {error ?? offer.text}

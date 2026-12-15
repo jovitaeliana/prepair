@@ -3435,9 +3435,9 @@ p.err {
 .gb-cer {
   max-width: 760px;
   margin: 0 auto;
-  padding: var(--s40) var(--s24);
+  padding: var(--s28) var(--s24);
   display: grid;
-  gap: var(--s18);
+  gap: var(--s14);
   justify-items: center;
   text-align: center;
 }
@@ -3452,8 +3452,8 @@ p.err {
   opacity: 0.55;
 }
 .gb-trans .to {
-  width: 150px;
-  height: 150px;
+  width: 132px;
+  height: 132px;
 }
 .gb-trans .ic {
   width: 28px;
@@ -3489,8 +3489,8 @@ p.err {
 .gb-table .r {
   display: grid;
   grid-template-columns: 28px 140px 1fr 96px;
-  gap: var(--s12);
-  padding: var(--s8) var(--s18);
+  gap: var(--s4) var(--s12);
+  padding: var(--s6) var(--s18);
   border-top: 1px solid var(--line);
   align-items: center;
 }
@@ -3502,7 +3502,7 @@ p.err {
   color: var(--muted);
   font-weight: 500;
 }
-.gb-table .r > .num:last-of-type {
+.gb-table .score {
   text-align: right;
 }
 .gb-table .fb {
@@ -3566,6 +3566,9 @@ p.err {
 .rcard .act .sub {
   margin-right: auto;
 }
+.sub.err {
+  color: var(--bad);
+}
 .rcard.go {
   border-color: var(--primary);
 }
@@ -3605,6 +3608,7 @@ p.err {
 .dropnote .btn {
   margin-left: auto;
   flex: none;
+  color: var(--ink);
 }
 
 /* The update waiting to install, under Settings. */

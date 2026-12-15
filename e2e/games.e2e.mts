@@ -42,6 +42,37 @@
 //   game state: "one account, two computers" and "recompute".
 // - The partner does not see a game result, or a weekly drop shows on one computer but not
 //   another (it derives from timestamps and the viewer's clock): "the partner sees games and drops".
+//
+// The screens (direction B of design/mocks/games) are driven by clicking, and every state is
+// saved as a numbered screenshot beside result.json. Ways the screens can fail, and the test that
+// covers each:
+// - Placement is not offered as Setup's last step, or starting it leaves setup unfinished; probes
+//   do not follow one another; the final placement is not shown: "placement".
+// - A double click on lock-in skips a part, or one on finish ends the game twice: "placement"
+//   and "promotion demote".
+// - A game resumed after a restart opens on the wrong part or without its answers, or loses the
+//   draft that was being typed; time running out while typing loses what was typed (drafts are
+//   saved as typing pauses, and once more as time runs out): "promotion miss".
+// - The result is lost after a restart, or shown again once the player has continued:
+//   "promotion miss".
+// - Navigation, Settings, the account sheet or the assistant stay usable during a game or due
+//   work: "promotion pass" and "reimplementation and spaced review".
+// - The coding part's Run does nothing: "promotion pass".
+// - Claude Code not ready when a game needs the judge: the game does not start and the card says
+//   why: "Claude Code not ready".
+// - The offers on Today and the Ladder show the wrong state (available, cooling down with its
+//   time, the defence, a near drop): "promotion pass", "promotion demote", "weekly drops and the
+//   rank defence".
+// - A weekly drop notice is not shown, or shown again after it was dismissed: "weekly drops and
+//   the rank defence".
+// - A due item that stops being due while open is submitted anyway, or its result is not shown
+//   with its RR: "reimplementation and spaced review".
+// - The computer becoming inactive mid-game: main refuses its writes ("one account, two
+//   computers") and the session cover sits over the game, which stays mounted beneath it, as for
+//   every screen (e2e/account.e2e.mts).
+// - The update row shows in a build without an update feed: "placement" (its states are driven
+//   in e2e/update.e2e.mts).
+//
 // Not driven here, and why they hold: a device clock ahead of the server's changes only what that
 // device shows until its attempts upload, since the server dates them no later than its own clock
 // and every device folds that date; ranked work that arrives late by sync, dated before a drop that was already shown, undoes that
@@ -125,13 +156,71 @@ function solo(name: string): Player {
   };
 }
 
-/** Launches a player with main's clock at `at` (the machine's time when omitted). */
-function start(player: Player, at?: number): Promise<unknown> {
+/**
+ * Launches a player with main's clock at `at` (the machine's time when omitted). With `until`
+ * "window" it waits for any first screen, such as a game resumed at launch.
+ */
+function start(player: Player, at?: number, until?: "today" | "window"): Promise<unknown> {
   return launch(
     player,
     at === undefined ? {} : { PREPAIR_CLOCK_OFFSET_MS: String(at - Date.now()) },
+    until,
   );
 }
+
+let shots = 0;
+/** Saves a numbered screenshot of the player's window, named for the mock state it matches. */
+async function shot(p: Player, name: string): Promise<void> {
+  const page = pageOf(p);
+  await page.waitForFunction(() => [...document.images].every((img) => img.complete));
+  shots += 1;
+  await page.screenshot({
+    path: join(artifactDir, `${String(shots).padStart(2, "0")}-${name}.png`),
+  });
+}
+
+/** Reloads the window, so the page reads ranked status afresh after main's clock moved. */
+async function reload(p: Player): Promise<void> {
+  await pageOf(p).reload();
+  await pageOf(p).waitForSelector('[data-testid="game"], [data-testid="game-result"], h1');
+}
+
+/** Waits until the game screen shows part `n` (0-based). */
+const onPart = (p: Player, n: number) =>
+  pageOf(p).locator(`[data-testid="game"][data-part="${n}"]`).waitFor();
+
+/**
+ * Locks in parts `from` to the last through the screen, each as it shows, then finishes the game
+ * and waits for its result. `each` runs on a part before it is locked in.
+ */
+async function lockInAll(
+  p: Player,
+  count: number,
+  from = 0,
+  each?: (part: number) => Promise<void>,
+): Promise<void> {
+  for (let i = from; i < count; i++) {
+    await onPart(p, i);
+    await each?.(i);
+    const name = i === count - 1 ? "Finish game" : "Lock in, next";
+    await pageOf(p).getByRole("button", { name, exact: true }).click();
+  }
+  await pageOf(p).getByTestId("game-result").waitFor({ timeout: 300_000 });
+}
+
+/** Ends the game on screen through the rail's End game and its confirmation. */
+async function endGameNow(p: Player): Promise<void> {
+  const page = pageOf(p);
+  await page.getByRole("button", { name: "End game" }).click();
+  await page.getByRole("button", { name: "End game" }).last().dblclick();
+  await page.getByTestId("game-result").waitFor({ timeout: 60_000 });
+}
+
+/** The result's outcome as the screen shows it. */
+const outcome = (p: Player) => pageOf(p).getByTestId("game-result").getAttribute("data-outcome");
+
+/** Ends attempts of a game in the player's log. */
+const ends = (p: Player, gameId: string) => logOf(p).filter((a) => a.id === `${gameId}:end`).length;
 
 /** Moves main's clock to `at`. */
 async function setClock(player: Player, at: number): Promise<void> {
@@ -336,8 +425,10 @@ test("an old log folds as before", async () => {
 });
 
 test("placement", async () => {
-  const p = solo("placement");
+  // A new player: Setup's last step offers placement, and the probes run one after another.
+  const p: Player = { ...solo("placement"), firstRun: true };
   await start(p, T);
+  const page = pageOf(p);
   let status = await ranked(p);
   assert.deepEqual(status.tracks.dsa.placement?.probes, [
     "bronze",
@@ -349,8 +440,25 @@ test("placement", async () => {
   ]);
   assert.equal(status.tracks["system-design"].placement?.tier, "gold");
   assert.equal(status.tracks.dsa.nextDropAt, null);
+  assert.equal(await page.evaluate(() => window.prepair.getUpdateStatus()), null);
 
-  const view = await startGame(p, "dsa", "placement");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByLabel("Display name").fill("Ada");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("heading", { level: 1, name: "Placement" }).waitFor();
+  const probes = page.getByTestId("placement-probes");
+  assert.match((await probes.textContent()) ?? "", /Bronze probe4 parts, 10 minPass: Silver 1/);
+  await shot(p, "place-offer");
+  await page.getByRole("button", { name: "Start DSA placement" }).click();
+  await page.getByTestId("game").waitFor();
+  assert.equal(await page.getByTestId("game").getAttribute("data-kind"), "placement");
+  assert.equal(await page.getByRole("navigation", { name: "Main" }).count(), 0, "no sidebar");
+  assert.equal(await page.getByTestId("update-row").count(), 0, "no update row without a feed");
+  await shot(p, "place-probe");
+
+  const view = await pageOf(p).evaluate(() => window.prepair.getGame());
+  assert.ok(view);
   const parts = partsOf(p, view.id);
   assert.deepEqual(
     parts.map((x) => x.category),
@@ -359,21 +467,42 @@ test("placement", async () => {
   assertUnlabelled(view, parts);
   await assert.rejects(startGame(p, "system-design", "placement"), /in progress/);
   await answerAll(p, view, rightAnswers(view, parts));
-  const result = await finishGame(p, view.id);
+  // Reopened, the screen shows the saved answers; a double click on lock-in moves one part.
+  await reload(p);
+  await onPart(p, 0);
+  await page.getByRole("button", { name: "Lock in, next" }).dblclick();
+  await onPart(p, 1);
+  await page.waitForTimeout(500);
+  assert.equal(await page.getByTestId("game").getAttribute("data-part"), "1");
+  await lockInAll(p, parts.length, 1);
+  assert.equal(await outcome(p), "probe-passed");
+  const result = (await ranked(p)).lastResult;
+  assert.ok(result);
   assert.equal(result.passed, true, JSON.stringify(result));
   assert.deepEqual(result.after, { tier: "silver", subtier: 1, rr: 0 });
   assert.equal(result.nextProbe, "silver");
   // Finishing again returns the same result and changes nothing.
   assert.deepEqual(await finishGame(p, view.id), result);
+  await shot(p, "place-probe-passed");
 
-  status = await ranked(p);
-  assert.equal(status.tracks.dsa.placement?.tier, "silver");
-  const second = await startGame(p, "dsa", "placement");
-  const failed = await finishGame(p, second.id);
+  // The next probe from the result, ended at once: placement ends at Silver 1.
+  await page.getByRole("button", { name: "Start Silver probe" }).click();
+  await page.getByTestId("game").waitFor();
+  await shot(p, "place-probe-2");
+  const second = await pageOf(p).evaluate(() => window.prepair.getGame());
+  assert.ok(second);
+  await endGameNow(p);
+  assert.equal(await outcome(p), "placed");
+  const failed = (await ranked(p)).lastResult;
+  assert.ok(failed);
   assert.equal(failed.passed, false);
   assert.equal(failed.percent, 0);
   assert.deepEqual(failed.after, { tier: "silver", subtier: 1, rr: 0 });
+  await shot(p, "place-result");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("heading", { level: 1, name: "Today" }).waitFor();
   status = await ranked(p);
+  assert.equal(status.lastResult, null, "the result was seen");
   assert.equal(status.tracks.dsa.placement, null);
   assert.equal(status.tracks.dsa.placedTier, "silver");
   assert.ok(near(status.tracks.dsa.nextDropAt, T + WEEK), "the probe started the week");
@@ -383,7 +512,7 @@ test("placement", async () => {
   await quit(p);
   passed(
     "placement",
-    `bronze probe ${result.percent}% passed to Silver 1, silver probe left blank failed and ended placement at Silver 1; views carried no labels`,
+    `Setup offered placement; the bronze probe ${result.percent}% passed to Silver 1 and offered the Silver probe, ended blank, which placed at Silver 1; a double click on lock-in moved one part; views carried no labels`,
   );
 });
 
@@ -395,6 +524,7 @@ test("promotion pass", async () => {
   const p = solo("promote");
   seedLog(p, goldThree("promote"));
   await start(p, T);
+  const page = pageOf(p);
   let status = await ranked(p);
   assert.deepEqual(status.tracks.dsa.promotion, {
     state: "available",
@@ -402,7 +532,19 @@ test("promotion pass", async () => {
     minutes: 45,
     passPercent: 80,
   });
-  const view = await startGame(p, "dsa", "promotion");
+  await page.getByTestId("offer-dsa").getByText("Promotion game, 45 min").waitFor();
+  await shot(p, "today-ready");
+  await page.getByRole("button", { name: "Ladder" }).click();
+  await page.locator(".tier.target").getByText("next tier").waitFor();
+  await shot(p, "ladder-ready");
+  await page.getByTestId("offer-dsa").getByRole("button", { name: "Play" }).click();
+  await page.getByTestId("game").waitFor();
+  // The sidebar, Settings and the assistant are locked while the game runs.
+  for (const name of ["Today", "Ladder", "Settings", "Open sidebar"]) {
+    assert.equal(await page.getByRole("button", { name, exact: true }).isDisabled(), true, name);
+  }
+  const view = await pageOf(p).evaluate(() => window.prepair.getGame());
+  assert.ok(view);
   const parts = partsOf(p, view.id);
   assert.deepEqual(
     parts.map((x) => x.category),
@@ -447,6 +589,22 @@ test("promotion pass", async () => {
   );
 
   await answerAll(p, view, rightAnswers(view, parts));
+  await reload(p);
+  const named: Record<number, string> = { 0: "game-trace", 3: "game-trigger", 6: "game-defence" };
+  await lockInAll(p, parts.length, 0, async (part) => {
+    if (part === 5) {
+      await page.getByRole("button", { name: "Run", exact: true }).click();
+      await page
+        .getByTestId("run-output")
+        .getByText(/Run \d+ ms/)
+        .waitFor();
+      await shot(p, "game-coding");
+    }
+    const name = named[part];
+    if (name) await shot(p, name);
+  });
+  assert.equal(await outcome(p), "promoted");
+  await shot(p, "res-promoted");
   const result = await finishGame(p, view.id);
   assert.equal(result.passed, true, JSON.stringify(result));
   assert.ok(result.percent > 80);
@@ -470,43 +628,82 @@ test("promotion pass", async () => {
     1,
   );
   writeFileSync(join(artifactDir, "promotion-pass.json"), `${JSON.stringify(result, null, 2)}\n`);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("heading", { level: 1, name: "Today" }).waitFor();
   await quit(p);
   passed(
     "promotion pass",
-    `${result.percent}% with the oral defence judged once: Gold 3 to Platinum 1`,
+    `played through the screens from the Ladder, with the sidebar, Settings and the assistant locked and a Run of the coding part: ${result.percent}% with the oral defence judged once, Gold 3 to Platinum 1`,
   );
 });
 
 test("promotion miss", async () => {
-  // Everything right but the oral defence (left blank, so 80 percent at most); the app quits
-  // mid-game, reopens with the game and its answers, and the time runs out with it closed.
+  // Everything right but the coding part and the oral defence, locked in up to the coding part.
+  // The app quits mid-game and reopens on the game at the coding part, where the answer is typed
+  // and never locked in; the app quits again and the time runs out with it closed. The typed answer counts,
+  // and with the defence blank the score stays at 80 percent at most.
   const p = solo("miss");
   seedLog(p, goldThree("miss"));
   await start(p, T);
   const view = await startGame(p, "dsa", "promotion");
   const parts = partsOf(p, view.id);
   const answers = rightAnswers(view, parts, (x) => x.category === "defence");
-  await answerAll(p, view, answers);
+  const coding = parts.findIndex((x) => x.category === "coding");
+  const code = answers[coding];
+  assert.ok(code?.kind === "code");
+  await answerAll(
+    p,
+    view,
+    answers.map((a, i) => (i === coding ? null : a)),
+  );
+  // Locked in up to the coding part on the screen, which keeps the part it is on.
+  await reload(p);
+  for (let i = 0; i < coding; i++) {
+    await onPart(p, i);
+    await pageOf(p).getByRole("button", { name: "Lock in, next" }).click();
+  }
+  await onPart(p, coding);
   await quit(p);
 
-  await start(p, T + 10 * MINUTE);
+  await start(p, T + 10 * MINUTE, "window");
+  const page = pageOf(p);
+  await onPart(p, coding);
   const resumed = await pageOf(p).evaluate(() => window.prepair.getGame());
   assert.equal(resumed?.id, view.id);
   assert.ok(resumed && resumed.timeLeftMs <= 40 * MINUTE && resumed.timeLeftMs > 30 * MINUTE);
+  const clock = (await page.getByTestId("rail-clock").textContent()) ?? "";
+  assert.match(clock, /^3\d:\d\d$/, "the clock counts from main's time left");
+  for (const file of typeof code.program === "string"
+    ? [{ path: "", code: code.program }]
+    : code.program) {
+    if (file.path) await page.getByRole("tab", { name: file.path }).click();
+    await page
+      .getByLabel(file.path ? `Code, ${file.path}` : "Code", { exact: true })
+      .fill(file.code);
+  }
+  await page.waitForTimeout(1500);
+  await shot(p, "game-resumed");
+  const saved = await pageOf(p).evaluate(() => window.prepair.getGame());
   assert.deepEqual(
-    resumed.parts.map((x) => x.answer !== null),
+    saved?.parts.map((x) => x.answer !== null),
     answers.map((a) => a !== null),
+    "the typed draft was saved without a lock-in",
   );
   await quit(p);
 
   // Reopened after the deadline: the game is scored on what was answered, and cannot be dodged.
-  await start(p, T + 2 * HOUR);
+  // Its result takes the window until seen, across a restart.
+  await start(p, T + 2 * HOUR, "window");
+  await pageOf(p).getByTestId("game-result").waitFor();
+  assert.equal(await outcome(p), "missed");
+  await shot(p, "res-mid");
   const status = await ranked(p);
   assert.equal(status.game, null);
   const result = status.lastResult;
   assert.ok(result, "the game was finished when the app opened");
   assert.equal(result.timedOut, true);
   assert.ok(result.percent >= 40 && result.percent <= 80, `${result.percent}%`);
+  assert.equal(result.parts[coding]?.credit, 1, "the typed coding answer was marked");
   assert.equal(result.passed, false);
   assert.equal(result.rrChange, -30);
   assert.deepEqual(result.after, { tier: "gold", subtier: 3, rr: 70 });
@@ -521,9 +718,19 @@ test("promotion miss", async () => {
     /ended|No such game/,
   );
   await quit(p);
+  await start(p, T + 3 * HOUR, "window");
+  await pageOf(p).getByTestId("game-result").waitFor();
+  assert.equal(await outcome(p), "missed", "the result is still there after a restart");
+  await pageOf(p).getByRole("button", { name: "Continue" }).click();
+  await pageOf(p).getByRole("heading", { level: 1, name: "Today" }).waitFor();
+  await quit(p);
+  await start(p, T + 3 * HOUR);
+  assert.equal((await ranked(p)).lastResult, null, "a result seen is not shown again");
+  assert.equal(await pageOf(p).getByTestId("game-result").count(), 0);
+  await quit(p);
   passed(
     "promotion miss",
-    `quit mid-game, resumed with ${answers.filter(Boolean).length} answers kept, reopened after the deadline: scored ${result.percent}%, -30 RR to Gold 3 70, cooldown until ${new Date(result.cooldownUntil).toISOString()}`,
+    `quit mid-game, reopened on the part it was left on with the clock from main, typed the coding answer without locking it in, reopened after the deadline: scored ${result.percent}% with the typed answer marked, -30 RR to Gold 3 70, cooldown until ${new Date(result.cooldownUntil).toISOString()}; the result stayed across a restart until Continue, then never showed again`,
   );
 });
 
@@ -531,15 +738,110 @@ test("promotion demote", async () => {
   const p = solo("demote");
   seedLog(p, goldThree("demote"));
   await start(p, T);
-  const view = await startGame(p, "dsa", "promotion");
+  const page = pageOf(p);
+  await page.getByTestId("offer-dsa").getByRole("button", { name: "Play" }).click();
+  await page.getByTestId("game").waitFor();
+  const view = await pageOf(p).evaluate(() => window.prepair.getGame());
+  assert.ok(view);
+  // Ended at once, with a double click on the confirmation: one end, one result.
+  await endGameNow(p);
+  assert.equal(await outcome(p), "demoted");
+  await shot(p, "res-demoted");
+  assert.equal(ends(p, view.id), 1, "a double click ended the game once");
   const result = await finishGame(p, view.id);
   assert.equal(result.percent, 0);
   assert.deepEqual(result.after, { tier: "gold", subtier: 2, rr: 50 });
   assert.equal(result.cooldownUntil, null);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("heading", { level: 1, name: "Today" }).waitFor();
   await quit(p);
   passed(
     "promotion demote",
-    "an empty promotion game scored 0% and demoted Gold 3 to Gold 2 at 50 RR",
+    "started from Today and ended at once: 0% demoted Gold 3 to Gold 2 at 50 RR, and a double click on the confirmation ended it once",
+  );
+});
+
+test("cooling down", async () => {
+  // A promotion game at 60 percent, then a mastery that brings the player back to 100 RR within
+  // the cooldown: Today and the Ladder say when the next game opens.
+  const p = solo("cool");
+  const parts: GamePart[] = [
+    { category: "trace", subconceptId: GOLD[0], section: "drills", itemId: "x", weight: 60 },
+    { category: "trace", subconceptId: GOLD[1], section: "drills", itemId: "y", weight: 40 },
+  ];
+  const base = { contentVersion: "e2e", gameId: "cool-g", track: "dsa" as const };
+  seedLog(p, [
+    ...goldThree("cool"),
+    {
+      ...base,
+      id: "cool-g",
+      at: T - 30 * MINUTE,
+      kind: "promotion",
+      tier: "gold",
+      phase: "start",
+      seed: 1,
+      durationMs: 45 * MINUTE,
+      parts,
+    },
+    {
+      ...base,
+      id: "cool-g:end",
+      at: T - 20 * MINUTE,
+      kind: "promotion",
+      tier: "gold",
+      phase: "end",
+      results: [
+        { got: 1, of: 1 },
+        { got: 0, of: 1 },
+      ],
+    },
+    mastery("cool-m", "dsa.python-in-depth.memory-model-and-call-frames", T - 10 * MINUTE),
+  ]);
+  await start(p, T);
+  const status = await ranked(p);
+  assert.equal(rankText(await ladderOf(p)), "gold 3 100");
+  assert.equal(status.tracks.dsa.promotion.state, "cooling-down");
+  const page = pageOf(p);
+  const offer = page.getByTestId("offer-dsa");
+  assert.equal(await offer.getAttribute("data-tone"), "wait");
+  assert.match(
+    (await offer.textContent()) ?? "",
+    /^Promotion game from \w{3} \d+ \w{3}, \d\d:\d\d$/,
+  );
+  assert.equal(await offer.getByRole("button").count(), 0);
+  await shot(p, "today-cool");
+  await page.getByRole("button", { name: "Ladder" }).click();
+  await page.getByTestId("offer-dsa").waitFor();
+  await shot(p, "ladder-cool");
+  await quit(p);
+  passed(
+    "cooling down",
+    "back at 100 RR inside the cooldown: Today and the Ladder showed when the game opens, with no button",
+  );
+});
+
+test("Claude Code not ready", async () => {
+  // Claude Code pointed at an empty profile folder: a game with an oral defence does not start.
+  const p = solo("nojudge");
+  seedLog(p, goldThree("nojudge"));
+  const folder = join(work, "nojudge-claude");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(p.userData, "claude-folder.json"), JSON.stringify({ configDir: folder }));
+  await start(p, T);
+  const page = pageOf(p);
+  const offer = page.getByTestId("offer-dsa");
+  await offer.getByRole("button", { name: "Play" }).click();
+  await offer
+    .getByRole("alert")
+    .getByText(/Claude Code is not ready/)
+    .waitFor();
+  await shot(p, "today-no-judge");
+  assert.equal((await ranked(p)).game, null);
+  assert.equal(await page.getByTestId("game").count(), 0);
+  await quit(p);
+  passed(
+    "Claude Code not ready",
+    "Play on the promotion game said Claude Code is not ready and started nothing",
   );
 });
 
@@ -558,6 +860,12 @@ test("weekly drops and the rank defence", async () => {
     snapshot.me.tracks.dsa.state === "ranked" && snapshot.me.tracks.dsa.defenceInDays,
     3,
   );
+  const page = pageOf(p);
+  const offer = page.getByTestId("offer-dsa");
+  assert.equal(await offer.getAttribute("data-tone"), "due");
+  assert.match((await offer.textContent()) ?? "", /^Drops to Silver 3 .+\. Defence from .+$/);
+  assert.equal(await offer.getByRole("button").count(), 0);
+  await shot(p, "today-drop-near");
 
   // A defence started ten minutes before the drop is still running when the week ends: nothing
   // drops while it runs, and passing it holds the rank and restarts the week.
@@ -565,7 +873,16 @@ test("weekly drops and the rank defence", async () => {
   await setClock(p, startAt);
   status = await ranked(p);
   assert.equal(status.tracks.dsa.defence.state, "available");
-  const view = await startGame(p, "dsa", "defence");
+  await reload(p);
+  assert.match((await offer.textContent()) ?? "", /^Drops to Silver 3 .+Defend$/);
+  await shot(p, "today-defence");
+  await page.getByRole("button", { name: "Ladder" }).click();
+  await page.locator(".tier.cur.due").waitFor();
+  await shot(p, "ladder-defence");
+  await page.getByTestId("offer-dsa").getByRole("button", { name: "Defend" }).click();
+  await page.getByTestId("game").waitFor();
+  const view = await pageOf(p).evaluate(() => window.prepair.getGame());
+  assert.ok(view);
   const parts = partsOf(p, view.id);
   assert.deepEqual(
     parts.map((x) => x.category),
@@ -574,6 +891,10 @@ test("weekly drops and the rank defence", async () => {
   await setClock(p, T + WEEK + 5 * MINUTE);
   assert.equal(rankText(await ladderOf(p)), "gold 1 30");
   await answerAll(p, view, rightAnswers(view, parts));
+  await reload(p);
+  await lockInAll(p, parts.length);
+  assert.equal(await outcome(p), "held");
+  await shot(p, "res-dpass");
   const held = await finishGame(p, view.id);
   assert.equal(held.passed, true, JSON.stringify(held));
   assert.deepEqual(held.after, { tier: "gold", subtier: 1, rr: 30 });
@@ -581,6 +902,8 @@ test("weekly drops and the rank defence", async () => {
   const heldAt = (status.tracks.dsa.nextDropAt ?? 0) - WEEK;
   assert.ok(near(heldAt, T + WEEK + 5 * MINUTE), "passing the defence restarted the week");
   assert.equal(status.tracks.dsa.drops.length, 0);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("heading", { level: 1, name: "Today" }).waitFor();
 
   // Three quiet weeks: three drops, shown as one "since you last looked" list until seen.
   await setClock(p, heldAt + 3 * WEEK + HOUR);
@@ -592,9 +915,16 @@ test("weekly drops and the rank defence", async () => {
     ["silver 3", "silver 2", "silver 1"],
   );
   assert.equal(snapshot.myActivity.filter((a) => a.event.kind === "rank-dropped").length, 3);
-  await pageOf(p).evaluate(() => window.prepair.markDropsSeen());
+  await reload(p);
+  const notice = page.getByTestId("drops-notice");
+  assert.match((await notice.textContent()) ?? "", /DSA: dropped to Silver 1 after 3 weeks away\./);
+  await shot(p, "drops-notice");
+  await notice.getByRole("button", { name: "Dismiss" }).click();
+  await notice.waitFor({ state: "detached" });
   status = await ranked(p);
   assert.equal(status.tracks.dsa.drops.length, 0);
+  await reload(p);
+  assert.equal(await notice.count(), 0, "a dismissed notice stays dismissed");
 
   // Ranked work (a drill that pays) records the drops in the log once and restarts the week.
   loadAnswers(["dsa.arrays.hash-tracking"]);
@@ -623,7 +953,15 @@ test("weekly drops and the rank defence", async () => {
 
   // A failed defence drops one subtier at once, into the tier below from subtier 1.
   await setClock(p, workAt + 6 * DAY);
-  const second = await startGame(p, "dsa", "defence");
+  await reload(p);
+  await page.getByTestId("offer-dsa").getByRole("button", { name: "Defend" }).click();
+  await page.getByTestId("game").waitFor();
+  const second = await pageOf(p).evaluate(() => window.prepair.getGame());
+  assert.ok(second);
+  await endGameNow(p);
+  assert.equal(await outcome(p), "dropped");
+  await shot(p, "res-dfail");
+  await page.getByRole("button", { name: "Continue" }).click();
   const failed = await finishGame(p, second.id);
   assert.equal(failed.passed, false);
   assert.deepEqual(failed.after, { tier: "bronze", subtier: 3, rr: 50 });
@@ -638,7 +976,7 @@ test("weekly drops and the rank defence", async () => {
   await quit(p);
   passed(
     "weekly drops and the rank defence",
-    "defence closed until two days before the drop; a defence running across the week's end held Gold 1; three quiet weeks dropped to Silver 1 once, shown until seen; a paying drill restarted the week; a failed defence dropped Silver 1 to Bronze 3; drops stop at Bronze 1",
+    "Today said when the drop comes and when the defence opens; the defence was played from the Ladder and ended from Today; defence closed until two days before the drop; a defence running across the week's end held Gold 1; three quiet weeks dropped to Silver 1 once, shown on Today until dismissed and not again; a paying drill restarted the week; a failed defence dropped Silver 1 to Bronze 3; drops stop at Bronze 1",
   );
 });
 
@@ -668,7 +1006,8 @@ test("reimplementation and spaced review", async () => {
   let status = await ranked(p);
   assert.deepEqual(status.due, [], "nothing is due the day of the solve");
 
-  // Just after midnight the reimplementation and the first review are due.
+  // Just after midnight the reimplementation and the first review are due. Today lists them,
+  // and they are played as a queue.
   await setClock(p, day + DAY + 30_000);
   status = await ranked(p);
   assert.deepEqual(
@@ -683,14 +1022,37 @@ test("reimplementation and spaced review", async () => {
   assert.ok(!JSON.stringify(opened).includes(SORTING));
   loadAnswers([SORTING]);
   const reference = played[SORTING]?.["exercises/insertion-sort"]?.right;
-  assert.ok(reference);
-  const blank = await pageOf(p).evaluate((a) => window.prepair.submitDue(a.id, a.answer), {
-    id: re.id,
-    answer: { kind: "code" as const, program: "" },
-  });
-  assert.equal(blank.recorded, true);
-  assert.equal(blank.passed, false);
-  assert.equal(blank.rrChange, 0);
+  assert.ok(reference?.kind === "code");
+  const page = pageOf(p);
+  await reload(p);
+  await page.getByText("Due now, 1 of 2").waitFor();
+  await shot(p, "today-due");
+  await page.getByTestId("due-start").click();
+  const item = page.getByTestId("due-item");
+  await item.waitFor();
+  assert.equal(await page.getByRole("button", { name: "Today", exact: true }).isDisabled(), true);
+  assert.equal(await page.getByLabel("Code", { exact: true }).inputValue(), "", "a blank editor");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await page
+    .getByTestId("run-output")
+    .getByText(/Run \d+ ms/)
+    .waitFor();
+  await shot(p, "due-reimpl");
+  // Submitted blank: it fails, and waits for tomorrow.
+  await page.getByRole("button", { name: "Submit" }).dblclick();
+  const band = page.getByTestId("due-band");
+  await band.waitFor();
+  assert.equal(await band.getAttribute("data-passed"), "false");
+  assert.match(
+    (await band.textContent()) ?? "",
+    /^0 RR0 of \d+ hidden tests passed\.Gold 1, 34 RR\.$/,
+  );
+  await shot(p, "due-reimpl-fail");
+  assert.equal(
+    logOf(p).filter((a) => a.kind === "reimplement").length,
+    1,
+    "a double click on Submit recorded once",
+  );
   status = await ranked(p);
   assert.ok(!status.due.some((d) => d.kind === "reimplement"), "a failed one waits for tomorrow");
 
@@ -701,56 +1063,85 @@ test("reimplementation and spaced review", async () => {
   assert.equal(shown.item.title, "Spaced review");
   assert.ok(!JSON.stringify(shown).includes(SORTING));
   const before = rankText(await ladderOf(p));
-  const wrong = await pageOf(p).evaluate((a) => window.prepair.submitDue(a.id, a.answer), {
-    id: review.id,
-    answer:
-      shown.item.kind === "code"
-        ? { kind: "code" as const, program: "" }
-        : { kind: "form" as const, fields: {} },
-  });
-  assert.equal(wrong.passed, false);
-  assert.equal(wrong.rrChange, -8);
+  await page.getByRole("button", { name: /^Next: spaced review/ }).click();
+  await page.locator('[data-testid="due"][data-at="1"] [data-testid="due-item"]').waitFor();
+  await shot(p, "due-review");
+  if (shown.item.kind === "code") await page.getByLabel("Code", { exact: true }).fill("");
+  await page.getByRole("button", { name: "Submit" }).click();
+  await band.waitFor();
+  assert.equal(await band.getAttribute("data-passed"), "false");
+  assert.match((await band.textContent()) ?? "", /^-8 RR/);
+  await shot(p, "due-review-fail");
   assert.equal(before, "gold 1 34");
   assert.equal(rankText(await ladderOf(p)), "gold 1 26");
+  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("heading", { level: 1, name: "Today" }).waitFor();
   status = await ranked(p);
   assert.deepEqual(status.due, []);
 
-  // The next day both are due again; both pass. The reimplementation pays once.
-  await setClock(p, day + 2 * DAY + HOUR);
-  status = await ranked(p);
-  assert.deepEqual(
-    status.due.map((d) => d.kind),
-    ["reimplement", "review"],
-  );
-  const reAgain = status.due[0];
-  assert.ok(reAgain);
-  const pass = await pageOf(p).evaluate((a) => window.prepair.submitDue(a.id, a.answer), {
-    id: reAgain.id,
-    answer: reference,
-  });
-  assert.equal(pass.passed, true);
-  assert.equal(pass.rrChange, 8);
-  const reviewAgain = (await ranked(p)).due.find((d) => d.kind === "review");
-  assert.ok(reviewAgain);
-  const served = await pageOf(p).evaluate((id) => window.prepair.startDue(id), reviewAgain.id);
-  // Which item it is, by its prompt: the page is told nothing else.
+  // Which item a review serves, by its prompt: the page is told nothing else.
   const prompts: Record<string, Record<string, string[]>> = JSON.parse(
     execFileSync("bun", ["e2e/answers.ts", "--prompts", SORTING], {
       cwd: root,
       env: baseEnv(),
     }).toString(),
   );
-  const ref = Object.entries(prompts[SORTING] ?? {}).find(
-    ([, prompt]) => JSON.stringify(prompt) === JSON.stringify(served.item.prompt),
-  )?.[0];
-  const right = ref ? played[SORTING]?.[ref]?.right : undefined;
-  assert.ok(right, "the review's item is a content item with a recorded answer");
+  const rightFor = (prompt: string[]) => {
+    const ref = Object.entries(prompts[SORTING] ?? {}).find(
+      ([, p]) => JSON.stringify(p) === JSON.stringify(prompt),
+    )?.[0];
+    const right = ref ? played[SORTING]?.[ref]?.right : undefined;
+    assert.ok(right, "the review's item is a content item with a recorded answer");
+    return right;
+  };
+  /** Types a program into the open due item's editor. */
+  const typeProgram = async (program: Extract<Answer, { kind: "code" }>["program"]) => {
+    for (const file of typeof program === "string" ? [{ path: "", code: program }] : program) {
+      if (file.path) await page.getByRole("tab", { name: file.path }).click();
+      await page
+        .getByLabel(file.path ? `Code, ${file.path}` : "Code", { exact: true })
+        .fill(file.code);
+    }
+  };
+
+  // The next day both are due again. The reimplementation passes from the editor and pays once;
+  // the review is done elsewhere while open here, so it is no longer due when submitted here.
+  await setClock(p, day + 2 * DAY + HOUR);
+  status = await ranked(p);
+  assert.deepEqual(
+    status.due.map((d) => d.kind),
+    ["reimplement", "review"],
+  );
+  await reload(p);
+  await page.getByTestId("due-start").click();
+  await item.waitFor();
+  await typeProgram(reference.program);
+  await page.getByRole("button", { name: "Submit" }).click();
+  await band.waitFor();
+  assert.equal(await band.getAttribute("data-passed"), "true");
+  assert.match((await band.textContent()) ?? "", /^\+8 RR(\d+) of \1 hidden tests passed\./);
+  await shot(p, "due-reimpl-pass");
+  const reviewAgain = (await ranked(p)).due.find((d) => d.kind === "review");
+  assert.ok(reviewAgain);
+  await page.getByRole("button", { name: /^Next: spaced review/ }).click();
+  await page.locator('[data-testid="due"][data-at="1"] [data-testid="due-item"]').waitFor();
+  const served = await pageOf(p).evaluate((id) => window.prepair.startDue(id), reviewAgain.id);
   const reviewed = await pageOf(p).evaluate((a) => window.prepair.submitDue(a.id, a.answer), {
     id: reviewAgain.id,
-    answer: right,
+    answer: rightFor(served.item.prompt),
   });
   assert.ok(reviewed.passed, "a review passed with the item's recorded answer");
   assert.equal(reviewed.rrChange, 0);
+  await page.getByRole("button", { name: "Submit" }).click();
+  await page.getByRole("alert").getByText("This is no longer due").waitFor();
+  await shot(p, "due-gone");
+  assert.equal(
+    logOf(p).filter((a) => a.kind === "review").length,
+    2,
+    "the review submitted here after it was done elsewhere was not recorded",
+  );
+  await page.getByRole("button", { name: "Leave" }).click();
+  await page.getByRole("heading", { level: 1, name: "Today" }).waitFor();
   status = await ranked(p);
   assert.deepEqual(
     status.due,
@@ -759,11 +1150,34 @@ test("reimplementation and spaced review", async () => {
   );
   await setClock(p, day + 4 * DAY + HOUR);
   assert.deepEqual((await ranked(p)).due, []);
+
+  // Three days on, the next review passes from the screen and pays nothing.
   await setClock(p, day + 5 * DAY + HOUR);
+  const third = (await ranked(p)).due;
   assert.deepEqual(
-    (await ranked(p)).due.map((d) => d.kind),
+    third.map((d) => d.kind),
     ["review"],
   );
+  const thirdId = third[0]?.id ?? "";
+  const thirdItem = await pageOf(p).evaluate((id) => window.prepair.startDue(id), thirdId);
+  const thirdRight = rightFor(thirdItem.item.prompt);
+  await reload(p);
+  await page.getByTestId("due-start").click();
+  await item.waitFor();
+  if (thirdRight.kind === "code") await typeProgram(thirdRight.program);
+  else {
+    await pageOf(p).evaluate((a) => window.prepair.submitDue(a.id, a.answer), {
+      id: thirdId,
+      answer: thirdRight,
+    });
+  }
+  await page.getByRole("button", { name: "Submit" }).click();
+  await band.waitFor();
+  assert.equal(await band.getAttribute("data-passed"), "true");
+  assert.match((await band.textContent()) ?? "", /^Pass/);
+  await shot(p, "due-review-pass");
+  await page.getByRole("button", { name: "Done" }).click();
+  assert.deepEqual((await ranked(p)).due, []);
   const snapshot = await ladderOf(p);
   assert.equal(rankText(snapshot), "gold 1 34");
   const kinds = snapshot.myActivity.map((a) => a.event.kind);
@@ -775,7 +1189,7 @@ test("reimplementation and spaced review", async () => {
   await quit(p);
   passed(
     "reimplementation and spaced review",
-    "not due at 23:59:30 on the day of the solve, due at 00:00:30; a blank reimplementation failed and waited a day, then paid +8 once; a failed review cost 8 RR and came back next day, a pass moved it to 3 days",
+    "not due at 23:59:30 on the day of the solve, due at 00:00:30; played as a queue from Today with the sidebar locked: a blank reimplementation failed (a double click recorded once) and waited a day, then paid +8 once from the editor; a failed review cost 8 RR and came back next day; a review done elsewhere while open said it was no longer due; the next review three days on passed from the editor",
   );
 });
 

@@ -200,10 +200,19 @@ export function Today() {
               <div className="t">{dueTitle(featured)}</div>
               <span className="muted">{dueDetail(featured)}</span>
               <div className="row">
-                <button type="button" className="btn primary big" onClick={() => openDue(due, 0)}>
+                <button
+                  type="button"
+                  className="btn primary big"
+                  data-testid="due-start"
+                  onClick={() => openDue(due, 0)}
+                >
                   Start
                 </button>
-                <span className="num muted">{dueRr(featured)} RR</span>
+                <span className="num muted">
+                  {featured.kind === "reimplement"
+                    ? `up to +${featured.rrUpTo} RR`
+                    : `-${featured.rrOnFail} RR on a fail`}
+                </span>
               </div>
             </>
           ) : next && openNext ? (
