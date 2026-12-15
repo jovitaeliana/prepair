@@ -1,6 +1,8 @@
-// What's new: one entry per released version, shown as a walkthrough on the first launch after an
-// update (src/renderer/src/whats-new.ts) and again from Settings. A release cannot be tagged
-// without an entry for its version: scripts/release/notes.ts checks it in release.yml.
+// What's new: one entry per release line (0.2, 0.3), shown as a walkthrough on the first launch
+// after an update into that line (src/renderer/src/whats-new.ts) and again from Settings. A patch
+// release (0.2.1 to 0.2.2) shows nothing; a change worth telling goes into its line's entry. A
+// release cannot be tagged without an entry for its line: scripts/release/notes.ts checks it in
+// release.yml.
 // Each step is one change: a short title, one or two plain sentences, and at most one action.
 
 /** What a step's button does. It closes the walkthrough first. */
@@ -19,15 +21,15 @@ export interface WhatsNewStep {
 }
 
 export interface ReleaseNotes {
-  /** The app version, as package.json has it. */
+  /** The release line: package.json's version without its patch number, such as "0.2". */
   version: string;
   steps: WhatsNewStep[];
 }
 
-/** Every version's notes, oldest first. */
+/** Every release line's notes, oldest first. */
 export const WHATS_NEW: readonly ReleaseNotes[] = [
   {
-    version: "0.2.0",
+    version: "0.2",
     steps: [
       {
         title: "Ranked games",
@@ -50,13 +52,8 @@ export const WHATS_NEW: readonly ReleaseNotes[] = [
       },
       {
         title: "Updates",
-        body: "Once an update has downloaded, the sidebar shows it next to Settings, and a click restarts prepair into it.",
+        body: "A downloaded update shows as an icon at the end of the Settings row in the sidebar. Click it to restart into the new version.",
       },
-    ],
-  },
-  {
-    version: "0.2.1",
-    steps: [
       {
         title: "Placement for every player",
         body: "Placement is offered in each track until you finish it or keep your rank, even if you have played there. Its result replaces your rank, and the promotion game and rank defence wait until then.",
@@ -68,23 +65,14 @@ export const WHATS_NEW: readonly ReleaseNotes[] = [
       },
       {
         title: "What's new",
-        body: "This walkthrough follows each update, and Settings opens it again.",
+        body: "This walkthrough follows each larger update, and Settings opens it again.",
         action: { kind: "settings", section: "profile", label: "Open Settings" },
-      },
-    ],
-  },
-  {
-    version: "0.2.2",
-    steps: [
-      {
-        title: "Update button",
-        body: "A downloaded update now shows as an icon at the end of the Settings row in the sidebar. Click it to restart into the new version.",
       },
     ],
   },
 ];
 
-/** Compares two x.y.z versions: negative when a is older than b. */
+/** Compares two dotted versions or release lines: negative when a is older than b. */
 export function compareVersions(a: string, b: string): number {
   const parts = (v: string) => v.split(".").map((n) => Number.parseInt(n, 10) || 0);
   const [x, y] = [parts(a), parts(b)];
@@ -95,11 +83,19 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-/** The notes of versions after `after` (all when null) up to and including `upTo`, oldest first. */
+/** A version's release line: "0.2.1" is in "0.2". */
+export function releaseLine(version: string): string {
+  return version.split(".").slice(0, 2).join(".");
+}
+
+/**
+ * The notes of the release lines after the one version `after` is in (all when null), up to and
+ * including the one `upTo` is in, oldest first. Two versions of one line have none between them.
+ */
 export function notesBetween(after: string | null, upTo: string): ReleaseNotes[] {
   return WHATS_NEW.filter(
     (notes) =>
-      (after === null || compareVersions(notes.version, after) > 0) &&
-      compareVersions(notes.version, upTo) <= 0,
+      (after === null || compareVersions(notes.version, releaseLine(after)) > 0) &&
+      compareVersions(notes.version, releaseLine(upTo)) <= 0,
   );
 }

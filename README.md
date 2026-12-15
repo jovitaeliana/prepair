@@ -311,7 +311,8 @@ On Windows it ships as an unsigned x64 NSIS installer, `prepair-setup.exe`, that
 `bun run package` writes `release/prepair.dmg`, `release/prepair-<version>-mac.zip` and `release/latest.json`, which `scripts/release/manifest.ts` writes with the zip's size and SHA-512.
 `bun run package:win`, on Windows, writes `release/prepair-setup.exe` and electron-updater's `release/latest.yml`.
 
-To cut a release, on a clean `main`, first add the version's entry to `src/shared/whats-new.ts`; the workflow refuses a tag without one (`scripts/release/notes.ts`).
+To cut the first release of a line (0.3.0), on a clean `main`, first add the line's entry to `src/shared/whats-new.ts`; the workflow refuses a tag whose line has none (`scripts/release/notes.ts`).
+A patch release needs no entry.
 Then:
 
 ```sh
@@ -372,12 +373,13 @@ The Windows build, check and updater are written but have not yet run on a Windo
 
 ### What's new
 
-`src/shared/whats-new.ts` holds one entry per version: steps of a short title, one or two sentences and at most one action (start placement, open Settings on a section, or open Today or the Ladder).
-On the first launch of a new version the renderer (`src/renderer/src/whats-new.ts`, `components/WhatsNew.tsx`) shows every version's steps after the one last seen on this computer (`prepair.whatsNew.v1` in localStorage), oldest first, with Back and Next; Done, Esc, the close button or the backdrop close it and mark this version seen.
-A profile with setup not done is a fresh install and is marked as having seen its first version, so it sees none; one with setup done and no record came from 0.2.0 or earlier and sees every version's notes.
+`src/shared/whats-new.ts` holds one entry per release line (0.2, 0.3): steps of a short title, one or two sentences and at most one action (start placement, open Settings on a section, or open Today or the Ladder).
+On the first launch in a new release line the renderer (`src/renderer/src/whats-new.ts`, `components/WhatsNew.tsx`) shows every line's steps after the line of the version last seen on this computer (`prepair.whatsNew.v1` in localStorage), oldest first, with Back and Next; Done, Esc, the close button or the backdrop close it and mark this version seen.
+A patch update (0.2.1 to 0.2.2) shows nothing; a change in one that players should hear about is added to its line's entry, which Settings shows.
+A profile with setup not done is a fresh install and is marked as having seen its first version, so it sees none; one with setup done and no record came from 0.2.0 or earlier and sees every line's notes.
 It waits while setup, a recall match, a ranked game or its result, due work or the session cover is up, and until ranked status and the session are known.
 A placement action shows only while a track offers placement.
-Settings opens every version's notes again, on the newest version's first step.
+Settings opens every line's notes again, on the newest line's first step.
 
 ### Landing page
 

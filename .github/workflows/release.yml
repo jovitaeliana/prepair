@@ -35,7 +35,7 @@ jobs:
       - name: Tag matches package.json
         run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
 
-      # The first launch after an update walks the player through these notes.
+      # The first launch in a new release line (0.3.0) walks the player through these notes.
       - name: Tag has What's new notes
         run: bun scripts/release/notes.ts "$GITHUB_REF_NAME"
 

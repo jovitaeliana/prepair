@@ -1,8 +1,9 @@
 // The What's new walkthrough's state: which version's notes this computer has seen, in
-// localStorage, and the walkthrough waiting or open. After an update the notes of every version
-// since the one last seen wait until App can show them (not over setup, a match, a game, due
-// work or the session cover); closing them marks this version seen. A fresh install sees none:
-// setup is its introduction. Settings opens every version's notes again.
+// localStorage, and the walkthrough waiting or open. After an update into a new release line
+// (0.1 to 0.2) the notes of every line since the one last seen wait until App can show them (not
+// over setup, a match, a game, due work or the session cover); closing them marks this version
+// seen. A patch update (0.2.1 to 0.2.2) has none and is marked seen at once. A fresh install sees
+// none: setup is its introduction. Settings opens every line's notes again.
 import { useSyncExternalStore } from "react";
 import { notesBetween, type WhatsNewStep } from "../../shared/whats-new";
 import { setupComplete } from "./profile";
@@ -14,7 +15,7 @@ const KEY = "prepair.whatsNew.v1";
  */
 const BEFORE_NOTES = "0.1.0";
 
-/** One step of the walkthrough, with the version it is new in. */
+/** One step of the walkthrough, with the release line it is new in. */
 export interface WalkStep extends WhatsNewStep {
   version: string;
 }
@@ -63,7 +64,7 @@ function set(next: WhatsNew | null): void {
 const flatten = (notes: ReturnType<typeof notesBetween>): WalkStep[] =>
   notes.flatMap(({ version, steps }) => steps.map((step) => ({ ...step, version })));
 
-/** Called once main has said the app's version: queues the notes since the last version seen. */
+/** Called once main has said the app's version: queues the notes of the lines since the last version seen. */
 export function loadWhatsNew(version: string): void {
   const seen = readSeen();
   const steps = seen === null ? [] : flatten(notesBetween(seen ?? BEFORE_NOTES, version));
@@ -74,7 +75,7 @@ export function loadWhatsNew(version: string): void {
   set({ steps, start: 0, version });
 }
 
-/** Every version's notes up to this one, opened at the first step of the newest. */
+/** Every release line's notes up to this version's, opened at the first step of the newest. */
 export function openWhatsNew(version: string): void {
   const steps = flatten(notesBetween(null, version));
   if (steps.length === 0) return;

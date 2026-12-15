@@ -57,8 +57,9 @@
 //
 // Ways What's new can fail, and the test that covers each ("what's new ..."):
 // - It shows on a fresh install ("first-run setup"), or never after an update from an older
-//   profile (one from 0.2.0 stored no last seen version), or misses versions skipped between
+//   profile (one from 0.2.0 stored no last seen version), or misses release lines skipped between
 //   launches.
+// - It shows after a patch update, which stays in its release line (0.2.1 to 0.2.2).
 // - It shows again once closed, or does not close with Done or Esc.
 // - Back and Next do not walk the steps in order, oldest version first.
 // - An action leads nowhere: it shows when there is nothing to do, or does not close the
@@ -359,7 +360,7 @@ const whatsNewSeen = () =>
     return raw === null ? undefined : (JSON.parse(raw) as { seen: string | null }).seen;
   });
 
-/** Every step's version and title, oldest first, from the notes file (src/shared/whats-new.ts). */
+/** Every step's release line and title, oldest first, from the notes file (src/shared/whats-new.ts). */
 function notesUpTo(version: string): { version: string; title: string }[] {
   const script = `import { notesBetween } from "./src/shared/whats-new.ts";
 console.log(JSON.stringify(notesBetween(null, ${JSON.stringify(version)}).flatMap((n) => n.steps.map((s) => ({ version: n.version, title: s.title })))));`;
@@ -388,7 +389,7 @@ test("what's new: after an update from a 0.2.0 profile, closed for good, and fro
   const version = (await page.evaluate(() => window.prepair.getAppInfo())).version;
   const steps = notesUpTo(version).map((s) => `${s.version}/${s.title}`);
   assert.ok(steps.length > 0, `notes up to ${version}`);
-  // A profile from 0.2.0: setup done and no last seen version. Every version's steps show,
+  // A profile from 0.2.0: setup done and no last seen version. Every release line's steps show,
   // oldest first, with Back and Next.
   await page.evaluate(() => localStorage.removeItem("prepair.whatsNew.v1"));
   await page.reload();
@@ -419,7 +420,19 @@ test("what's new: after an update from a 0.2.0 profile, closed for good, and fro
   await page.waitForTimeout(1000);
   assert.equal(await whatsNew().count(), 0, "not again once closed");
 
-  // Versions skipped since the last one seen all show; Esc closes it for good too.
+  // A patch update: the last version seen is another one of this release line. Nothing shows,
+  // and this version is seen.
+  const line = version.split(".").slice(0, 2).join(".");
+  await page.evaluate(
+    (seen) => localStorage.setItem("prepair.whatsNew.v1", JSON.stringify({ seen })),
+    `${line}.0`,
+  );
+  await page.reload();
+  await heading("Today");
+  await until("this version to be seen", async () => (await whatsNewSeen()) === version);
+  assert.equal(await whatsNew().count(), 0, "not after a patch update");
+
+  // Release lines skipped since the last version seen all show; Esc closes it for good too.
   await page.evaluate(() =>
     localStorage.setItem("prepair.whatsNew.v1", JSON.stringify({ seen: "0.1.0" })),
   );
@@ -430,7 +443,7 @@ test("what's new: after an update from a 0.2.0 profile, closed for good, and fro
   await whatsNew().waitFor({ state: "detached" });
   assert.equal(await whatsNewSeen(), version);
 
-  // From Settings: every version's notes, opened on the newest version's first step. An action
+  // From Settings: every release line's notes, opened on the newest line's first step. An action
   // closes it and goes there.
   await settingsEntry().click();
   await settings().getByRole("button", { name: "Open", exact: true }).click();
@@ -438,10 +451,10 @@ test("what's new: after an update from a 0.2.0 profile, closed for good, and fro
   await whatsNew().waitFor();
   assert.equal(
     await walkStep(),
-    steps.find((s) => s.startsWith(`${version}/`)),
+    steps.find((s) => s.startsWith(`${line}/`)),
   );
   await capture("whats-new-from-settings");
-  await walkTo(steps, "0.2.0/Settings");
+  await walkTo(steps, "0.2/Settings");
   await whatsNew().getByRole("button", { name: "Open Settings" }).click();
   await whatsNew().waitFor({ state: "detached" });
   await settings().getByRole("heading", { name: "LeetCode" }).waitFor();
@@ -449,7 +462,7 @@ test("what's new: after an update from a 0.2.0 profile, closed for good, and fro
   await settings().waitFor({ state: "detached" });
   await settingsEntry().click();
   await settings().getByRole("button", { name: "Open", exact: true }).click();
-  await walkTo(steps, "0.2.0/Due work");
+  await walkTo(steps, "0.2/Due work");
   await whatsNew().getByRole("button", { name: "Open Today" }).click();
   await whatsNew().waitFor({ state: "detached" });
   await heading("Today");
