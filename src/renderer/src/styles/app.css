@@ -3745,6 +3745,13 @@ p.err {
   flex: 1;
   min-width: 0;
   margin-top: 0;
+  height: 32px;
+  font-size: var(--t14);
+}
+/* Both icons are the size of the row's text, which is the size of a standing's name. */
+.side-foot .ic {
+  width: 14px;
+  height: 14px;
 }
 .side.rail .side-foot {
   flex-direction: column;
@@ -3752,10 +3759,12 @@ p.err {
 .side.rail .side-foot .settings-entry {
   flex: none;
 }
-.update-entry {
+.side-foot .update-entry {
   flex: none;
+  width: 24px;
+  height: 24px;
   color: var(--primary);
 }
-.update-entry.failed {
+.side-foot .update-entry.failed {
   color: var(--warn);
 }
