@@ -4,12 +4,12 @@
 import { useEffect, useState } from "react";
 import type { DueResult } from "../../../shared/ipc";
 import type { DueItem } from "../../../shared/view-models";
-import { ItemBody, ScratchRun } from "../components/Drill";
-import { Prose } from "../components/Prose";
+import { ItemBody, isStaged, Prompt, ScratchRun } from "../components/Drill";
 import { type RailItem, RankedRail } from "../components/RankedRail";
 import {
   closeDue,
   type DueSession,
+  type DueWork,
   dueFile,
   runDue,
   setDueDraft,
@@ -89,6 +89,22 @@ function Band({ result }: { result: DueResult }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** A due item's inputs, locked once submitted, with its marks once recorded. */
+function body(id: string, work: DueWork) {
+  if (!work.view || !work.draft) return null;
+  return (
+    <ItemBody
+      view={work.view.item}
+      draft={work.draft}
+      set={(draft) => setDueDraft(id, draft)}
+      locked={work.submitting || Boolean(work.result?.recorded)}
+      result={work.result?.recorded ? work.result.marks : null}
+      open={dueFile(work)}
+      onOpen={(path) => setDueFile(id, path)}
+    />
   );
 }
 
@@ -188,47 +204,42 @@ export function DueScreen({ session }: { session: DueSession }) {
           {item && work?.view && work.draft && (
             <div className="ws" key={item.id}>
               {work.result && <Band result={work.result} />}
-              <div className={work.view.item.kind === "code" ? "gb-split" : undefined}>
-                <div className="drill ws">
-                  {work.view.item.prompt.map((paragraph, i) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
-                    <p key={i} className="prose">
-                      <Prose text={paragraph} />
-                    </p>
-                  ))}
-                  {work.view.item.kind === "code" && (
+              {work.view.item.kind === "code" ? (
+                <div className="gb-split">
+                  <div className="drill ws">
+                    <Prompt view={work.view.item} />
                     <p className="sub">
                       {work.view.item.tests} hidden{" "}
                       {work.view.item.tests === 1 ? "test runs" : "tests run"} on submit.
                     </p>
-                  )}
+                  </div>
+                  <div className="drill ws" data-testid="due-item" data-kind="code">
+                    {body(item.id, work)}
+                    {!done && (
+                      <div className="row">
+                        <button
+                          type="button"
+                          className="btn sm"
+                          disabled={work.run?.state === "running" || work.submitting}
+                          onClick={() => void runDue(item.id)}
+                        >
+                          Run
+                        </button>
+                        <span className="sub">Ungraded.</span>
+                      </div>
+                    )}
+                    {work.run && <ScratchRun run={work.run} />}
+                  </div>
                 </div>
-                <div className="drill ws" data-testid="due-item" data-kind={work.view.item.kind}>
-                  <ItemBody
-                    view={work.view.item}
-                    draft={work.draft}
-                    set={(draft) => setDueDraft(item.id, draft)}
-                    locked={work.submitting || done}
-                    result={work.result?.recorded ? work.result.marks : null}
-                    open={dueFile(work)}
-                    onOpen={(path) => setDueFile(item.id, path)}
-                  />
-                  {work.view.item.kind === "code" && !done && (
-                    <div className="row">
-                      <button
-                        type="button"
-                        className="btn sm"
-                        disabled={work.run?.state === "running" || work.submitting}
-                        onClick={() => void runDue(item.id)}
-                      >
-                        Run
-                      </button>
-                      <span className="sub">Ungraded.</span>
-                    </div>
-                  )}
-                  {work.run && <ScratchRun run={work.run} />}
+              ) : (
+                <div
+                  className={isStaged(work.view.item) ? "drill ws staged" : "drill ws"}
+                  data-testid="due-item"
+                  data-kind={work.view.item.kind}
+                >
+                  {body(item.id, work)}
                 </div>
-              </div>
+              )}
             </div>
           )}
           {item && work && !work.view && !work.error && <p className="muted">Loading</p>}

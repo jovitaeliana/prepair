@@ -3,7 +3,7 @@
 // answer of the same kind, submits it, and shows the result inline: each part's mark, feedback
 // and recorded answer beside the part it marks, then what the content records (explanation,
 // reference solution). The attempt in progress lives in ../drill.ts.
-import { type KeyboardEvent, type ReactNode, useEffect } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { replaceLine } from "../../../drill-host/edit";
 import type {
   Answer,
@@ -38,6 +38,7 @@ import {
 } from "../drill";
 import { useAppShell } from "../shell";
 import { claudeStatusText } from "./Claude";
+import { Icon } from "./Icon";
 import { Prose } from "./Prose";
 
 type View<K extends ItemView["kind"]> = Extract<RankedItemView, { kind: K }>;
@@ -285,37 +286,34 @@ const CHECKPOINT_INPUT = {
 
 function Trace({ view, draft, set, locked, result }: KindProps<"trace">) {
   return (
-    <>
-      <Listing program={view.program} />
-      <ol className="parts">
-        {view.checkpoints.map((checkpoint, i) => {
-          const input = CHECKPOINT_INPUT[checkpoint.input];
-          return (
-            // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
-            <li key={i} className="part" data-part={`checkpoint-${i + 1}`}>
-              <p>
-                <Prose text={checkpoint.question} />
-              </p>
-              <TextIn
-                label={`${input.label} ${i + 1}`}
-                value={draft.checkpoints[i] ?? ""}
-                disabled={locked}
-                mono={input.mono}
-                lines={input.lines}
-                placeholder={input.placeholder}
-                onChange={(value) =>
-                  set({
-                    ...draft,
-                    checkpoints: draft.checkpoints.map((c, j) => (j === i ? value : c)),
-                  })
-                }
-              />
-              <PartMark part={partOf(result, `checkpoint-${i + 1}`)} />
-            </li>
-          );
-        })}
-      </ol>
-    </>
+    <ol className="parts">
+      {view.checkpoints.map((checkpoint, i) => {
+        const input = CHECKPOINT_INPUT[checkpoint.input];
+        return (
+          // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
+          <li key={i} className="part" data-part={`checkpoint-${i + 1}`}>
+            <p>
+              <Prose text={checkpoint.question} />
+            </p>
+            <TextIn
+              label={`${input.label} ${i + 1}`}
+              value={draft.checkpoints[i] ?? ""}
+              disabled={locked}
+              mono={input.mono}
+              lines={input.lines}
+              placeholder={input.placeholder}
+              onChange={(value) =>
+                set({
+                  ...draft,
+                  checkpoints: draft.checkpoints.map((c, j) => (j === i ? value : c)),
+                })
+              }
+            />
+            <PartMark part={partOf(result, `checkpoint-${i + 1}`)} />
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -528,7 +526,6 @@ function Predict(props: KindProps<"predict">) {
   const reveal = result?.reveal.kind === "predict" ? result.reveal : null;
   return (
     <>
-      <Listing program={view.program} />
       <ol className="parts">
         <li className="part" data-part="outcome">
           <p>What happens when it runs?</p>
@@ -1111,18 +1108,55 @@ function Written({ draft, set, locked, result }: KindProps<"written">) {
 // The pane
 
 /**
- * The item's inputs, by kind, with each part's mark once there is a result. The draft always has
- * the view's kind: both come from one view. Ranked games and due work show their items with it.
+ * Kinds with a stem (the instruction and its program, table or scenario) shared by several
+ * questions. The stem stays in view, capped at about half the pane, while the questions scroll
+ * beneath it. Their container takes the "staged" class (see app.css) and fills its pane.
  */
-export function ItemBody({
-  view,
-  draft,
-  set,
-  locked,
-  result,
-  open,
-  onOpen,
-}: {
+const STAGED: ReadonlySet<RankedItemView["kind"]> = new Set([
+  "trace",
+  "predict",
+  "trigger",
+  "table",
+  "form",
+]);
+
+/** True when ItemBody shows the item as a fixed stem over scrolling questions. */
+export function isStaged(view: RankedItemView): boolean {
+  return STAGED.has(view.kind);
+}
+
+/** An item's prompt paragraphs. Code items show it beside the editor; ItemBody shows the rest. */
+export function Prompt({ view }: { view: RankedItemView }) {
+  return view.prompt.map((paragraph, i) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
+    <p key={i} className="prose">
+      <Prose text={paragraph} />
+    </p>
+  ));
+}
+
+/**
+ * The questions under a stem, scrolling on their own. Once a result arrives it scrolls to the
+ * first part not marked right, moving this box only, never the page.
+ */
+function Questions({ result, children }: { result: Marks | null; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    const first = result && el?.querySelector('[data-mark]:not([data-mark="right"])');
+    if (!el || !first) return;
+    const part = first.closest(".part, td") ?? first;
+    const top = part.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    el.scrollTo({ top: el.scrollTop + top - 8 });
+  }, [result]);
+  return (
+    <div ref={box} className="qs" data-testid="questions">
+      {children}
+    </div>
+  );
+}
+
+interface ItemBodyProps {
   view: RankedItemView;
   draft: Answer;
   set: (draft: Answer) => void;
@@ -1131,7 +1165,39 @@ export function ItemBody({
   /** A code item's open file. */
   open: string;
   onOpen: (path: string) => void;
-}): ReactNode {
+}
+
+/**
+ * The item's prompt (not a code item's) and inputs, by kind, with each part's mark once there is
+ * a result. A staged kind puts its prompt and program in a stem over its questions. The draft
+ * always has the view's kind: both come from one view. Ranked games and due work show their items
+ * with it.
+ */
+export function ItemBody(props: ItemBodyProps): ReactNode {
+  const { view, result } = props;
+  const body = <KindBody {...props} />;
+  if (view.kind === "code") return body;
+  if (!isStaged(view)) {
+    return (
+      <>
+        <Prompt view={view} />
+        {body}
+      </>
+    );
+  }
+  return (
+    <>
+      <div className="stem" data-testid="stem">
+        <Prompt view={view} />
+        {(view.kind === "trace" || view.kind === "predict") && <Listing program={view.program} />}
+      </div>
+      <Questions result={result}>{body}</Questions>
+    </>
+  );
+}
+
+/** The inputs of one kind. */
+function KindBody({ view, draft, set, locked, result, open, onOpen }: ItemBodyProps): ReactNode {
   const common = { set, locked, result };
   if (view.kind === "trace" && draft.kind === "trace") {
     return <Trace view={view} draft={draft} {...common} />;
@@ -1181,17 +1247,12 @@ function Play({ subconceptId, view }: { subconceptId: string; view: ItemView }) 
   const noJudge = view.judged && claude !== null && claude.state !== "ready";
   return (
     <div
-      className="drill"
+      className={isStaged(view) ? "drill staged" : "drill"}
       data-kind={view.kind}
       data-ref={`${view.ref.section}/${view.ref.id}`}
       data-testid="drill"
     >
-      {view.prompt.map((paragraph, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
-        <p key={i} className="prose">
-          <Prose text={paragraph} />
-        </p>
-      ))}
+      {view.kind === "code" && <Prompt view={view} />}
       <ItemBody
         view={view}
         draft={session.draft}
@@ -1264,42 +1325,49 @@ function Play({ subconceptId, view }: { subconceptId: string; view: ItemView }) 
   );
 }
 
+/** Read first boxes the player opened or closed, by item, for this run of the app. */
+const readFirstToggled = new Map<string, boolean>();
+
 /**
- * A drill, exercise or question: the Learn rows and links it builds on, then the item as the
- * drill engine serves it, to play.
+ * The Learn rows and links an item builds on, as a box that folds to one line. It starts folded
+ * once every row in it is read, and open otherwise; the player's toggle wins after that.
  */
-export function DrillPane({
+function ReadFirst({
+  id,
   subconceptId,
-  item,
   readFirst,
 }: {
+  /** The item's key, under which the player's toggle is kept. */
+  id: string;
   subconceptId: string;
-  item: Extract<SubconceptItem, { kind: "drill" | "exercise" | "question" }>;
-  /** The Learn rows that item.readFirst names. */
   readFirst: SubconceptItem[];
 }) {
   const { go } = useAppShell();
-  const load = useDrills(subconceptId);
   const lessons = readFirst.filter((row) => row.kind !== "reading");
   const links = readFirst.flatMap((row) =>
     row.kind === "reading" ? [...row.links, ...row.references] : [],
   );
-  const view =
-    load && "drills" in load
-      ? load.drills.items.find(
-          (v) => v.ref.section === item.ref.section && v.ref.id === item.ref.id,
-        )
-      : undefined;
+  const read = lessons.filter((row) => row.done).length;
+  const [open, setOpen] = useState(
+    () => readFirstToggled.get(id) ?? (lessons.length === 0 || read < lessons.length),
+  );
+  const toggle = () => {
+    readFirstToggled.set(id, !open);
+    setOpen(!open);
+  };
   return (
-    <>
-      {readFirst.length > 0 && (
-        <div className="readfirst">
-          <b>Read first</b>
-          {lessons.length > 0 && (
-            <span className="count">
-              {lessons.filter((row) => row.done).length} of {lessons.length} read
-            </span>
-          )}
+    <div className="readfirst" data-open={open} data-testid="read-first">
+      <button type="button" className="rfhead" aria-expanded={open} onClick={toggle}>
+        <Icon name="right" className="ic chev" />
+        <b>Read first</b>
+        {lessons.length > 0 && (
+          <span className="count">
+            {read} of {lessons.length} read
+          </span>
+        )}
+      </button>
+      {open && (
+        <div className="rfbody">
           {lessons.map((row) => (
             <button
               key={row.key}
@@ -1316,6 +1384,40 @@ export function DrillPane({
             </a>
           ))}
         </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A drill, exercise or question: the Learn rows and links it builds on, then the item as the
+ * drill engine serves it, to play.
+ */
+export function DrillPane({
+  subconceptId,
+  item,
+  readFirst,
+}: {
+  subconceptId: string;
+  item: Extract<SubconceptItem, { kind: "drill" | "exercise" | "question" }>;
+  /** The Learn rows that item.readFirst names. */
+  readFirst: SubconceptItem[];
+}) {
+  const load = useDrills(subconceptId);
+  const view =
+    load && "drills" in load
+      ? load.drills.items.find(
+          (v) => v.ref.section === item.ref.section && v.ref.id === item.ref.id,
+        )
+      : undefined;
+  return (
+    <>
+      {readFirst.length > 0 && (
+        <ReadFirst
+          id={`${subconceptId}/${item.key}`}
+          subconceptId={subconceptId}
+          readFirst={readFirst}
+        />
       )}
       {!load ? (
         <p className="muted">Loading</p>

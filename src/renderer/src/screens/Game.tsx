@@ -16,9 +16,8 @@ import {
 import type { Track, TrackRank } from "../../../shared/view-models";
 import { useClaudeStatus } from "../claude";
 import { claudeStatusText } from "../components/Claude";
-import { ItemBody, ScratchRun } from "../components/Drill";
+import { ItemBody, isStaged, Prompt, ScratchRun } from "../components/Drill";
 import { Icon } from "../components/Icon";
-import { Prose } from "../components/Prose";
 import { Emblem } from "../components/Rank";
 import { type RailItem, RankedRail } from "../components/RankedRail";
 import { dismissResult, startRankedGame, useMyActivity, useRanked, useShell } from "../data";
@@ -262,12 +261,6 @@ function PartBody({ view, index, locked }: { view: GameView; index: number; lock
   const draft = draftOf(session, view, index);
   if (!part || !draft) return null;
   const item = part.item;
-  const prompt = item.prompt.map((paragraph, i) => (
-    // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
-    <p key={i} className="prose">
-      <Prose text={paragraph} />
-    </p>
-  ));
   const body = (
     <ItemBody
       view={item}
@@ -281,8 +274,11 @@ function PartBody({ view, index, locked }: { view: GameView; index: number; lock
   );
   if (item.kind !== "code") {
     return (
-      <div className="drill ws" data-kind={item.kind} data-testid="game-part">
-        {prompt}
+      <div
+        className={isStaged(item) ? "drill ws staged" : "drill ws"}
+        data-kind={item.kind}
+        data-testid="game-part"
+      >
         {body}
       </div>
     );
@@ -291,7 +287,7 @@ function PartBody({ view, index, locked }: { view: GameView; index: number; lock
   return (
     <div className="gb-split" data-testid="game-part" data-kind="code">
       <div className="drill ws">
-        {prompt}
+        <Prompt view={item} />
         <p className="hidden-tests">
           <Icon name="lock" className="ic sm" />
           {item.tests} hidden {item.tests === 1 ? "test runs" : "tests run"} when the game ends.

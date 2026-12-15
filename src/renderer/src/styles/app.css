@@ -991,13 +991,34 @@ button.cl {
   color: var(--muted);
 }
 .subc .readfirst {
+  flex: none;
+  display: grid;
+  gap: var(--s8);
+  padding: var(--s8) var(--s14);
+  border-radius: var(--r8);
+  background: var(--panel-2);
+}
+.subc .readfirst .rfhead {
+  display: flex;
+  align-items: center;
+  gap: var(--s8) var(--s10);
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.subc .readfirst .rfhead .chev {
+  width: 12px;
+  height: 12px;
+}
+.subc .readfirst .rfbody {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s10) var(--s18);
-  padding: var(--s10) var(--s14);
-  border-radius: var(--r8);
-  background: var(--panel-2);
+  padding: 0 0 var(--s6) var(--s20);
 }
 .subc .readfirst .ln {
   padding: 0;
@@ -1088,6 +1109,62 @@ button.cl {
   flex-direction: column;
   gap: var(--s16);
   min-width: 0;
+}
+/* A staged item (Drill.tsx isStaged) fills its pane: the stem holds at most half of it and
+   scrolls inside itself, and the questions scroll beneath it, so the program stays in view. Below
+   the minimum height the pane around it scrolls instead. */
+.drill.staged {
+  flex: 1;
+  min-height: 240px;
+  gap: var(--s12);
+}
+.drill.staged > .stem {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  gap: var(--s12);
+  align-content: start;
+}
+.drill.staged > .qs {
+  flex: 1 1 0;
+  min-height: 50%;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+}
+.drill.staged > .qs > .parts > .part:first-child {
+  border-top: 0;
+}
+.drill.staged > .dfoot,
+.drill.staged > .runout {
+  flex: none;
+}
+/* Where a staged item shows, its pane stops growing with it and fits the window. */
+.subc:has(.drill.staged) {
+  height: 100%;
+  padding-bottom: var(--s20);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.subc:has(.drill.staged) .split {
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+}
+.subc:has(.drill.staged) .souter,
+.subc:has(.drill.staged) .ipane {
+  min-height: 0;
+  overflow: auto;
+}
+.gb-wb:has(> .drill.staged),
+.gb-wb:has(> .ws > .drill.staged),
+.gb-wb > .ws:has(> .drill.staged) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s16);
+}
+.gb-wb > .ws:has(> .drill.staged) {
+  flex: 1;
+  min-height: 240px;
 }
 .drill .listing {
   margin: 0;
@@ -1550,6 +1627,9 @@ button.cl {
   .subc .split {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
+  }
+  .subc:has(.drill.staged) .split {
+    grid-template-rows: auto minmax(0, 1fr);
   }
   .subc .ssec {
     display: none;

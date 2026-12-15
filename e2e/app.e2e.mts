@@ -640,6 +640,107 @@ async function drillPagesKeepSecrets(file: string): Promise<number> {
   return pages;
 }
 
+/** Where the stem, the questions and their last box are, and how far each pane is scrolled. */
+async function stemLayout() {
+  return page.evaluate(() => {
+    const rect = (el: Element | null | undefined) => {
+      const r = el?.getBoundingClientRect();
+      return r ? { top: r.top, bottom: r.bottom, height: r.height } : null;
+    };
+    const drill = document.querySelector('[data-testid="drill"]');
+    const qs = drill?.querySelector('[data-testid="questions"]');
+    const boxes = qs?.querySelectorAll("input, textarea") ?? [];
+    return {
+      window: window.innerHeight,
+      drill: rect(drill),
+      stem: rect(drill?.querySelector('[data-testid="stem"]')),
+      qs: rect(qs),
+      last: rect(boxes[boxes.length - 1]),
+      qsScroll: qs?.scrollTop ?? -1,
+      mainScroll: document.querySelector("main")?.scrollTop ?? -1,
+      focusedInQs: qs?.contains(document.activeElement) ?? false,
+    };
+  });
+}
+
+test("the stem stays in view while the questions scroll, and Read first folds", async () => {
+  await openSubconcept("Values, Operators and Conditionals");
+  await openRef("drills/assign-and-branch");
+  const readFirst = page.getByTestId("read-first");
+  const toggle = readFirst.getByRole("button", { name: /^Read first/ });
+  // Nothing in it is read yet, so Read first starts open; folded, it is one line with its count.
+  assert.equal(await readFirst.getAttribute("data-open"), "true");
+  await capture("drill-read-first-open");
+  await toggle.click();
+  assert.equal(await readFirst.getAttribute("data-open"), "false");
+  assert.match((await readFirst.textContent()) ?? "", /^Read first\d+ of \d+ read$/);
+  // The player's toggle is kept when they come back to the drill.
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: "Previous", exact: true }).click();
+  await drill().getByTestId("stem").waitFor();
+  assert.equal(await readFirst.getAttribute("data-open"), "false");
+
+  // Tabbing down the checkpoints scrolls the questions, never the page: the stem stays put.
+  const before = await stemLayout();
+  assert.ok(before.stem && before.qs && before.drill && before.last);
+  assert.ok(before.last.bottom > before.qs.bottom, "the questions overflow their box");
+  const lastBox = drill().getByTestId("questions").locator("input, textarea").last();
+  await drill().getByLabel("Value 1").focus();
+  for (let i = 0; i < 20 && !(await lastBox.evaluate((el) => el === document.activeElement)); i++) {
+    await page.keyboard.press("Tab");
+  }
+  assert.ok(
+    await lastBox.evaluate((el) => el === document.activeElement),
+    "Tab reached the last box",
+  );
+  const scrolled = await stemLayout();
+  assert.ok(scrolled.stem && scrolled.qs && scrolled.last);
+  assert.equal(scrolled.mainScroll, 0);
+  assert.ok(scrolled.qsScroll > 0, "the questions scrolled");
+  assert.equal(scrolled.stem.top, before.stem.top, "the stem did not move");
+  assert.ok(scrolled.last.bottom <= scrolled.qs.bottom + 1, "the last box is in view");
+  await capture("drill-stem-questions-scrolled");
+
+  // After submit the questions jump to the first part not right (the third), and only they move.
+  await drill().getByLabel("Value 1").fill("3");
+  await drill().getByLabel("Value 2").fill("10");
+  await page.getByTestId("drill-foot").getByRole("button", { name: "Submit" }).click();
+  await page.getByTestId("drill-score").waitFor();
+  const third = drill().locator('[data-part="checkpoint-3"]');
+  await until("the jump to the third checkpoint", async () => {
+    const [box, part] = await Promise.all([
+      drill().getByTestId("questions").boundingBox(),
+      third.boundingBox(),
+    ]);
+    return box !== null && part !== null && Math.abs(part.y - box.y) < 16;
+  });
+  const marked = await stemLayout();
+  assert.equal(marked.mainScroll, 0);
+  assert.equal(marked.stem?.top, before.stem.top);
+  await capture("drill-stem-after-submit");
+
+  // The shortest window (the minimum height): the stem takes at most half the drill and stays on
+  // screen, and the last box can still be reached and seen.
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 680),
+  );
+  await until("the window to shrink", async () => (await stemLayout()).window === 680);
+  await page.getByTestId("drill-foot").getByRole("button", { name: "Try again" }).click();
+  await lastBox.focus();
+  const short = await stemLayout();
+  assert.ok(short.stem && short.drill && short.last && short.qs);
+  assert.ok(short.stem.height <= short.drill.height / 2 + 1, JSON.stringify(short));
+  assert.ok(short.stem.top >= 0 && short.stem.bottom <= short.window, "the stem is on screen");
+  assert.ok(short.last.top >= 0 && short.last.bottom <= short.window, "the last box is on screen");
+  assert.ok(short.focusedInQs);
+  assert.equal(short.mainScroll, 0);
+  await capture("drill-stem-short-window");
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 800),
+  );
+  await until("the window to grow back", async () => (await stemLayout()).window === 800);
+});
+
 test("a system design subconcept: outline, lessons marked read, and a drill's inputs", async () => {
   await openSubconcept("REST Resource Design", "System design");
   for (const name of ["Learn", "Drills", "Recall match", "Question set", "Review"]) {
