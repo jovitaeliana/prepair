@@ -1,5 +1,5 @@
 // Claude Code status: the short status text, the checklist rows, and what to do when it is not
-// ready. Used by the sidebar, Profile, setup and the recall match.
+// ready. Used by the sidebar, Settings, setup and the recall match.
 import type { ClaudeStatus } from "../../../shared/ipc";
 import { accountLabel } from "../claude";
 import { Icon } from "./Icon";
@@ -13,6 +13,8 @@ export function claudeStatusText(status: ClaudeStatus | null): string {
       return "Claude Code ready";
     case "missing":
       return "Claude Code not found";
+    case "folder_missing":
+      return "Claude Code profile folder missing";
     case "logged_out":
       return "Claude Code signed out";
     case "outdated":
@@ -40,8 +42,8 @@ export function ClaudeChecks({ status }: { status: ClaudeStatus | null }) {
       </div>
     );
   }
-  const path = status.state === "missing" ? null : status.path;
-  const version = status.state === "missing" || status.state === "error" ? null : status.version;
+  const path = "path" in status ? status.path : null;
+  const version = "version" in status ? status.version : null;
   return (
     <>
       <div className="kv">
@@ -83,6 +85,15 @@ export function ClaudeGuidance({ status }: { status: ClaudeStatus | null }) {
           </details>
         </div>
       );
+    case "folder_missing":
+      return (
+        <div className="guide">
+          <p>
+            The Claude Code profile folder {status.configDir} no longer exists. Choose another
+            folder or use the default.
+          </p>
+        </div>
+      );
     case "logged_out":
       return (
         <div className="guide">
@@ -90,7 +101,11 @@ export function ClaudeGuidance({ status }: { status: ClaudeStatus | null }) {
             Claude Code {status.version} at {status.path} is not signed in. Sign in with your Claude
             account, then check again:
           </p>
-          <pre className="cmd">claude auth login</pre>
+          <pre className="cmd">
+            {status.configDir
+              ? `CLAUDE_CONFIG_DIR="${status.configDir}" claude auth login`
+              : "claude auth login"}
+          </pre>
         </div>
       );
     case "outdated":

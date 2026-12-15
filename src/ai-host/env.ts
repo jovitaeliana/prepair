@@ -30,12 +30,20 @@ const PARENT_SESSION_VARS = [
  */
 const API_KEY_VARS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 
-/** Environment for every `claude` process the AI host starts. */
-export function claudeEnv(): Record<string, string | undefined> {
+/**
+ * Environment for every `claude` process the AI host starts. `configDir` is the player's chosen
+ * Claude Code folder, or null for Claude Code's default. A CLAUDE_CONFIG_DIR the app itself was
+ * started with never counts: the setting is the only source, and the app's own environment is
+ * never changed.
+ */
+export function claudeEnv(configDir: string | null): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = { ...process.env };
-  for (const name of [...PARENT_SESSION_VARS, ...API_KEY_VARS]) delete env[name];
+  for (const name of [...PARENT_SESSION_VARS, ...API_KEY_VARS, "CLAUDE_CONFIG_DIR"]) {
+    delete env[name];
+  }
   return {
     ...env,
+    ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}),
     // Context the user's install would otherwise add to every session.
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
     CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",

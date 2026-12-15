@@ -67,7 +67,6 @@ const PAGE_TITLES: Record<AssistantContext["page"], string> = {
   today: "Today",
   ladder: "Ladder",
   pair: "Pair",
-  profile: "Profile",
   result: "Recall match result",
   subconcept: "Subconcept",
 };

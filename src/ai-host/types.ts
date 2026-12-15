@@ -4,10 +4,16 @@ import type { JudgeRequest, JudgeVerdict } from "../drill-host/types";
 import type { Grade } from "./grade";
 
 /** Result of looking for the local Claude Code install. */
+/**
+ * What detection found. `configDir` is the Claude Code configuration folder the check used
+ * (CLAUDE_CONFIG_DIR), or null for Claude Code's own default. A ready status carries it so every
+ * session started from it runs on the same folder. "folder_missing": the chosen folder is gone.
+ */
 export type ClaudeStatus =
   | { state: "missing"; searched: string[] }
+  | { state: "folder_missing"; configDir: string }
   | { state: "outdated"; path: string; version: string; minVersion: string }
-  | { state: "logged_out"; path: string; version: string }
+  | { state: "logged_out"; path: string; version: string; configDir: string | null }
   | { state: "error"; path: string; message: string }
   | {
       state: "ready";
@@ -15,6 +21,9 @@ export type ClaudeStatus =
       version: string;
       authMethod: string;
       subscriptionType: string | null;
+      /** The signed-in Claude account's email, when Claude Code reports it. */
+      email: string | null;
+      configDir: string | null;
     };
 
 export type ReadyClaude = Extract<ClaudeStatus, { state: "ready" }>;
@@ -86,7 +95,7 @@ export type AssistantPhase = "learn" | "practice" | "testing";
  * its read-only tools (see NotesReader).
  */
 export interface AssistantContext {
-  page: "today" | "ladder" | "pair" | "profile" | "result" | "subconcept";
+  page: "today" | "ladder" | "pair" | "result" | "subconcept";
   /** The note that belongs to the page, relative to the notes bundle root. Subconcepts only. */
   note?: string;
   subconcept?: {
@@ -156,7 +165,8 @@ export interface AssistantSession {
 
 export interface AiHost {
   /** Finds `claude`, reads its version and login state. Never throws. */
-  detect(): Promise<ClaudeStatus>;
+  /** Looks for Claude Code and its sign-in in the given configuration folder (null: default). */
+  detect(configDir: string | null): Promise<ClaudeStatus>;
   /** Runs one recall match through the given install. */
   startMatch(claude: ReadyClaude, input: MatchInput): MatchSession;
   /** Starts an assistant conversation for one phase. Throws for the Testing phase. */

@@ -1,4 +1,4 @@
-// Claude Code detection, shared by the sidebar, Profile, setup and the recall match.
+// Claude Code detection, shared by the sidebar, Settings, setup and the recall match.
 import { useSyncExternalStore } from "react";
 import type { ClaudeStatus } from "../../shared/ipc";
 

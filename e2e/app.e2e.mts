@@ -28,6 +28,22 @@
 // - Cmd T inside a textarea types a "t" or is lost, or N and T act without the menu:
 //   "Cmd T and the new-tab menu ...".
 //
+// Ways Settings can fail, and the test that covers each ("Settings: ..." unless named):
+// - It does not open from the sidebar, or Esc or the close button leave it open.
+// - A name or character edited there does not reach this computer's identity.json or the sidebar.
+// - A LeetCode username is not kept on this computer, a failed or slow LeetCode loses it, the
+//   result line is wrong, or a malformed name is saved. LeetCode is a local stub
+//   (e2e/leetcode-stub.mts); the renderer never asks it, main does.
+// - The profile folder setting leaks into or out of the app's own environment: the app is
+//   started with a stray CLAUDE_CONFIG_DIR that must be ignored (setup still sees the signed-in
+//   default), and choosing a folder must not change the app's own process.env.
+// - Choosing a folder does not re-run detection, or a folder where Claude Code is signed out
+//   still reads ready; the sidebar does not mark the problem.
+// - A folder that does not exist is accepted; a chosen folder deleted later is recreated by
+//   Claude Code or still used from the cache.
+// - Use default does not go back to the signed-in default.
+// - Settings opens during a recall match: the match test.
+//
 // Runs under Node's test runner, not Bun: Playwright's Electron launch hangs under Bun.
 // Run with `bun run test:e2e:app`, which builds first.
 import assert from "node:assert/strict";
@@ -41,12 +57,13 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 import type { Answer, OutcomeAnswer, PrepairApi } from "../src/shared/ipc";
 import type { PlayedAnswers } from "./answers";
+import { type LeetcodeStub, startLeetcodeStub } from "./leetcode-stub.mts";
 
 declare global {
   interface Window {
@@ -65,6 +82,12 @@ const artifactDir = join(
 // A fresh profile, so first-run setup shows and the player's real app data is untouched.
 const userDataDir = mkdtempSync(join(tmpdir(), "prepair-e2e-"));
 const playerName = "Ada";
+// Claude Code profile folders: one the app inherits in its environment and must ignore, and one
+// the player chooses in Settings. Neither is signed in.
+const claudeParent = mkdtempSync(join(tmpdir(), "prepair-e2e-claude-"));
+const strayClaudeDir = join(claudeParent, "inherited");
+const chosenClaudeDir = join(claudeParent, "chosen");
+let leetcode: LeetcodeStub;
 
 // The notes folder, named as the real one is, and a folder outside it that must stay unreachable.
 const notesParent = mkdtempSync(join(tmpdir(), "prepair-e2e-notes-"));
@@ -136,7 +159,13 @@ async function launch(env: Record<string, string> = {}): Promise<Page> {
     // sRGB screenshots, so their colours compare directly with the mock's.
     args: [root, `--user-data-dir=${userDataDir}`, "--force-color-profile=srgb"],
     cwd: root,
-    env: { ...process.env, PREPAIR_NOTES_DIR: notesDir, ...env },
+    env: {
+      ...process.env,
+      PREPAIR_NOTES_DIR: notesDir,
+      PREPAIR_LEETCODE_URL: leetcode.url,
+      CLAUDE_CONFIG_DIR: strayClaudeDir,
+      ...env,
+    },
   });
   const window = await app.firstWindow();
   // The mocks were captured at 1280 by 800.
@@ -244,14 +273,19 @@ async function nav(name: string): Promise<void> {
 
 before(async () => {
   mkdirSync(artifactDir, { recursive: true });
+  mkdirSync(strayClaudeDir);
+  mkdirSync(chosenClaudeDir);
   seedNotes();
+  leetcode = await startLeetcodeStub();
   page = await launch();
 });
 
 after(async () => {
   await app?.close();
+  await leetcode?.close();
   rmSync(userDataDir, { recursive: true, force: true });
   rmSync(notesParent, { recursive: true, force: true });
+  rmSync(claudeParent, { recursive: true, force: true });
   console.log(`Artifacts: ${artifactDir}`);
 });
 
@@ -279,7 +313,9 @@ test("first-run setup", async () => {
   await heading("Today");
   const sidebar = page.getByRole("navigation", { name: "Main" });
   await sidebar.getByText(playerName, { exact: true }).waitFor();
-  await sidebar.getByText("Claude Code ready").waitFor();
+  // Claude Code is ready, so Settings carries no problem mark.
+  await sidebar.getByRole("button", { name: "Settings", exact: true }).waitFor();
+  assert.equal(await sidebar.getByTestId("settings-problem").count(), 0);
 });
 
 test("every sidebar screen, and no reload in the app menu", async () => {
@@ -291,9 +327,6 @@ test("every sidebar screen, and no reload in the app menu", async () => {
   await page.getByRole("button", { name: "DSA", exact: true }).click();
   await nav("Pair");
   await capture("pair");
-  await nav("Profile");
-  assert.equal(await page.getByLabel("Display name").inputValue(), playerName);
-  await capture("profile");
   // Exactly one sidebar entry is current at a time.
   assert.equal(await page.locator('nav [aria-current="page"]').count(), 1);
 
@@ -316,6 +349,165 @@ test("every sidebar screen, and no reload in the app menu", async () => {
     // Cmd+T belongs to the sidebar's new-tab menu.
     assert.doesNotMatch(item.accelerator, /^(CmdOrCtrl|CommandOrControl|Cmd|Command)\+T$/i);
   }
+});
+
+const settings = () => page.getByRole("dialog", { name: "Settings" });
+const settingsEntry = () =>
+  page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: /^Settings/ });
+
+/** Opens Settings from the sidebar on a section. */
+async function openSettingsOn(section: "Profile" | "LeetCode" | "Claude Code"): Promise<void> {
+  if (!(await settings().count())) await settingsEntry().click();
+  await settings()
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: section })
+    .click();
+  await settings().getByRole("heading", { name: section }).waitFor();
+}
+
+function readJson(file: string): unknown {
+  return JSON.parse(readFileSync(join(userDataDir, file), "utf8"));
+}
+
+/** Waits for the Claude Code section's status to read `text`. */
+async function claudeState(text: string): Promise<void> {
+  const shown = settings().getByTestId("claude-state");
+  await until(
+    `Claude Code to read "${text}"`,
+    async () => (await shown.textContent()) === text,
+    30_000,
+  );
+}
+
+/** Makes the next native folder picker in main return `dir`. */
+async function pickFolder(dir: string): Promise<void> {
+  await app.evaluate(({ dialog }, picked) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [picked] })) as never;
+  }, dir);
+}
+
+test("Settings: opens from the sidebar and closes with Esc or its button", async () => {
+  await settingsEntry().click();
+  await settings().getByRole("heading", { name: "Profile" }).waitFor();
+  assert.equal(await settings().getByLabel("Display name").inputValue(), playerName);
+  await capture("settings-profile");
+  await page.keyboard.press("Escape");
+  await settings().waitFor({ state: "detached" });
+  await settingsEntry().click();
+  await settings().getByRole("button", { name: "Close settings" }).click();
+  await settings().waitFor({ state: "detached" });
+});
+
+test("Settings: name and character are edited there, for this computer", async () => {
+  await openSettingsOn("Profile");
+  const sidebarNav = page.getByRole("navigation", { name: "Main" });
+  await settings().getByLabel("Display name").fill("Ada Lovelace");
+  await settings().getByRole("radio", { name: "Turtle" }).check();
+  await settings().getByRole("button", { name: "Save profile" }).click();
+  await sidebarNav.getByText("Ada Lovelace", { exact: true }).waitFor();
+  await settings().getByText("Saved", { exact: true }).waitFor();
+  assert.deepEqual(readJson("identity.json"), { name: "Ada Lovelace", character: "turtle" });
+  // Back as the rest of the suite expects.
+  await settings().getByLabel("Display name").fill(playerName);
+  await settings().getByRole("radio", { name: "Crab" }).check();
+  await settings().getByRole("button", { name: "Save profile" }).click();
+  await sidebarNav.getByText(playerName, { exact: true }).waitFor();
+  assert.deepEqual(readJson("identity.json"), { name: playerName, character: "crab" });
+});
+
+test("Settings: a LeetCode username is kept on this computer and checked by main", async () => {
+  await openSettingsOn("LeetCode");
+  const field = settings().getByLabel("LeetCode username");
+  const save = settings().getByRole("button", { name: "Save", exact: true });
+  const line = settings().getByTestId("leetcode-line");
+  const says = (text: string, timeout = 5000) =>
+    until(
+      `the LeetCode line to say "${text}"`,
+      async () => (await line.textContent()) === text,
+      timeout,
+    );
+
+  await field.fill("ada_l");
+  await save.click();
+  await says("Found ada_l: 70 solved, 40 easy, 25 medium, 5 hard.");
+  await capture("settings-leetcode");
+  assert.deepEqual(readJson("leetcode.json"), { username: "ada_l" });
+
+  await field.fill("nobody_here");
+  await save.click();
+  await says("LeetCode has no user nobody_here.");
+  assert.deepEqual(readJson("leetcode.json"), { username: "nobody_here" });
+
+  // LeetCode never answers: the line says so after the app gives up, and the name is kept.
+  await field.fill("slow_one");
+  await save.click();
+  await says("Could not reach LeetCode. The name is saved.", 20_000);
+  assert.deepEqual(readJson("leetcode.json"), { username: "slow_one" });
+
+  // A malformed name is refused and nothing is asked or saved.
+  const asked = leetcode.asked.length;
+  await field.fill("two words");
+  await save.click();
+  await says("Letters, digits, _, - and . only, up to 40.");
+  assert.equal(leetcode.asked.length, asked);
+  assert.deepEqual(readJson("leetcode.json"), { username: "slow_one" });
+
+  // Saved for good: it is there again on reopening.
+  await field.fill("ada_l");
+  await save.click();
+  await says("Found ada_l: 70 solved, 40 easy, 25 medium, 5 hard.");
+  await page.keyboard.press("Escape");
+  await openSettingsOn("LeetCode");
+  assert.equal(await field.inputValue(), "ada_l");
+  assert.deepEqual(leetcode.asked, ["ada_l", "nobody_here", "slow_one", "ada_l"]);
+});
+
+test("Settings: the Claude Code profile folder is chosen, refused when missing, and reset", async () => {
+  await openSettingsOn("Claude Code");
+  // The inherited CLAUDE_CONFIG_DIR is ignored: the default folder is in use, and signed in.
+  await claudeState("Claude Code ready");
+  const folder = settings().getByTestId("claude-folder");
+  const folderShows = (dir: string) =>
+    until(`the folder row to show ${dir}`, async () => (await folder.textContent()) === dir);
+  await folderShows(join(homedir(), ".claude"));
+  assert.notEqual(await settings().getByTestId("claude-account").textContent(), "Not signed in");
+  await capture("settings-claude-code");
+
+  // A folder where Claude Code is signed out: detection runs at once and says so.
+  await pickFolder(chosenClaudeDir);
+  await settings().getByRole("button", { name: "Choose" }).click();
+  await claudeState("Claude Code signed out");
+  await folderShows(chosenClaudeDir);
+  assert.equal(await settings().getByTestId("claude-account").textContent(), "Not signed in");
+  // Signing in must happen in that folder, so the command names it.
+  await settings().getByText(`CLAUDE_CONFIG_DIR="${chosenClaudeDir}" claude auth login`).waitFor();
+  await page.getByRole("navigation", { name: "Main" }).getByTestId("settings-problem").waitFor();
+  assert.deepEqual(readJson("claude-folder.json"), { configDir: chosenClaudeDir });
+  // The setting goes to the Claude Code processes only, never into the app's own environment.
+  assert.equal(await app.evaluate(() => process.env.CLAUDE_CONFIG_DIR), strayClaudeDir);
+  await capture("settings-claude-code-signed-out");
+
+  // A folder that does not exist is refused, and the setting stays.
+  await pickFolder(join(claudeParent, "not-there"));
+  await settings().getByRole("button", { name: "Choose" }).click();
+  await settings().getByRole("alert").filter({ hasText: "That folder does not exist." }).waitFor();
+  assert.deepEqual(readJson("claude-folder.json"), { configDir: chosenClaudeDir });
+
+  // The chosen folder disappears: detection says so and Claude Code does not make it again.
+  rmSync(chosenClaudeDir, { recursive: true, force: true });
+  await settings().getByRole("button", { name: "Recheck" }).click();
+  await claudeState("Claude Code profile folder missing");
+  assert.equal(existsSync(chosenClaudeDir), false);
+  await settings().getByText(`${chosenClaudeDir} no longer exists`).waitFor();
+
+  // Use default: back to the signed-in default at once.
+  await settings().getByRole("button", { name: "Use default" }).click();
+  await claudeState("Claude Code ready");
+  await folderShows(join(homedir(), ".claude"));
+  assert.deepEqual(readJson("claude-folder.json"), { configDir: null });
+  assert.equal(await page.getByTestId("settings-problem").count(), 0);
+  await page.keyboard.press("Escape");
+  await settings().waitFor({ state: "detached" });
 });
 
 test("subconcepts of earlier tiers and other subconcepts of the current tier open", async () => {
@@ -1482,7 +1674,7 @@ test("one real recall match in the content pane, closed book, to a graded result
 
   // Closed book: the match replaces the page, and navigation, history and the assistant lock.
   assert.equal(await page.locator(".subc").count(), 0);
-  for (const name of ["Today", "Ladder", "Pair", "Profile"]) {
+  for (const name of ["Today", "Ladder", "Pair", "Settings"]) {
     assert.equal(await mainNav.getByRole("button", { name }).isDisabled(), true, name);
   }
   assert.equal(await page.getByRole("button", { name: "Previous page" }).count(), 0);

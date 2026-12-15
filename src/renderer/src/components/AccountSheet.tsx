@@ -1,7 +1,7 @@
 // The account sheet, opened from the player's own standing or "Add partner" in the left sidebar.
 // Signed out it offers sign-in and says what it is for; the app is fully usable without it.
 // Signed in it holds the account (sync of attempts and notes, notes to check, sign out) and, until
-// paired, the invite and join tabs. Name and character are edited on Profile, signed in or not.
+// paired, the invite and join tabs. Name and character are edited in Settings, signed in or not.
 
 import { type ReactNode, useEffect, useState } from "react";
 import { assistantPhase } from "../../../ai-host/phase";
@@ -25,7 +25,7 @@ import {
 } from "../data";
 import { dayMonth } from "../format";
 import type { Route } from "../routes";
-import { useAppShell } from "../shell";
+import { openSettings } from "../settings";
 import { openNoteOnPage, pageKey } from "../sidebar";
 
 const GOOGLE = (
@@ -162,7 +162,6 @@ function AccountPane({ route }: { route: Route }) {
   const notes = useNotesSyncStatus();
   const { account, pair } = useAccountState();
   const { me } = useShell();
-  const { go } = useAppShell();
   const context = useAssistantContext(route);
   const [leaving, setLeaving] = useState(false);
   const conflicts = notes && "conflicts" in notes ? notes.conflicts : [];
@@ -187,7 +186,7 @@ function AccountPane({ route }: { route: Route }) {
               className="btn xs"
               onClick={() => {
                 closeAccountSheet();
-                go({ screen: "profile" });
+                openSettings("profile");
               }}
             >
               Edit

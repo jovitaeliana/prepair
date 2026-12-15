@@ -2,6 +2,7 @@
 // and calls `ensure` once per sign-in, so every other function can rely on `requirePlayer`.
 import { v } from "convex/values";
 import { initialLadder, storeGames, storeRanks } from "../src/shared/ladder";
+import { LEETCODE_USERNAME } from "../src/shared/leetcode";
 import { mutation, query } from "./_generated/server";
 import { character, fail, getPlayer, requirePlayer, syncHeadOf, weekClocksOf } from "./model";
 
@@ -91,6 +92,7 @@ export const watchHead = query({
       notesTs: v.commitTs(),
       name: v.string(),
       character,
+      leetcode: v.union(v.string(), v.null()),
     }),
     v.null(),
   ),
@@ -104,6 +106,25 @@ export const watchHead = query({
       notesTs: head.notesTs,
       name: player.name,
       character: player.character,
+      leetcode: player.leetcode ?? null,
     };
+  },
+});
+
+/**
+ * Sets the LeetCode username the account's computers show, or clears it with null. Whether the
+ * user exists on LeetCode is checked by the app, not here.
+ */
+export const setLeetcode = mutation({
+  args: { username: v.union(v.string(), v.null()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const player = await requirePlayer(ctx);
+    const username = args.username?.trim() || undefined;
+    if (username !== undefined && !LEETCODE_USERNAME.test(username)) {
+      fail("bad-input", "A LeetCode username is letters, digits, _, - and ., up to 40");
+    }
+    await ctx.db.patch("players", player._id, { leetcode: username });
+    return null;
   },
 });

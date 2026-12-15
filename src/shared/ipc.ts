@@ -176,6 +176,28 @@ export interface LadderSnapshot {
     code: string;
   } | null;
   sync: SyncStatus;
+  /**
+   * The player's LeetCode username: the account's when signed in (players.leetcode, live through
+   * players.watchHead), else this computer's own (userData/leetcode.json). Null when none is set.
+   */
+  leetcode: string | null;
+}
+
+/**
+ * What LeetCode said about a saved username, asked by main (src/main/leetcode.ts), never the
+ * renderer. "unreachable": no answer in time, or one that could not be read.
+ */
+export type LeetcodeCheck =
+  | { state: "found"; solved: { all: number; easy: number; medium: number; hard: number } }
+  | { state: "not-found" }
+  | { state: "unreachable" };
+
+/** The Claude Code configuration folder prepair runs Claude Code with, on this computer. */
+export interface ClaudeFolder {
+  /** The chosen folder (passed as CLAUDE_CONFIG_DIR), or null for Claude Code's default. */
+  configDir: string | null;
+  /** Claude Code's default folder, shown when none is chosen. */
+  defaultDir: string;
 }
 
 /** Ladder, account and pair state without sync status (pushed separately on ladderChanged). */
@@ -429,7 +451,6 @@ export interface PrepairInvoke {
   getSessionStatus(): Promise<SessionStatus>;
   /** Requests graceful handoff to make this computer the active session ("use this computer"). */
   takeOverSession(): Promise<void>;
-
   // Ranked play (src/main/games.ts). Starting, answering, finishing and submitting are writes:
   // they fail on an inactive computer, like drills. While a game runs, drills, recall matches,
   // the assistant and due work are refused. Times are epoch milliseconds by main's clock.
@@ -470,6 +491,21 @@ export interface PrepairInvoke {
   submitDue(dueId: string, answer: Answer): Promise<DueResult>;
   /** The weekly drops in RankedStatus have been shown: they leave `drops`. */
   markDropsSeen(): Promise<void>;
+  /**
+   * Saves the LeetCode username where name and character are kept ("" clears it), then asks
+   * LeetCode whether the user exists. The username is saved whatever LeetCode answers. Fails like
+   * updateAccount (inactive, offline) and with "bad-input" for a malformed name.
+   */
+  setLeetcode(username: string): Promise<LeetcodeCheck | null>;
+  /** The Claude Code folder setting of this computer. */
+  getClaudeFolder(): Promise<ClaudeFolder>;
+  /**
+   * Opens the native folder picker and uses the chosen folder for the next Claude Code session.
+   * Returns the setting, unchanged when cancelled. Fails with "not-found" for a missing folder.
+   */
+  chooseClaudeFolder(): Promise<ClaudeFolder>;
+  /** Goes back to Claude Code's default folder. */
+  resetClaudeFolder(): Promise<ClaudeFolder>;
 }
 
 export interface PrepairEvents {

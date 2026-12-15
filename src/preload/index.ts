@@ -64,6 +64,11 @@ const api = {
   runDueCode: (dueId, program, entry) => invoke("runDueCode", dueId, program, entry),
   submitDue: (dueId, answer) => invoke("submitDue", dueId, answer),
   markDropsSeen: () => invoke("markDropsSeen"),
+  // Settings (src/main/sync.ts and src/main/ai.ts).
+  setLeetcode: (username) => invoke("setLeetcode", username),
+  getClaudeFolder: () => invoke("getClaudeFolder"),
+  chooseClaudeFolder: () => invoke("chooseClaudeFolder"),
+  resetClaudeFolder: () => invoke("resetClaudeFolder"),
   saveNoteNow(path, content) {
     ipcRenderer.sendSync(SAVE_NOTE_NOW, path, content);
   },

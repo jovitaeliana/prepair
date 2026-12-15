@@ -26,6 +26,8 @@ export default defineSchema({
     tokenIdentifier: v.string(),
     name: v.string(),
     character,
+    /** The player's LeetCode username, absent until set (players.setLeetcode). */
+    leetcode: v.optional(v.string()),
   }).index("by_token", ["tokenIdentifier"]),
 
   /** Partner-visible standing. Patched only when ranks, mastery count or recent RR changes. */

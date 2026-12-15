@@ -112,7 +112,7 @@ describe("recall match through the local claude", () => {
   let extractor: PlayedMatch;
 
   beforeAll(async () => {
-    const status = await host.detect();
+    const status = await host.detect(null);
     if (status.state !== "ready") throw new Error(`claude is not ready: ${JSON.stringify(status)}`);
     claude = status;
     [competent, extractor] = await Promise.all([

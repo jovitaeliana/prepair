@@ -145,9 +145,6 @@ nav.side {
   width: 34px;
   height: 34px;
 }
-.side.rail .status {
-  padding: var(--s8) 0 0;
-}
 .nav-item {
   display: flex;
   align-items: center;
@@ -225,22 +222,11 @@ nav.side {
   color: var(--muted);
   font-size: var(--t13);
 }
-.status {
-  display: flex;
-  align-items: center;
-  gap: var(--s8);
-  color: var(--muted);
-  font-size: var(--t13);
-  padding: var(--s8) var(--s8) 0;
-}
 .dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--muted);
-}
-.dot.ready {
-  background: var(--good);
 }
 .dot.problem {
   background: var(--warn);
@@ -3094,4 +3080,170 @@ p.err {
 /* Under the cover, an open account sheet keeps its place but not its own dimming. */
 [inert] .sheetbg {
   background: transparent;
+}
+
+/* Settings (components/Settings.tsx): sections on the left, the chosen one's rows on the right,
+   each a name, an optional description and its control. The sidebar's entry sits under the
+   standings. */
+.settings-entry {
+  margin-top: var(--s4);
+}
+.settings-entry .dot {
+  margin-left: auto;
+  flex: none;
+}
+.side.rail .settings-entry .dot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+.settings {
+  width: min(880px, calc(100vw - 80px));
+  height: min(600px, calc(100vh - 80px));
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r12);
+  box-shadow: 0 16px 40px rgba(10, 37, 64, 0.18);
+  overflow: hidden;
+}
+.settings:focus {
+  outline: none;
+}
+.settings > nav {
+  display: grid;
+  align-content: start;
+  gap: var(--s2);
+  padding: var(--s14) var(--s10);
+  background: var(--ground);
+  border-right: 1px solid var(--line);
+}
+.settings > nav .nav-item {
+  height: 36px;
+  font-size: var(--t14);
+}
+.settings .pane {
+  overflow: auto;
+  padding: 0 var(--s24) var(--s20);
+}
+.settings .pane > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--s14) 0 var(--s10);
+  background: var(--panel);
+}
+.settings .pane > header h2 {
+  font-size: var(--t17);
+}
+.srow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s16);
+  align-items: center;
+  min-height: 56px;
+  padding: var(--s10) 0;
+  border-top: 1px solid var(--line);
+}
+.srow .what {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+}
+.srow .what b,
+.srow .what label {
+  font-weight: 500;
+}
+.srow .what span {
+  font-size: var(--t13);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.srow .ctl {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s8);
+  min-width: 0;
+  max-width: 460px;
+}
+.srow .ctl input:not([type="radio"]) {
+  width: 220px;
+  height: var(--h-btn-sm);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r8);
+  padding: 0 var(--s10);
+  background: var(--panel);
+}
+.srow .ctl input:focus {
+  outline: none;
+  border-color: var(--primary-hi);
+}
+.srow .val {
+  font-size: var(--t13);
+  color: var(--muted);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.chars {
+  display: flex;
+  gap: var(--s8);
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.chars label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--s6);
+  padding: var(--s2) var(--s10) var(--s2) var(--s4);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r8);
+  cursor: pointer;
+}
+.chars label:has(input:checked) {
+  border-color: var(--primary);
+  background: var(--panel-2);
+}
+.chars label:has(input:focus-visible) {
+  outline: 2px solid var(--primary-hi);
+  outline-offset: 2px;
+}
+.chars input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.chars img {
+  width: 28px;
+  height: 28px;
+}
+.sact {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s12);
+  padding: 0 0 var(--s12);
+}
+.sline {
+  margin: 0 0 var(--s10);
+  font-size: var(--t13);
+  text-align: right;
+}
+.sline.ok {
+  color: var(--good);
+}
+.sline.warn {
+  color: var(--warn);
+}
+.sguide {
+  padding: var(--s12) 0;
+  border-top: 1px solid var(--line);
 }

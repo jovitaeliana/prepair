@@ -1,6 +1,6 @@
 // First-run setup, full window: Claude Code check, name and character, where pairing lives,
 // placement.
-// Also reachable from Profile. Finishing saves the name and character (the account's when signed
+// Also reachable from Settings. Finishing saves the name and character (the account's when signed
 // in, this computer's otherwise, so a later first sign-in starts from them) and marks setup done.
 import { useState } from "react";
 import type { CharacterId } from "../../../shared/view-models";

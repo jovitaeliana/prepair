@@ -12,7 +12,8 @@ const { questions, solution } = JSON.parse(await Bun.stdin.text()) as {
   questions: string[];
   solution: string;
 };
-const claude = await detectClaude();
+// null: Claude Code's default configuration folder.
+const claude = await detectClaude(null);
 if (claude.state !== "ready") throw new Error(`Claude Code is not ready (${claude.state})`);
 const session = query({
   prompt: `You are a candidate in a coding interview. You wrote this solution:
@@ -33,7 +34,7 @@ Answer every question about this exact code, in plain prose, in at most 250 word
     permissionMode: "dontAsk",
     persistSession: false,
     cwd: sessionCwd(),
-    env: claudeEnv(),
+    env: claudeEnv(null),
   },
 });
 for await (const message of session) {

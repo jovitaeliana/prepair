@@ -55,12 +55,12 @@ interface RunOutput {
 }
 
 /** Runs the binary and returns its output even when it exits non-zero. */
-function run(path: string, args: string[]): Promise<RunOutput> {
+function run(path: string, args: string[], configDir: string | null): Promise<RunOutput> {
   return new Promise((resolve) => {
     execFile(
       path,
       args,
-      { env: claudeEnv(), timeout: 20_000, encoding: "utf8" },
+      { env: claudeEnv(configDir), timeout: 20_000, encoding: "utf8" },
       (error, stdout, stderr) => resolve({ stdout, stderr, failed: error !== null }),
     );
   });
@@ -81,9 +81,25 @@ const AuthStatusSchema = z.object({
   loggedIn: z.boolean(),
   authMethod: z.string().optional(),
   subscriptionType: z.string().nullish(),
+  email: z.string().nullish(),
 });
 
-export async function detectClaude(): Promise<ClaudeStatus> {
+/** True for an existing directory. */
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Finds `claude` and checks its version and sign-in, in `configDir` (CLAUDE_CONFIG_DIR) or, when
+ * null, Claude Code's default folder. A chosen folder that no longer exists is reported, not
+ * passed on: Claude Code would make a new, signed-out one in its place.
+ */
+export async function detectClaude(configDir: string | null): Promise<ClaudeStatus> {
+  if (configDir && !(await isDirectory(configDir))) return { state: "folder_missing", configDir };
   const searched = candidatePaths();
   let path: string | undefined;
   for (const candidate of searched) {
@@ -96,8 +112,8 @@ export async function detectClaude(): Promise<ClaudeStatus> {
 
   // Run version and auth checks together so detection finishes in one round trip.
   const [versionOut, authOut] = await Promise.all([
-    run(path, ["--version"]),
-    run(path, ["auth", "status", "--json"]),
+    run(path, ["--version"], configDir),
+    run(path, ["auth", "status", "--json"], configDir),
   ]);
   const version = /^(\d+\.\d+\.\d+)/.exec(versionOut.stdout.trim())?.[1];
   if (!version) {
@@ -122,12 +138,14 @@ export async function detectClaude(): Promise<ClaudeStatus> {
       message: `Could not read the login state: ${(authOut.stderr || authOut.stdout).trim()}`,
     };
   }
-  if (!auth.loggedIn) return { state: "logged_out", path, version };
+  if (!auth.loggedIn) return { state: "logged_out", path, version, configDir };
   return {
     state: "ready",
     path,
     version,
     authMethod: auth.authMethod ?? "unknown",
     subscriptionType: auth.subscriptionType ?? null,
+    email: auth.email ?? null,
+    configDir,
   };
 }
