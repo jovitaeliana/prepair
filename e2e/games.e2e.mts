@@ -1580,26 +1580,26 @@ test("one account, two computers", async () => {
     "a placement probe started on one computer resumed and finished on the other; the server holds its start and end once and the same rank as both computers",
   );
 
-  // Gus declines system design placement on the active computer: the server keeps the choice,
-  // and the other computer stops offering it, also after a restart.
-  assert.equal((await ranked(M1)).tracks["system-design"].placement?.tier, "gold");
-  await pageOf(M2).evaluate(() => window.prepair.declinePlacement("system-design"));
-  assert.equal((await ranked(M2)).tracks["system-design"].placement, null);
-  assert.equal((await ranked(M2)).tracks.dsa.placement?.tier, "silver", "only that track");
+  // Gus declines the next DSA probe on the active computer: the server keeps the choice, and the
+  // other computer stops offering it, also after a restart. He keeps Silver 1.
+  assert.equal((await ranked(M1)).tracks.dsa.placement?.tier, "silver");
+  await pageOf(M2).evaluate(() => window.prepair.declinePlacement("dsa"));
+  assert.equal((await ranked(M2)).tracks.dsa.placement, null);
   await untilCondition(
-    async () => (await ranked(M1)).tracks["system-design"].placement === null,
+    async () => (await ranked(M1)).tracks.dsa.placement === null,
     "M1 to see the decline",
   );
   await quit(M1);
   await start(M1);
-  assert.equal((await ranked(M1)).tracks["system-design"].placement, null);
+  assert.equal((await ranked(M1)).tracks.dsa.placement, null);
+  assert.equal(rankText(await ladderOf(M1)), "silver 1 0");
   const choices = table("attempts").filter(
     (a) => a.player === gus._id && (a.attempt as Attempt).kind === "placement-choice",
   );
   assert.equal(choices.length, 1);
   passed(
     "decline follows the account",
-    "a decline on one computer reached the server once and the other computer, which offered no system design placement after a restart",
+    "a decline on one computer reached the server once and the other computer, which offered no placement after a restart and kept Silver 1",
   );
 
   // Replaying the log under the rules gives the same state and standing.
