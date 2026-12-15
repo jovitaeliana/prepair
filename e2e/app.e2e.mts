@@ -1301,6 +1301,15 @@ test("back restores the ladder track and scroll; the sidebar folds to a rail", a
   const main = page.locator("main");
   await nav("Ladder");
   await page.getByRole("button", { name: "System design" }).click();
+  await nav("Pair");
+  await page.getByRole("button", { name: "Previous page" }).click();
+  await heading("Ladder");
+  assert.equal(
+    await page.getByRole("button", { name: "System design" }).getAttribute("aria-pressed"),
+    "true",
+  );
+  // The DSA ladder, the taller of the two, keeps its scroll position too.
+  await page.getByRole("button", { name: "DSA", exact: true }).click();
   const target = await main.evaluate((el) => {
     el.scrollTop = Math.min(120, el.scrollHeight - el.clientHeight);
     return el.scrollTop;
@@ -1310,11 +1319,10 @@ test("back restores the ladder track and scroll; the sidebar folds to a rail", a
   await page.getByRole("button", { name: "Previous page" }).click();
   await heading("Ladder");
   assert.equal(
-    await page.getByRole("button", { name: "System design" }).getAttribute("aria-pressed"),
+    await page.getByRole("button", { name: "DSA", exact: true }).getAttribute("aria-pressed"),
     "true",
   );
   assert.equal(await main.evaluate((el) => el.scrollTop), target);
-  await page.getByRole("button", { name: "DSA", exact: true }).click();
 
   // The sidebar folds to an icon rail, which still navigates, and unfolds again.
   await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
