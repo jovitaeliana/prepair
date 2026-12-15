@@ -15,8 +15,17 @@
 // - Placement is offered to a player who has played, or not to a new one; a passed probe does not
 //   place above its tier or a failed one does not end placement; placement after play changes a
 //   rank: "placement".
-// - An old log (items and recall matches from before games) folds to another rank, or is offered
-//   placement: "an old log folds as before".
+// - An old log (items and recall matches from before games) folds to another rank: "an old log
+//   folds as before".
+// - Placement for players who already played (0.2.1): a player with earlier attempts is not
+//   offered placement; playing it does not replace the tier, subtier and RR, keeps the RR earned
+//   before, pays again for items already solved, or resets the rank twice (a second start, a
+//   double click, the same end on two computers); the offer keeps the weekly drop from running;
+//   a promotion or defence game starts while placement is on offer, or a placement while a
+//   promotion game is open: "placement after play".
+// - A decline is not kept for good: placement is offered again after a restart, or on the
+//   account's other computer; a decline while a game is open changes its result; the server and
+//   the app fold the choice differently: "one account, two computers".
 // - A game view names its subconcept, pattern or item, or carries a ref, hidden test or answer:
 //   "placement" and "promotion pass".
 // - The promotion game opens below 100 RR in subtier 3, a pass does not promote, exactly 80 percent

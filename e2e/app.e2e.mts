@@ -44,6 +44,29 @@
 // - Use default does not go back to the signed-in default.
 // - Settings opens during a recall match: the match test.
 //
+// Ways the drill layout can fail, and the test that covers each ("the stem stays in view ..."):
+// - The stem (the instruction and its program, table or scenario) scrolls away with the
+//   questions, in a normal or a short window; a stem taller than half the pane pushes the
+//   questions off screen; a short window leaves no room to answer.
+// - Keyboard focus moving to a question, or the jump to the first part not right after submit,
+//   scrolls the page instead of the questions area.
+// - Read first does not collapse, starts open once everything in it is read (or collapsed before),
+//   or forgets the player's toggle.
+// - The game and due screens, which show items the same way, lose their layout: e2e/games.e2e.mts
+//   screenshots each of them.
+//
+// Ways What's new can fail, and the test that covers each ("what's new ..."):
+// - It shows on a fresh install, or never after an update from an older profile (one from 0.2.0
+//   stored no last seen version), or misses versions skipped between launches.
+// - It shows again once closed, or does not close with Done or Esc.
+// - Back and Next do not walk the steps in order, oldest version first.
+// - An action leads nowhere: it shows when there is nothing to do, or does not close the
+//   walkthrough and go there.
+// - It opens over setup, a recall match, a ranked game, due work or the active-computer cover
+//   instead of waiting: setup here, the match in the recall match test, a game in
+//   e2e/games.e2e.mts and the cover in e2e/account.e2e.mts.
+// - It cannot be opened again from Settings.
+//
 // Runs under Node's test runner, not Bun: Playwright's Electron launch hangs under Bun.
 // Run with `bun run test:e2e:app`, which builds first.
 import assert from "node:assert/strict";

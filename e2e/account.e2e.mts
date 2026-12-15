@@ -41,6 +41,10 @@
 //   a username saved signed out does not start a brand-new account; a username saved on one
 //   computer does not reach the account's other computer, or a rename there stays local:
 //   "signed out: ...", "sign-in: ..." and "the active computer: ...". LeetCode is a local stub.
+// - What's new opens over the active-computer cover instead of waiting until this computer is in
+//   use: "the active computer: ...".
+// - Skipping placement in setup is not recorded with the account, so the account's other
+//   computer offers it again: "the active computer: ...".
 //
 // Runs under Node's test runner. Run with `bun run test:e2e:account`, which builds first.
 import assert from "node:assert/strict";
