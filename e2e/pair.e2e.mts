@@ -38,6 +38,15 @@
 //   diverges from live folding: "batched recompute matches the live fold".
 // - A wrong or zero-RR attempt re-runs the partner's view, or a player's own attempt re-runs
 //   their own view: "pairs.view skips self and no-op attempts".
+// - Two machines signed in to the same account fail to pull each other's attempts live without a
+//   restart, or a drill solved on one machine never shows as done on the other:
+//   "two machines on one account sync attempts and drill completion live".
+// - Two machines on the same account play offline and reconnect in either order, ending with
+//   different server-ordered logs, missing or duplicate attempts, or different ranks; or a crash
+//   between server commit and local bookkeeping loses an unsent attempt or duplicates a committed
+//   one: "two machines offline on one account converge in either reconnect order".
+// - Signing out mid-sync and signing in as another account leaks queued attempts, cursor state or
+//   completions into the wrong account: "signing out mid-sync and switching accounts leaks nothing".
 //
 // Runs under Node's test runner, like app.e2e.mts. Run with `bun run test:e2e:pair`, which
 // builds first. Needs the network once, to download the backend binary into the Convex CLI's cache.
@@ -123,7 +132,19 @@ function baseEnv(): NodeJS.ProcessEnv {
 /** The test's WorkOS client. Only its shape matters to the emulator. */
 const CLIENT_ID = "client_01PREPAIRTEST000000000000000";
 /** Everyone the test signs in. The emulator signs in only users it knows. */
-const PEOPLE = ["ada", "bo", "cy", "carol", "dan", "eve", "fay", "gus", "hal"] as const;
+const PEOPLE = [
+  "ada",
+  "bo",
+  "cy",
+  "carol",
+  "dan",
+  "eve",
+  "fay",
+  "gus",
+  "hal",
+  "ivy",
+  "jay",
+] as const;
 type Person = (typeof PEOPLE)[number];
 const email = (person: Person) => `${person}@prepair.test`;
 
@@ -352,33 +373,54 @@ function table(name: string): Record<string, unknown>[] {
 }
 
 // ---------------------------------------------------------------------------------------------
-// A cuttable connection for player A
+// Cuttable TCP proxies for simulating offline devices
 
-const proxyPort = await freePort();
-let proxy: Server | null = null;
-const proxied = new Set<Socket>();
+interface TcpProxy {
+  port: number;
+  url: () => string;
+  up: () => Promise<void>;
+  down: () => Promise<void>;
+}
 
-function proxyUp(): Promise<void> {
-  const target = Number(new URL(backendUrl).port);
-  proxy = createServer((client) => {
-    const upstream = tcpConnect(target, "127.0.0.1");
-    for (const socket of [client, upstream]) {
-      proxied.add(socket);
-      socket.on("close", () => proxied.delete(socket));
-      socket.on("error", () => {
-        client.destroy();
-        upstream.destroy();
+const proxies = new Set<TcpProxy>();
+
+async function createProxy(): Promise<TcpProxy> {
+  const port = await freePort();
+  let server: Server | null = null;
+  const sockets = new Set<Socket>();
+  const p: TcpProxy = {
+    port,
+    url: () => `http://127.0.0.1:${port}`,
+    up() {
+      const target = Number(new URL(backendUrl).port);
+      server = createServer((client) => {
+        const upstream = tcpConnect(target, "127.0.0.1");
+        for (const socket of [client, upstream]) {
+          sockets.add(socket);
+          socket.on("close", () => sockets.delete(socket));
+          socket.on("error", () => {
+            client.destroy();
+            upstream.destroy();
+          });
+        }
+        client.pipe(upstream).pipe(client);
       });
-    }
-    client.pipe(upstream).pipe(client);
-  });
-  return new Promise((resolve) => proxy?.listen(proxyPort, "127.0.0.1", resolve));
+      return new Promise((resolve) => server?.listen(port, "127.0.0.1", resolve));
+    },
+    down() {
+      for (const socket of sockets) socket.destroy();
+      const s = server;
+      server = null;
+      return new Promise((resolve) => (s ? s.close(() => resolve()) : resolve()));
+    },
+  };
+  proxies.add(p);
+  return p;
 }
 
-function proxyDown(): Promise<void> {
-  for (const socket of proxied) socket.destroy();
-  return new Promise((resolve) => (proxy ? proxy.close(() => resolve()) : resolve()));
-}
+const proxyA = await createProxy();
+const proxyUp = () => proxyA.up();
+const proxyDown = () => proxyA.down();
 
 // ---------------------------------------------------------------------------------------------
 // The players with windows
@@ -399,7 +441,7 @@ const A: Player = {
   person: "ada",
   character: "crab",
   userData: join(work, "a"),
-  url: () => `http://127.0.0.1:${proxyPort}`,
+  url: () => proxyA.url(),
 };
 const B: Player = {
   name: "Bo",
@@ -613,7 +655,7 @@ before(async () => {
 
 after(async () => {
   await Promise.all([...launched].map((app) => app.close().catch(() => undefined)));
-  await proxyDown();
+  await Promise.all([...proxies].map((p) => p.down().catch(() => undefined)));
   backend?.kill();
   await emulator?.close();
   writeFileSync(
@@ -848,10 +890,15 @@ test("an offline attempt arrives exactly once", async () => {
 });
 
 test("a crash mid-sync uploads nothing twice", async () => {
-  // A crash after the server stored the attempts but before the cursor file was written leaves
-  // the cursor behind the server. Roll it back to the start, as the worst such crash would.
+  // A crash after the server stored the attempts but before local bookkeeping ran leaves the
+  // attempts in the pending outbox and the confirmed log and sync.json cursor behind the server.
   await quit(A);
-  writeFileSync(join(await accountDir(A), "sync.json"), JSON.stringify({ uploaded: 0 }));
+  const dir = await accountDir(A);
+  const confirmed = readFileSync(join(dir, "ladder-attempts.jsonl"), "utf8");
+  assert.ok(confirmed.trim().length > 0, "A had confirmed attempts before the simulated crash");
+  writeFileSync(join(dir, "pending-attempts.jsonl"), confirmed);
+  writeFileSync(join(dir, "ladder-attempts.jsonl"), "");
+  writeFileSync(join(dir, "sync.json"), JSON.stringify({ lastSeq: 0 }));
   await launch(A);
   await untilLadder(
     A,
@@ -861,6 +908,12 @@ test("a crash mid-sync uploads nothing twice", async () => {
   const rows = await serverAttemptsOf("ada");
   assert.equal(rows.length, 2);
   assert.deepEqual(rows.map((r) => r.seq).sort(), [1, 2]);
+  assert.equal(readFileSync(join(dir, "pending-attempts.jsonl"), "utf8"), "");
+  assert.equal(
+    readFileSync(join(dir, "ladder-attempts.jsonl"), "utf8").trim().split("\n").length,
+    2,
+  );
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "sync.json"), "utf8")), { lastSeq: 2 });
   await pageOf(B).waitForTimeout(1000);
   assert.equal(await feedLines(B, `${A.name} solved a drill`).count(), 2);
   writeFileSync(
@@ -869,7 +922,7 @@ test("a crash mid-sync uploads nothing twice", async () => {
   );
   passed(
     "crash",
-    "cursor rolled back to 0 and relaunched: the server still has 2 attempts, seq 1 and 2",
+    "confirmed log moved back to pending and cursor rolled back to 0: relaunch recovered seq 1 and 2 with no duplicate upload",
   );
 });
 
@@ -1434,4 +1487,347 @@ test("pairs.view does not re-run on wrong attempts, replays or the sender's own 
   } finally {
     await Promise.all([gusClient.close(), halClient.close()]);
   }
+});
+
+// Two machines signed into the same account ("ivy"), each behind its own cuttable proxy.
+let proxyM1: TcpProxy;
+let proxyM2: TcpProxy;
+let M1: Player;
+let M2: Player;
+
+test("two machines on one account sync attempts and drill completion live", async () => {
+  proxyM1 = await createProxy();
+  proxyM2 = await createProxy();
+  await Promise.all([proxyM1.up(), proxyM2.up()]);
+  M1 = {
+    name: "Ivy-1",
+    person: "ivy",
+    character: "crab",
+    userData: join(work, "ivy-1"),
+    url: () => proxyM1.url(),
+  };
+  M2 = {
+    name: "Ivy-2",
+    person: "ivy",
+    character: "crab",
+    userData: join(work, "ivy-2"),
+    url: () => proxyM2.url(),
+  };
+
+  await Promise.all([launch(M1), launch(M2)]);
+  await Promise.all([signIn(M1), signIn(M2)]);
+  await Promise.all([
+    untilLadder(M1, (s) => s.sync.state === "synced", "M1 synced"),
+    untilLadder(M2, (s) => s.sync.state === "synced", "M2 synced"),
+  ]);
+
+  // Open Hash Tracking and expand Drills on M2 before M1 plays anything.
+  await pageOf(M2)
+    .getByRole("button", { name: /Hash Tracking/ })
+    .click();
+  await pageOf(M2).getByRole("heading", { level: 1, name: "Hash Tracking" }).waitFor();
+  const drillsHead = pageOf(M2).locator(".ohead", {
+    has: pageOf(M2).locator(".name", { hasText: /^Drills$/ }),
+  });
+  if ((await drillsHead.getAttribute("aria-expanded")) !== "true") await drillsHead.click();
+  const firstRow = pageOf(M2).locator('.orow[data-ref="drills/first-repeat"]');
+  await firstRow.waitFor();
+  assert.notEqual(await firstRow.getAttribute("data-state"), "done");
+  await pageOf(M2).evaluate(() => {
+    (window as Window & { notReloaded?: true }).notReloaded = true;
+  });
+
+  // M1 solves a drill; M2 sees the rank and the checkmark live without reloading or restarting.
+  await playDrill(M1, "drills/first-repeat");
+  await untilLadder(
+    M1,
+    (s) => s.sync.state === "synced" && pendingOf(s) === 0,
+    "M1 synced drill 1",
+  );
+  await untilLadder(
+    M2,
+    (s) => s.sync.state === "synced" && rrOf(s) === 2,
+    "M2 pulled M1's attempt live",
+  );
+  await pageOf(M2)
+    .locator('.orow[data-ref="drills/first-repeat"][data-state="done"]')
+    .waitFor({ timeout: 15_000 });
+  assert.equal(
+    await pageOf(M2).evaluate(() => (window as Window & { notReloaded?: true }).notReloaded),
+    true,
+    "M2 was not reloaded",
+  );
+  const compM2 = await pageOf(M2).evaluate(
+    (id) => window.prepair.getDrillCompletion(id),
+    HASH_TRACKING,
+  );
+  assert.equal(compM2.completed, 1);
+  assert.equal(compM2.items.find((i) => i.ref.id === "first-repeat")?.completed, true);
+  await capture(M2, "subconcept-live-completion");
+
+  // Reverse direction: M2 plays a drill, M1 pulls it live.
+  await playDrill(M2, "drills/set-operations");
+  await untilLadder(
+    M2,
+    (s) => s.sync.state === "synced" && pendingOf(s) === 0,
+    "M2 synced drill 2",
+  );
+  await untilLadder(
+    M1,
+    (s) => s.sync.state === "synced" && rrOf(s) === 4,
+    "M1 pulled M2's attempt live",
+  );
+  const compM1 = await pageOf(M1).evaluate(
+    (id) => window.prepair.getDrillCompletion(id),
+    HASH_TRACKING,
+  );
+  assert.equal(compM1.completed, 2);
+  passed(
+    "multi-device-live",
+    "M1's drill appeared on M2's rank and open Hash Tracking UI checkmark live without reload, and M2's drill synced back to M1",
+  );
+});
+
+test("two machines offline on one account converge in either reconnect order", async () => {
+  const dir1 = await accountDir(M1);
+  const dir2 = await accountDir(M2);
+
+  const assertConverged = async (expectedRows: number, expectedRr: number) => {
+    const serverRows = (await serverAttemptsOf("ivy")).sort(
+      (a, b) => Number(a.seq) - Number(b.seq),
+    );
+    assert.equal(serverRows.length, expectedRows);
+    assert.deepEqual(
+      serverRows.map((r) => Number(r.seq)),
+      Array.from({ length: expectedRows }, (_, i) => i + 1),
+    );
+    const parseJsonl = (text: string) =>
+      text
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Attempt);
+    const parsed1 = parseJsonl(readFileSync(join(dir1, "ladder-attempts.jsonl"), "utf8"));
+    const parsed2 = parseJsonl(readFileSync(join(dir2, "ladder-attempts.jsonl"), "utf8"));
+    assert.deepEqual(
+      parsed1,
+      parsed2,
+      "both machines have identical confirmed attempts in exact server seq order",
+    );
+    assert.deepEqual(
+      parsed1.map((a) => a.id),
+      serverRows.map((r) => String(r.clientId)),
+      "confirmed log order matches server seq order",
+    );
+    assert.equal(readFileSync(join(dir1, "pending-attempts.jsonl"), "utf8"), "");
+    assert.equal(readFileSync(join(dir2, "pending-attempts.jsonl"), "utf8"), "");
+    assert.equal(rrOf(await ladder(M1)), expectedRr);
+    assert.equal(rrOf(await ladder(M2)), expectedRr);
+    return serverRows;
+  };
+
+  // Round 1: both offline, both solve the same drill plus a unique drill; M1 reconnects first, then M2.
+  await Promise.all([proxyM1.down(), proxyM2.down()]);
+  await Promise.all([
+    untilLadder(M1, (s) => s.sync.state === "offline", "M1 offline round 1"),
+    untilLadder(M2, (s) => s.sync.state === "offline", "M2 offline round 1"),
+  ]);
+  await playDrill(M1, "drills/add-before-check");
+  await playDrill(M1, "drills/unique-in-order");
+  await playDrill(M2, "drills/add-before-check");
+  await playDrill(M2, "drills/set-of-lists");
+
+  await proxyM1.up();
+  await untilLadder(
+    M1,
+    (s) => s.sync.state === "synced" && pendingOf(s) === 0,
+    "M1 synced first in round 1",
+    90_000,
+  );
+  await proxyM2.up();
+  await Promise.all([
+    untilLadder(
+      M1,
+      (s) => s.sync.state === "synced" && pendingOf(s) === 0 && rrOf(s) === 10,
+      "M1 converged round 1",
+      90_000,
+    ),
+    untilLadder(
+      M2,
+      (s) => s.sync.state === "synced" && pendingOf(s) === 0 && rrOf(s) === 10,
+      "M2 converged round 1",
+      90_000,
+    ),
+  ]);
+  await assertConverged(6, 10);
+
+  // Round 2: opposite reconnect order (M2 first, then M1), again with a colliding drill.
+  await Promise.all([proxyM1.down(), proxyM2.down()]);
+  await Promise.all([
+    untilLadder(M1, (s) => s.sync.state === "offline", "M1 offline round 2"),
+    untilLadder(M2, (s) => s.sync.state === "offline", "M2 offline round 2"),
+  ]);
+  await playDrill(M1, "drills/steps-until-repeat");
+  await playDrill(M2, "drills/list-scan-cost");
+  await playDrill(M2, "drills/steps-until-repeat");
+
+  await proxyM2.up();
+  await untilLadder(
+    M2,
+    (s) => s.sync.state === "synced" && pendingOf(s) === 0,
+    "M2 synced first in round 2",
+    90_000,
+  );
+  await proxyM1.up();
+  await Promise.all([
+    untilLadder(
+      M1,
+      (s) => s.sync.state === "synced" && pendingOf(s) === 0 && rrOf(s) === 14,
+      "M1 converged round 2",
+      90_000,
+    ),
+    untilLadder(
+      M2,
+      (s) => s.sync.state === "synced" && pendingOf(s) === 0 && rrOf(s) === 14,
+      "M2 converged round 2",
+      90_000,
+    ),
+  ]);
+  await assertConverged(9, 14);
+
+  // Crash between server commit and local bookkeeping with both committed and uncommitted attempts.
+  await proxyM1.down();
+  await untilLadder(M1, (s) => s.sync.state === "offline", "M1 offline before crash");
+  await playDrill(M1, "drills/sort-then-neighbours");
+  await untilLadder(M1, (s) => pendingOf(s) === 1, "M1 has 1 uncommitted pending drill");
+  await quit(M1);
+  const confirmedLines = readFileSync(join(dir1, "ladder-attempts.jsonl"), "utf8")
+    .trim()
+    .split("\n");
+  const uncommittedText = readFileSync(join(dir1, "pending-attempts.jsonl"), "utf8");
+  writeFileSync(join(dir1, "ladder-attempts.jsonl"), `${confirmedLines.slice(0, 7).join("\n")}\n`);
+  writeFileSync(
+    join(dir1, "pending-attempts.jsonl"),
+    `${confirmedLines.slice(7).join("\n")}\n${uncommittedText}`,
+  );
+  writeFileSync(join(dir1, "sync.json"), JSON.stringify({ lastSeq: 7 }));
+
+  await proxyM1.up();
+  await launch(M1);
+  await Promise.all([
+    untilLadder(
+      M1,
+      (s) => s.sync.state === "synced" && pendingOf(s) === 0 && rrOf(s) === 16,
+      "M1 recovered after crash",
+      90_000,
+    ),
+    untilLadder(
+      M2,
+      (s) => s.sync.state === "synced" && pendingOf(s) === 0 && rrOf(s) === 16,
+      "M2 pulled post-crash drill",
+      90_000,
+    ),
+  ]);
+  const finalRows = await assertConverged(10, 16);
+  writeFileSync(
+    join(artifactDir, "ivy-convergence.json"),
+    `${JSON.stringify({ serverRows: finalRows, m1Seq: JSON.parse(readFileSync(join(dir1, "sync.json"), "utf8")), m2Seq: JSON.parse(readFileSync(join(dir2, "sync.json"), "utf8")) }, null, 2)}\n`,
+  );
+  passed(
+    "multi-device-offline",
+    "both offline reconnecting M1-then-M2, M2-then-M1, and a mid-sync crash with mixed committed/uncommitted pending rows all converged to byte-identical 10-row server-ordered logs at 16 RR",
+  );
+});
+
+test("signing out mid-sync and switching accounts leaks nothing", async () => {
+  const ivyDir = await accountDir(M1, "ivy");
+  await proxyM1.down();
+  await untilLadder(M1, (s) => s.sync.state === "offline", "M1 offline before mid-sync sign-out");
+  await playDrill(M1, "drills/exactly-twice");
+  await untilLadder(M1, (s) => pendingOf(s) === 1, "Ivy has 1 pending drill");
+
+  // Reconnect and immediately sign out mid-sync, then switch to Jay on the same machine.
+  await proxyM1.up();
+  await pageOf(M1).evaluate(() => window.prepair.signOut());
+  await untilLadder(M1, (s) => s.sync.state === "signed-out", "M1 signed out mid-sync");
+  await signIn(M1, "jay");
+  await untilLadder(
+    M1,
+    (s) => s.sync.state === "synced" && s.account?.email === email("jay"),
+    "Jay signed in on M1",
+  );
+
+  // Jay has none of Ivy's drills, and Jay's own drill goes only to Jay.
+  assert.equal(rrOf(await ladder(M1)), 0);
+  await playDrill(M1, "drills/name-the-trigger");
+  await untilLadder(
+    M1,
+    (s) => s.sync.state === "synced" && pendingOf(s) === 0 && rrOf(s) === 2,
+    "Jay synced own drill",
+  );
+  const jayRows = await serverAttemptsOf("jay");
+  assert.equal(jayRows.length, 1);
+  assert.equal(attemptOf(jayRows[0]?.attempt).kind, "item");
+  assert.equal(
+    (attemptOf(jayRows[0]?.attempt) as Extract<Attempt, { kind: "item" }>).itemId,
+    "name-the-trigger",
+  );
+  const jayDir = await accountDir(M1, "jay");
+  assert.equal(
+    readFileSync(join(jayDir, "ladder-attempts.jsonl"), "utf8").trim().split("\n").length,
+    1,
+  );
+  assert.deepEqual(JSON.parse(readFileSync(join(jayDir, "sync.json"), "utf8")), { lastSeq: 1 });
+  const jayComp = await pageOf(M1).evaluate(
+    (id) => window.prepair.getDrillCompletion(id),
+    HASH_TRACKING,
+  );
+  assert.equal(jayComp.completed, 1);
+  assert.equal(jayComp.items.find((i) => i.ref.id === "name-the-trigger")?.completed, true);
+
+  // Ivy's server and local logs contain none of Jay's drill.
+  const ivyRowsBeforeReturn = await serverAttemptsOf("ivy");
+  assert.ok(
+    ivyRowsBeforeReturn.every((r) => {
+      const a = attemptOf(r.attempt);
+      return a.kind !== "item" || a.itemId !== "name-the-trigger";
+    }),
+    "Ivy has none of Jay's attempts on the server",
+  );
+  assert.doesNotMatch(
+    readFileSync(join(ivyDir, "ladder-attempts.jsonl"), "utf8"),
+    /name-the-trigger/,
+  );
+  assert.doesNotMatch(
+    readFileSync(join(ivyDir, "pending-attempts.jsonl"), "utf8"),
+    /name-the-trigger/,
+  );
+
+  // Signing back in as Ivy finishes syncing Ivy's queued drill cleanly to both machines.
+  await pageOf(M1).evaluate(() => window.prepair.signOut());
+  await untilLadder(M1, (s) => s.sync.state === "signed-out", "Jay signed out");
+  await signIn(M1, "ivy");
+  await Promise.all([
+    untilLadder(
+      M1,
+      (s) => s.sync.state === "synced" && pendingOf(s) === 0 && rrOf(s) === 18,
+      "Ivy finished syncing queued drill on return",
+      90_000,
+    ),
+    untilLadder(
+      M2,
+      (s) => s.sync.state === "synced" && rrOf(s) === 18,
+      "M2 pulled Ivy's returned drill",
+      90_000,
+    ),
+  ]);
+  assert.equal((await serverAttemptsOf("ivy")).length, 11);
+  assert.equal((await serverAttemptsOf("jay")).length, 1);
+
+  await Promise.all([quit(M1), quit(M2)]);
+  await Promise.all([proxyM1.down(), proxyM2.down()]);
+  passed(
+    "mid-sync-switch",
+    "signing out mid-sync and switching to Jay leaked nothing into Jay or Ivy; returning to Ivy synced its queued drill cleanly to both machines",
+  );
 });

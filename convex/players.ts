@@ -2,8 +2,8 @@
 // and calls `ensure` once per sign-in, so every other function can rely on `requirePlayer`.
 import { v } from "convex/values";
 import { initialLadder, storeRanks } from "../src/shared/ladder";
-import { mutation } from "./_generated/server";
-import { character, fail, getPlayer, requirePlayer } from "./model";
+import { mutation, query } from "./_generated/server";
+import { character, fail, getPlayer, requirePlayer, syncHeadOf } from "./model";
 
 function cleanName(name: string): string {
   const trimmed = name.trim();
@@ -62,5 +62,21 @@ export const update = mutation({
       character: args.character,
     });
     return null;
+  },
+});
+
+/**
+ * The caller's single-document sync cursor, watched by every online device of this account.
+ * Returns null when signed out or before `players.ensure`.
+ */
+export const watchHead = query({
+  args: {},
+  returns: v.union(v.object({ attemptsSeq: v.number(), notesTs: v.commitTs() }), v.null()),
+  handler: async (ctx) => {
+    const player = await getPlayer(ctx);
+    if (!player) return null;
+    const head = await syncHeadOf(ctx, player._id);
+    if (!head) return null;
+    return { attemptsSeq: head.attemptsSeq, notesTs: head.notesTs };
   },
 });

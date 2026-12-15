@@ -4,17 +4,25 @@
 // its Python in worker threads, so answer keys and hidden tests stay here: the renderer gets
 // key-free views, and recorded answers only in the result of a submission. Attempts go to an
 // append-only log in the app's user data folder.
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { app } from "electron";
 import { z } from "zod";
 import pyrun from "../../scripts/content/pyrun.py?raw";
 import { createDrillHost, type DrillHost } from "../drill-host";
 import harness from "../drill-host/harness.py?raw";
-import { AttemptRequestSchema, ScratchRunRequestSchema } from "../drill-host/types";
+import { contentItems, findItem } from "../drill-host/items";
+import {
+  AttemptRequestSchema,
+  ScratchRunRequestSchema,
+  type SubconceptCompletion,
+} from "../drill-host/types";
 import workerPath from "../drill-host/worker?modulePath";
 import { subconceptContent } from "../shared/content";
 import type { IpcHandlers } from "../shared/ipc";
+import type { Attempt } from "../shared/ladder";
 import type { MainClaude } from "./ai";
+import type { Ladder } from "./ladder";
 
 type DrillHandlers = Pick<
   IpcHandlers,
@@ -49,11 +57,11 @@ export function pyodideCacheDir(): string {
 
 /**
  * The drill channels. The host is created on first use, and its Python pool boots only when a DSA
- * subconcept's drills are opened or Python code runs, never for getDrillCompletion alone.
- * `submitted` runs after each attempt is marked and logged, before the result is returned, so the
- * ladder already counts the attempt when the page shows it.
+ * subconcept's drills are opened or Python code runs. Completion summaries come from the synced
+ * ladder log so checkmarks, best scores and section unlocks follow the player across devices.
+ * Each submitted attempt is appended directly to the ladder log before the result is returned.
  */
-export function drillHandlers(claude: MainClaude, submitted: () => Promise<void>): DrillHandlers {
+export function drillHandlers(claude: MainClaude, ladder: Ladder): DrillHandlers {
   let host: DrillHost | null = null;
   const engine = (): DrillHost => {
     if (host) return host;
@@ -91,7 +99,24 @@ export function drillHandlers(claude: MainClaude, submitted: () => Promise<void>
     getDrills: (subconceptId) => engine().drills(SubconceptId.parse(subconceptId)),
     submitDrillAttempt: async (request) => {
       const result = await engine().submit(AttemptRequestSchema.parse(request));
-      await submitted().catch((error: unknown) => {
+      const subconcept = await subconceptContent(result.subconceptId);
+      const item = subconcept ? findItem(subconcept, result.ref) : undefined;
+      const attempt: Attempt = {
+        id: result.attemptId,
+        at: Date.now(),
+        subconceptId: result.subconceptId,
+        contentVersion: item
+          ? createHash("sha256").update(JSON.stringify(item)).digest("hex").slice(0, 16)
+          : "",
+        kind: "item",
+        section: result.ref.section,
+        itemId: result.ref.id,
+        got: result.score.got,
+        of: result.score.of,
+        correct: result.correct,
+        complete: result.complete,
+      };
+      await ladder.recordDrill(attempt, result.logged).catch((error: unknown) => {
         // The next start copies it in from the drill log.
         console.error("The attempt could not be copied to the ladder log:", error);
       });
@@ -99,8 +124,33 @@ export function drillHandlers(claude: MainClaude, submitted: () => Promise<void>
     },
     runDrillCode: (request) => engine().runScratch(ScratchRunRequestSchema.parse(request)),
     cancelDrillRun: () => host?.cancelScratch(),
-    getDrillCompletion: (subconceptId) => engine().completion(SubconceptId.parse(subconceptId)),
-    getDrillCompletions: (subconceptIds) =>
-      engine().completions(SubconceptIds.parse(subconceptIds)),
+    getDrillCompletion: async (subconceptId) => {
+      const id = SubconceptId.parse(subconceptId);
+      const found = await subconceptContent(id);
+      if (!found) throw new Error(`No content for subconcept ${id}`);
+      return ladder.completion(
+        id,
+        contentItems(found).map((i) => i.ref),
+      );
+    },
+    getDrillCompletions: async (subconceptIds) => {
+      const unique = [...new Set(SubconceptIds.parse(subconceptIds))];
+      const entries = await Promise.all(
+        unique.map(async (id) => {
+          const found = await subconceptContent(id);
+          if (!found) return null;
+          const summary = await ladder.completion(
+            id,
+            contentItems(found).map((i) => i.ref),
+          );
+          return [id, summary] as const;
+        }),
+      );
+      const out: Record<string, SubconceptCompletion> = {};
+      for (const entry of entries) {
+        if (entry) out[entry[0]] = entry[1];
+      }
+      return out;
+    },
   };
 }

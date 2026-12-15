@@ -51,6 +51,7 @@ Python runs in Pyodide (Python 3.14) in worker threads, so player code never blo
 The Python pool boots only when a DSA subconcept's drills are opened or Python code runs, never on launch or for `getDrillCompletion` / `getDrillCompletions`.
 Every graded submission gets a fresh interpreter, started from a memory snapshot in about 50 to 120 ms, with two spares kept waiting so a first submit or a Run followed by Submit rarely waits on a restore; the snapshot is cached on disk under `userData` with a checksum and rebuilt automatically if Pyodide, the harness, the hash seed or the runtime changes, or if the file is missing or corrupt.
 Each hidden test has 2 s; a scratch run or a changed program has 10 s; output past 64 KiB is dropped.
+A hidden test's 2 s covers importing the solution, the test's setup and the call; before it, an untimed job writes the test's files, compiles them and removes the last test's, so a slow machine's engine work is never charged to the player.
 
 Answer keys stay in main.
 `getDrills` returns views with no answers; recorded answers, explanations and the reference solution arrive only in the `AttemptResult` of a submission, in `reveal` and in each part's `recorded`.
@@ -117,10 +118,11 @@ Rank comes from attempts, never from stored totals.
 The Convex functions and the app both import it, so they agree, and the rules can be retuned and replayed (`npx convex run attempts:recompute '{"player": "<id>"}'`).
 Its tunable constants are at the top of the file.
 
-Main keeps the ladder log (`src/main/ladder.ts`): each drill engine attempt is copied in after it is marked, and each recall match is written when the judge grades it.
-Signed out, the active log is the solo log, `ladder-attempts.jsonl` in the user data folder; signed in, it is the account's own, in `accounts/<key>/`.
-A cursor over the drill log (`drill-import.json`) sends each drill attempt to the log that was active when it was made.
-The player's own rank, RR today and activity are folded from the active log, so they show with no account and no network.
+Main keeps the ladder logs (`src/main/ladder.ts`): each drill engine attempt is appended directly after it is marked, and each recall match is written when the judge grades it.
+Signed out, the active log is the solo log, `ladder-attempts.jsonl` in the user data folder.
+Signed in, each account has two logs in `accounts/<key>/`: `ladder-attempts.jsonl` holds server-confirmed attempts in server `seq` order, and `pending-attempts.jsonl` holds local unsent attempts.
+A byte-offset cursor over the drill log (`drill-import.json`) catches up any unimported drill attempts in the background without blocking startup or re-reading the log on every drill.
+The player's own rank, RR today, activity and drill completions (`getDrillCompletion`, `getDrillCompletions`) are maintained incrementally in memory from the active log, so they show with no account and no network and follow the player across devices.
 
 ### Sign-in
 
@@ -139,21 +141,22 @@ Until the account screens exist, development builds have Sign In, Cancel Sign-In
 ### Sync
 
 `src/main/sync.ts` owns the Convex connection: one `ConvexClient` authenticated with `setAuth`, so the renderer never sees a token and its CSP stays `'self'`.
-After sign-in it calls `players.ensure`, which makes the player on first use.
-The first time an account signs in on a machine, its history comes down (`attempts.mine`) into the account's log, and solo play joins it on a machine where no account has signed in before (`solo-joined.json`).
-The account's log is the outbox: attempts upload in log order in batches of 50, and `accounts/<key>/sync.json` records how many the server has confirmed.
-Each attempt carries an id made on the device, and the server skips one it already has, so a retry or a crash between upload and cursor write never counts twice.
+After sign-in it calls `players.ensure`, which makes the player on first use, and subscribes to `pairs.view` and `players.watchHead`.
+On the first sign-in on a machine where no account has signed in before, solo play moves into the account's pending log (`solo-joined.json`).
+A single serialized sync loop pulls from `attempts.mine` whenever `syncHeads.attemptsSeq` advances or on start and reconnect, then pushes pending attempts in batches of 50 through `attempts.submit`.
+When no other device wrote between the local cursor (`accounts/<key>/sync.json`, `{ lastSeq }`) and a batch, the device appends the confirmed attempts locally using the server's returned timestamps; otherwise it pulls in exact server `seq` order so every device converges on the same log and rank.
+Each attempt carries an id made on the device, and the server skips one it already has, so a retry or a crash between upload and local bookkeeping never counts twice.
 The server orders a player's attempts by arrival (`seq`) and dates each at the device's time, but never later than its own.
-Main pushes a `LadderSnapshot` to the renderer on every change (`ladderChanged`); the partner's standing and feed come from a live `pairs.view` query.
+Main coalesces and diffs updates before pushing `ladderChanged`, `syncStatusChanged` and `completionsChanged` separately to the renderer, where hooks subscribe by store slice so partner activity or sync status changes do not re-render open drills or subconcept views.
 
 Sync states: `signed-out` (solo), `signing-in`, `offline`, `syncing` and `synced`.
 Until the player has signed in and paired, the partner shown is sample data.
 The screens for signing in, inviting, joining and sync state wait on a pick of the mocks in `design/mocks/sign-in/`; meanwhile `signIn`, `cancelSignIn`, `signOut`, `createInvite`, `joinPair` and `updateAccount` are typed IPC calls.
 The name and character the partner sees are the ones set up on the machine (`identity.json`), sent to the account when they differ.
-`openSync` also returns a `SyncSession` for the multi-device sync: the authenticated client, the signed-in player with a listener for sign-out and account switches, a random per-install id (`device.json`) and the account's folder.
+`openSync` also returns a `SyncSession` for multi-device sync (including stage 3 notes sync): the authenticated client, the signed-in player with a listener for sign-out and account switches, the shared `watchHead` cursor and change listener, a random per-install id (`device.json`) and the account's folder.
 
 Convex (`convex/`): `players` (the WorkOS identity's `tokenIdentifier`, name and character), `playerStandings` (partner-visible ranks, mastery count and 15-minute `recentRr` buckets), `playerState` (private fold state and `lastSeq`), `solvedItems` (O(1) solved item keys), `syncHeads` (per-player sync cursor), `groups`, `memberships`, `invites`, `attempts` and `activity`.
-Public functions: `players.ensure`, `players.update`, `pairs.createInvite`, `pairs.join`, `pairs.view`, `attempts.submit`, `attempts.mine`; `attempts.recompute` (with its scheduled `recomputeStep`) is internal and replays a player's log in bounded batches.
+Public functions: `players.ensure`, `players.update`, `players.watchHead`, `pairs.createInvite`, `pairs.join`, `pairs.view`, `attempts.submit`, `attempts.mine`; `attempts.recompute` (with its scheduled `recomputeStep`) is internal and replays a player's log in bounded batches.
 `pairs.view` takes no time cutoff, reads only the partner's standing and recent feed, and does not re-run on the caller's own devices or on attempts that change nothing visible.
 Functions learn who is calling only from the WorkOS token: `requirePlayer` in `convex/model.ts` looks the caller up by `tokenIdentifier` (`getPlayer` when signed out is allowed).
 `convex/auth.config.ts` accepts tokens whose issuer is `WORKOS_API_URL/user_management/WORKOS_CLIENT_ID`, both deployment env values declared in `convex/convex.config.ts`.

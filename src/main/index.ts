@@ -116,7 +116,7 @@ void app.whenReady().then(async () => {
     ...ai.handlers,
     ...notesHandlers(notes),
     ...pageHandlers(),
-    ...drillHandlers(ai.claude, () => ladder.importDrills()),
+    ...drillHandlers(ai.claude, ladder),
     ...sync.handlers,
   });
   Menu.setApplicationMenu(appMenu(sync));

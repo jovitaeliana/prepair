@@ -1,17 +1,21 @@
 // The renderer's data API. Screens import view models only from here.
-// Ranks, RR and activity come from the ladder snapshot main derives from the local attempt log and
-// syncs with the partner (getLadder, ladderChanged). Until the player is paired, the partner is
-// sample data, as are lessons read, recall matches passed and the rest of ./sample.ts.
-// A subconcept's rows come from main (getSubconceptPage), drills, exercises and questions from the
-// drill engine (getDrills), and their completion from its attempt log (getDrillCompletion).
-// Content files never reach the renderer.
+// Ranks, RR and activity come from the ladder data main derives from the local attempt log and
+// syncs with the partner (getLadder, ladderChanged). Sync connection status arrives separately
+// (syncStatusChanged) and hooks subscribe to the slice they read, so partner activity or a sync
+// status flip does not re-render an open drill or subconcept view. Until the player is paired,
+// the partner is sample data, as are lessons read, recall matches passed and the rest of
+// ./sample.ts. A subconcept's rows come from main (getSubconceptPage), drills, exercises and
+// questions from the drill engine (getDrills), and their completion from the synced ladder log
+// (getDrillCompletion, completionsChanged). Content files never reach the renderer.
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { CURRICULUM_MAP } from "../../../content/map";
 import type {
   AttemptRequest,
   AttemptResult,
-  LadderSnapshot,
+  LadderData,
+  SubconceptCompletion,
   SubconceptDrills,
+  SyncStatus,
 } from "../../../shared/ipc";
 import { playerStanding, START_RANK } from "../../../shared/ladder";
 import type {
@@ -37,7 +41,9 @@ interface Store extends sample.Pages {
   sample: sample.SampleState;
   drills: Readonly<Record<string, DrillsLoad>>;
   /** Null until main first answers. */
-  ladder: LadderSnapshot | null;
+  ladder: LadderData | null;
+  /** Sync connection and outbox state, updated separately from ladder data. */
+  sync: SyncStatus | null;
 }
 
 let store: Store = {
@@ -46,6 +52,7 @@ let store: Store = {
   completions: {},
   drills: {},
   ladder: null,
+  sync: null,
 };
 const listeners = new Set<() => void>();
 
@@ -55,24 +62,15 @@ function set(next: Store): void {
   for (const listener of listeners) listener();
 }
 
-function useStore(): Store {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => store,
-  );
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
-// The ladder snapshot: asked for once, then kept current by main's pushes.
-window.prepair.on("ladderChanged", (ladder) => set({ ...store, ladder }));
-void window.prepair.getLadder().then(
-  (ladder) => {
-    if (!store.ladder) set({ ...store, ladder });
-  },
-  (e: unknown) => console.error(`The ladder did not load: ${message(e)}`),
-);
+/** Subscribes to one referentially stable slice of the store so unrelated updates do not re-render. */
+function useSelect<T>(select: (state: Store) => T): T {
+  return useSyncExternalStore(subscribe, () => select(store));
+}
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -80,6 +78,61 @@ function message(e: unknown): string {
 
 /** Loads not yet answered, so each is asked for once. */
 const loading = new Set<string>();
+/** Monotonic per-subconcept completion request version so older responses never overwrite newer ones. */
+const completionVersions = new Map<string, number>();
+
+function nextCompletionVersion(id: string): number {
+  const version = (completionVersions.get(id) ?? 0) + 1;
+  completionVersions.set(id, version);
+  return version;
+}
+
+function applyCompletions(
+  incoming: Readonly<Record<string, SubconceptCompletion>>,
+  versions?: ReadonlyMap<string, number>,
+): void {
+  let next: Record<string, SubconceptCompletion> | null = null;
+  for (const [id, value] of Object.entries(incoming)) {
+    if (versions && completionVersions.get(id) !== versions.get(id)) continue;
+    const prev = store.completions[id];
+    if (prev && JSON.stringify(prev) === JSON.stringify(value)) continue;
+    next ??= { ...store.completions };
+    next[id] = value;
+  }
+  if (next) set({ ...store, completions: next });
+}
+
+async function refreshLoadedCompletions(subconceptIds: readonly string[] | null): Promise<void> {
+  const loadedIds = Object.keys(store.completions);
+  const targets =
+    subconceptIds === null ? loadedIds : subconceptIds.filter((id) => id in store.completions);
+  if (targets.length === 0) return;
+  const unique = [...new Set(targets)];
+  const versions = new Map(unique.map((id) => [id, nextCompletionVersion(id)]));
+  try {
+    const loaded = await window.prepair.getDrillCompletions(unique);
+    applyCompletions(loaded, versions);
+  } catch (e: unknown) {
+    console.error(`The attempt log did not load: ${message(e)}`);
+  }
+}
+
+// Initial snapshot asked for once, then ladder data, sync status and completions update separately.
+window.prepair.on("ladderChanged", (ladder) => set({ ...store, ladder }));
+window.prepair.on("syncStatusChanged", (sync) => set({ ...store, sync }));
+window.prepair.on("completionsChanged", ({ subconceptIds }) => {
+  void refreshLoadedCompletions(subconceptIds);
+});
+void window.prepair.getLadder().then(
+  ({ sync, ...ladder }) => {
+    const nextLadder = store.ladder ?? ladder;
+    const nextSync = store.sync ?? sync;
+    if (nextLadder !== store.ladder || nextSync !== store.sync) {
+      set({ ...store, ladder: nextLadder, sync: nextSync });
+    }
+  },
+  (e: unknown) => console.error(`The ladder did not load: ${message(e)}`),
+);
 
 /** Loads what is missing of a subconcept's page and attempt-log completion in parallel. */
 function ensureSubconcept(id: string): void {
@@ -108,6 +161,7 @@ function ensureCompletions(ids: readonly string[]): void {
     ),
   ];
   if (missing.length === 0) return;
+  const versions = new Map(missing.map((id) => [id, nextCompletionVersion(id)]));
   for (const id of missing) loading.add(`completion:${id}`);
   void window.prepair
     .getDrillCompletions(missing)
@@ -119,15 +173,14 @@ function ensureCompletions(ids: readonly string[]): void {
     })
     .then((loaded) => {
       for (const id of missing) loading.delete(`completion:${id}`);
-      if (Object.keys(loaded).length > 0) {
-        set({ ...store, completions: { ...store.completions, ...loaded } });
-      }
+      applyCompletions(loaded, versions);
     });
 }
 
 /** Reads a subconcept's completion from the attempt log again. */
 function refreshCompletion(id: string): Promise<void> {
   if (loading.has(`completion:${id}`)) return Promise.resolve();
+  const version = nextCompletionVersion(id);
   loading.add(`completion:${id}`);
   return window.prepair
     .getDrillCompletion(id)
@@ -138,7 +191,7 @@ function refreshCompletion(id: string): Promise<void> {
     })
     .then((completion) => {
       loading.delete(`completion:${id}`);
-      set({ ...store, completions: { ...store.completions, [id]: completion } });
+      applyCompletions({ [id]: completion }, new Map([[id, version]]));
     });
 }
 
@@ -170,10 +223,9 @@ const startStanding = playerStanding(fallbackIdentity, START_RANK, 0, {
 /** Both players: the local one from the ladder snapshot and profile, the partner once paired. */
 function usePlayers() {
   const profile = useProfile();
-  const data = useStore();
+  const ladder = useSelect((s) => s.ladder);
   const name = profile?.name || fallbackIdentity.name;
   const character = profile?.character ?? fallbackIdentity.character;
-  const ladder = data.ladder;
   const me = useMemo(
     () => ({ ...(ladder?.me ?? startStanding), name, character }),
     [ladder, name, character],
@@ -186,12 +238,16 @@ function usePlayers() {
   }, [account, profile]);
   return {
     me,
-    data,
     partner: pair?.partner ?? sample.partner,
     myActivity: ladder?.myActivity ?? [],
     partnerActivity: pair?.partnerActivity ?? sample.partnerActivity,
     pair,
   };
+}
+
+/** Sync connection and pending outbox status, subscribed separately from ladder data. */
+export function useSyncStatus(): SyncStatus | null {
+  return useSelect((s) => s.sync);
 }
 
 export function useShell(): ShellView {
@@ -200,24 +256,38 @@ export function useShell(): ShellView {
 }
 
 export function useToday(): TodayView {
-  const { me, partner, partnerActivity, data } = usePlayers();
+  const { me, partner, partnerActivity } = usePlayers();
+  const sampleState = useSelect((s) => s.sample);
+  const hashPage = useSelect((s) => s.pages[sample.HASH_TRACKING_ID]);
+  const hashCompletion = useSelect((s) => s.completions[sample.HASH_TRACKING_ID]);
   useEnsure([sample.HASH_TRACKING_ID]);
+  const next = useMemo(
+    () =>
+      sample.nextStep(sampleState, {
+        pages: hashPage !== undefined ? { [sample.HASH_TRACKING_ID]: hashPage } : {},
+        completions: hashCompletion ? { [sample.HASH_TRACKING_ID]: hashCompletion } : {},
+      }),
+    [sampleState, hashPage, hashCompletion],
+  );
   return {
     me,
     partner,
     due: sample.due,
-    next: sample.nextStep(data.sample, data),
+    next,
     partnerActivity,
   };
 }
 
 export function useLadder(track: Track): LadderView {
-  const { me, partner, data } = usePlayers();
+  const { me, partner } = usePlayers();
+  const sampleState = useSelect((s) => s.sample);
+  const pages = useSelect((s) => s.pages);
+  const completions = useSelect((s) => s.completions);
   // Only non-mastered in-progress subconcepts need completion data to determine their current step.
-  useEnsureCompletions(sample.inProgressIds(data.sample));
+  useEnsureCompletions(sample.inProgressIds(sampleState));
   return useMemo(
-    () => sample.ladder(data.sample, data, me, partner, track),
-    [data, me, partner, track],
+    () => sample.ladder(sampleState, { pages, completions }, me, partner, track),
+    [sampleState, pages, completions, me, partner, track],
   );
 }
 
@@ -239,11 +309,10 @@ export function subconceptPlace(id: string): SubconceptPlace | null {
  * has no content file yet.
  */
 export function useSubconcept(id: string): SubconceptView | null | undefined {
-  const data = useStore();
+  const page = useSelect((s) => s.pages[id]);
+  const completion = useSelect((s) => s.completions[id]);
+  const sampleState = useSelect((s) => s.sample);
   useEnsure([id]);
-  const page = data.pages[id];
-  const completion = data.completions[id];
-  const sampleState = data.sample;
   return useMemo(() => {
     if (page === null) return null;
     if (!page || !completion) return undefined;
@@ -256,7 +325,7 @@ export function useSubconcept(id: string): SubconceptView | null | undefined {
 
 /** A subconcept's drills, exercises and questions as the drill engine serves them. */
 export function useDrills(id: string): DrillsLoad | undefined {
-  const data = useStore();
+  const load = useSelect((s) => s.drills[id]);
   useEffect(() => {
     if (!id || id in store.drills || loading.has(`drills:${id}`)) return;
     loading.add(`drills:${id}`);
@@ -266,12 +335,12 @@ export function useDrills(id: string): DrillsLoad | undefined {
         (drills): DrillsLoad => ({ drills }),
         (e: unknown): DrillsLoad => ({ error: message(e) }),
       )
-      .then((load) => {
+      .then((loaded) => {
         loading.delete(`drills:${id}`);
-        set({ ...store, drills: { ...store.drills, [id]: load } });
+        set({ ...store, drills: { ...store.drills, [id]: loaded } });
       });
   }, [id]);
-  return data.drills[id];
+  return load;
 }
 
 /**
@@ -280,8 +349,9 @@ export function useDrills(id: string): DrillsLoad | undefined {
  */
 export async function submitDrillAttempt(request: AttemptRequest): Promise<AttemptResult> {
   const id = request.subconceptId;
-  const result = await window.prepair.submitDrillAttempt(request);
+  // Snapshot before the submit so a completionsChanged push from main cannot mask the transition.
   const before = sample.finishedSections(store.sample, id, store);
+  const result = await window.prepair.submitDrillAttempt(request);
   await refreshCompletion(id);
   set({ ...store, sample: sample.nudgeFinished(store.sample, id, before, store) });
   return result;

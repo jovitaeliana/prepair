@@ -226,12 +226,17 @@ export const submit = mutation({
 const MINE_PAGE = 200;
 
 /**
- * The player's own attempts after `afterSeq`, in upload order, a page at a time. A machine reads
- * the account's history back with this at its first sign-in.
+ * The player's own attempts after `afterSeq`, in upload order (`seq`), a page at a time, with each
+ * attempt dated at its server-clamped `at`. Used for initial history download and ongoing pull
+ * across devices.
  */
 export const mine = query({
   args: { afterSeq: v.number() },
-  returns: v.object({ attempts: v.array(attempt), lastSeq: v.number(), done: v.boolean() }),
+  returns: v.object({
+    attempts: v.array(v.object({ seq: v.number(), attempt })),
+    lastSeq: v.number(),
+    done: v.boolean(),
+  }),
   handler: async (ctx, { afterSeq }) => {
     const player = await requirePlayer(ctx);
     const page = await ctx.db
@@ -239,7 +244,7 @@ export const mine = query({
       .withIndex("by_player_seq", (q) => q.eq("player", player._id).gt("seq", afterSeq))
       .take(MINE_PAGE);
     return {
-      attempts: page.map((a) => ({ ...a.attempt, at: a.at })),
+      attempts: page.map((a) => ({ seq: a.seq, attempt: { ...a.attempt, at: a.at } })),
       lastSeq: page.at(-1)?.seq ?? afterSeq,
       done: page.length < MINE_PAGE,
     };

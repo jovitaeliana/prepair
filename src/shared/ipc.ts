@@ -78,6 +78,9 @@ export interface LadderSnapshot {
   sync: SyncStatus;
 }
 
+/** Ladder, account and pair state without sync status (pushed separately on ladderChanged). */
+export type LadderData = Omit<LadderSnapshot, "sync">;
+
 /** What a graded recall match did to the player's rank; the renderer adds the unlocked problems. */
 export type RecallResult = Omit<RecallOutcome, "easyUnlocked">;
 
@@ -164,8 +167,12 @@ export interface PrepairEvents {
   assistantEvent: { sessionId: string; event: AssistantEvent };
   /** Something in the notes bundle changed on disk, by the app or another editor. */
   notesChanged: null;
-  /** The local log, the account, the pair or the sync status changed. */
-  ladderChanged: LadderSnapshot;
+  /** Standing, activity, account or pair changed (sync status is pushed on syncStatusChanged). */
+  ladderChanged: LadderData;
+  /** Connection, sign-in or pending upload state changed. */
+  syncStatusChanged: SyncStatus;
+  /** Synced attempts or an account switch changed drill completion for these subconcepts (null = all). */
+  completionsChanged: { subconceptIds: string[] | null };
 }
 
 export type EventChannel = keyof PrepairEvents;
