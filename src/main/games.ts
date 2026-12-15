@@ -89,6 +89,8 @@ export interface GamesDeps {
   canWrite: () => boolean;
   /** Throws on an inactive computer. */
   assertCanWrite: () => void;
+  /** Called when the ranked clock timer fires (midnight, weekly drop, cooldown, deadline). */
+  onClockTick?: () => void;
 }
 
 const GameKindSchema = z.enum(["placement", "promotion", "defence"]) satisfies z.ZodType<GameKind>;
@@ -603,7 +605,13 @@ export function openGames(deps: GamesDeps): Games {
       if (dropAt !== null) moments.push(dropAt, dropAt - DEFENCE_WINDOW_MS);
     }
     const wake = Math.min(...moments.filter((m) => m > at));
-    timer = setTimeout(changed, Math.min(MAX_TIMER_MS, Math.max(1_000, wake - at + 50)));
+    timer = setTimeout(
+      () => {
+        changed();
+        deps.onClockTick?.();
+      },
+      Math.min(MAX_TIMER_MS, Math.max(1_000, wake - at + 50)),
+    );
     timer.unref();
   }
 

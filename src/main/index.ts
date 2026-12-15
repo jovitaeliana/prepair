@@ -131,6 +131,7 @@ void app.whenReady().then(async () => {
     claude: ai.claude,
     canWrite: () => sessionManager.canWrite(),
     assertCanWrite: () => sessionManager.assertCanWrite(),
+    onClockTick: () => sync.refresh(),
   });
   registerIpcHandlers({
     getAppInfo: () => ({
