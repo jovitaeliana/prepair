@@ -21,8 +21,8 @@ import { internalMutation, type MutationCtx, mutation, query } from "./_generate
 import {
   attempt,
   fail,
-  playerBySecret,
   recentRrBucket,
+  requirePlayer,
   standingOf,
   stateOf,
   storedTrackRank,
@@ -82,7 +82,7 @@ async function lowHeadroom(ctx: MutationCtx): Promise<boolean> {
  * `playerStandings` only when partner-visible rank, mastery count or recent RR changed.
  */
 export const submit = mutation({
-  args: { secret: v.string(), attempts: v.array(attempt) },
+  args: { attempts: v.array(attempt) },
   returns: v.object({
     accepted: v.number(),
     duplicates: v.number(),
@@ -93,14 +93,14 @@ export const submit = mutation({
   handler: async (ctx, args) => {
     if (args.attempts.length > MAX_BATCH) fail("bad-input", `At most ${MAX_BATCH} per upload`);
     for (const a of args.attempts) checkAttempt(a);
-    const player = await playerBySecret(ctx, args.secret);
+    const player = await requirePlayer(ctx);
     const [stateDoc, standingDoc, headDoc] = await Promise.all([
       stateOf(ctx, player._id),
       standingOf(ctx, player._id),
       syncHeadOf(ctx, player._id),
     ]);
     if (!stateDoc || !standingDoc || !headDoc) {
-      fail("unknown-player", "Player state records are missing");
+      fail("no-player", "Player state records are missing");
     }
 
     // Deduplicate within the incoming batch before hitting the database.
@@ -226,14 +226,14 @@ export const submit = mutation({
 const MINE_PAGE = 200;
 
 /**
- * The player's own attempts after `afterSeq`, in upload order, a page at a time. A recovered
- * account reads its history back with this.
+ * The player's own attempts after `afterSeq`, in upload order, a page at a time. A machine reads
+ * the account's history back with this at its first sign-in.
  */
 export const mine = query({
-  args: { secret: v.string(), afterSeq: v.number() },
+  args: { afterSeq: v.number() },
   returns: v.object({ attempts: v.array(attempt), lastSeq: v.number(), done: v.boolean() }),
-  handler: async (ctx, { secret, afterSeq }) => {
-    const player = await playerBySecret(ctx, secret);
+  handler: async (ctx, { afterSeq }) => {
+    const player = await requirePlayer(ctx);
     const page = await ctx.db
       .query("attempts")
       .withIndex("by_player_seq", (q) => q.eq("player", player._id).gt("seq", afterSeq))
@@ -270,7 +270,7 @@ export const recompute = internalMutation({
   returns: v.null(),
   handler: async (ctx, { player }) => {
     const doc = await ctx.db.get("players", player);
-    if (!doc) fail("unknown-player", "No player has this id");
+    if (!doc) fail("no-player", "No player has this id");
     await ctx.scheduler.runAfter(0, internal.attempts.recomputeStep, {
       player,
       now: Date.now(),

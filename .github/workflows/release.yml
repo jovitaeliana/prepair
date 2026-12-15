@@ -4,8 +4,8 @@
 # See "Release" in README.md.
 #
 # Needs one secret, RELEASES_TOKEN: a fine-grained token with Contents read and write on the
-# releases repo. The VITE_CONVEX_URL repository variable (the production Convex deployment) is
-# passed to both builds.
+# releases repo. The VITE_CONVEX_URL (the production Convex deployment) and VITE_WORKOS_CLIENT_ID
+# (the production WorkOS client) repository variables are passed to both builds.
 name: Release
 
 on:
@@ -46,6 +46,7 @@ jobs:
       - name: Package and check the packaged app
         env:
           VITE_CONVEX_URL: ${{ vars.VITE_CONVEX_URL }}
+          VITE_WORKOS_CLIENT_ID: ${{ vars.VITE_WORKOS_CLIENT_ID }}
           PREPAIR_CHECK_CLAUDE: installed
         run: bun run test:packaged
 
@@ -86,6 +87,7 @@ jobs:
       - name: Package and check the packaged app
         env:
           VITE_CONVEX_URL: ${{ vars.VITE_CONVEX_URL }}
+          VITE_WORKOS_CLIENT_ID: ${{ vars.VITE_WORKOS_CLIENT_ID }}
           PREPAIR_CHECK_CLAUDE: missing
         run: bun run test:packaged:win
 

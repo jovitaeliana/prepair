@@ -179,6 +179,11 @@ function usePlayers() {
     [ladder, name, character],
   );
   const pair = ladder?.pair ?? null;
+  const account = ladder?.account ?? null;
+  // The partner sees the name and character set up on this machine.
+  useEffect(() => {
+    if (account && profile?.setupComplete) pushIdentity(account, profile);
+  }, [account, profile]);
   return {
     me,
     data,
@@ -300,6 +305,18 @@ export function useProfileMeta(): ProfileView {
     ...(pair && { pairedAt: pair.pairedAt, pairCode: pair.code }),
     partner: { name: partner.name, character: partner.character },
   };
+}
+
+/** The account and identity last sent, so each change is sent once however many hooks see it. */
+let pushed = "";
+
+function pushIdentity(account: PlayerIdentity & { email: string }, profile: PlayerIdentity): void {
+  const name = profile.name.trim();
+  if (!name || (account.name === name && account.character === profile.character)) return;
+  const key = `${account.email}|${name}|${profile.character}`;
+  if (key === pushed) return;
+  pushed = key;
+  syncIdentity({ name, character: profile.character });
 }
 
 /** Sends a changed name or character to the partner. Does nothing without an account. */

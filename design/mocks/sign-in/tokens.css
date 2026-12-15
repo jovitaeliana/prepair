@@ -1,0 +1,91 @@
+/* Design tokens: mock B's layout in the light palette of the prepair mocks.
+   Every colour, radius, size and font comes from here. */
+:root {
+  /* Ground and surfaces: the sidebar and canvas share the ground; panels are white. */
+  --ground: #f6f9fc;
+  --panel: #ffffff;
+  --panel-2: #edf1f7;
+  --raise: #dfe6ee;
+
+  /* Accents. Indigo is the primary and marks the local player; periwinkle is the soft
+     accent and marks the partner. */
+  --primary: #5266eb;
+  --primary-hover: #4357d6;
+  --primary-hi: #5266eb;
+  --primary-tint: rgba(82, 102, 235, 0.12);
+  --soft: #9cb4e8;
+  /* Accent text and icons on light surfaces, where periwinkle is too faint to read. */
+  --soft-ink: #5266eb;
+
+  --ink: #0a2540;
+  --muted: #4a5b70;
+  --code-ink: #0a2540;
+  --code-dim: #8496ab;
+  --line: rgba(10, 37, 64, 0.12);
+  --line-2: rgba(10, 37, 64, 0.22);
+  /* Text on filled accents. */
+  --on-accent: #ffffff;
+  --on-soft: #171721;
+
+  --good: #0e7a55;
+  --good-tint: rgba(14, 122, 85, 0.12);
+  --warn: #9a4a00;
+  --warn-tint: rgba(154, 74, 0, 0.12);
+  --bad: #b4232c;
+
+  --r4: 4px;
+  --r8: 8px;
+  --r12: 12px;
+  --pill: 999px;
+
+  --sans: "Host Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --mono: "JetBrains Mono Variable", ui-monospace, monospace;
+
+  --sidebar: 232px;
+  --rail: 64px;
+  /* The right sidebar when closed. Its open width is the player's, kept by sidebar.ts. */
+  --side-strip: 48px;
+  --content-max: 1140px;
+
+  color-scheme: light;
+}
+
+:root {
+  /* Spacing, in px. */
+  --s2: 2px;
+  --s4: 4px;
+  --s6: 6px;
+  --s8: 8px;
+  --s10: 10px;
+  --s12: 12px;
+  --s14: 14px;
+  --s16: 16px;
+  --s18: 18px;
+  --s20: 20px;
+  --s22: 22px;
+  --s24: 24px;
+  --s28: 28px;
+  --s40: 40px;
+
+  /* Type sizes, in px. Body text is --t14. */
+  --t12: 12px;
+  --t13: 13px;
+  --t14: 14px;
+  --t15: 15px;
+  --t16: 16px;
+  --t17: 17px;
+  --t18: 18px;
+  --t20: 20px;
+  --t22: 22px;
+  --t26: 26px;
+  --t28: 28px;
+  --t30: 30px;
+  --t56: 56px;
+
+  /* Control heights. */
+  --h-btn: 38px;
+  --h-btn-sm: 34px;
+  --h-btn-xs: 32px;
+  --h-btn-big: 46px;
+  --h-input: 40px;
+}

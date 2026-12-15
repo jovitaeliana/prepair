@@ -83,7 +83,8 @@ agree<Same<Infer<typeof character>, CharacterId>>();
 
 /** The errors clients act on, as ConvexError data. */
 export type ErrorCode =
-  | "unknown-player"
+  | "signed-out"
+  | "no-player"
   | "bad-input"
   | "invite-not-found"
   | "invite-used"
@@ -95,20 +96,28 @@ export function fail(code: ErrorCode, message: string): never {
   throw new ConvexError({ code, message });
 }
 
-/** Hex SHA-256. Secrets and recovery codes are random, so a fast hash is enough. */
-export async function sha256(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+/**
+ * The caller's player, or null when signed out or before `players.ensure` has made one. This is
+ * the one place a function learns who is calling: the WorkOS identity's `tokenIdentifier`.
+ */
+export async function getPlayer(ctx: QueryCtx): Promise<Doc<"players"> | null> {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) return null;
+  return ctx.db
+    .query("players")
+    .withIndex("by_token", (q) => q.eq("tokenIdentifier", identity.tokenIdentifier))
+    .unique();
 }
 
-/** The player whose device secret this is. Every public function but create and recover starts here. */
-export async function playerBySecret(ctx: QueryCtx, secret: string): Promise<Doc<"players">> {
-  const secretHash = await sha256(secret);
+/** The caller's player. Fails `signed-out` without a valid token, `no-player` before `ensure`. */
+export async function requirePlayer(ctx: QueryCtx): Promise<Doc<"players">> {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) fail("signed-out", "Sign in first");
   const player = await ctx.db
     .query("players")
-    .withIndex("by_secret", (q) => q.eq("secretHash", secretHash))
+    .withIndex("by_token", (q) => q.eq("tokenIdentifier", identity.tokenIdentifier))
     .unique();
-  if (!player) fail("unknown-player", "No player has this device secret");
+  if (!player) fail("no-player", "This account has no player yet");
   return player;
 }
 

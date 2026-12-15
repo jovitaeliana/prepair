@@ -8,10 +8,10 @@
  * @module
  */
 
-import type * as accounts from "../accounts.js";
 import type * as attempts from "../attempts.js";
 import type * as model from "../model.js";
 import type * as pairs from "../pairs.js";
+import type * as players from "../players.js";
 
 import type {
   ApiFromModules,
@@ -20,10 +20,10 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
-  accounts: typeof accounts;
   attempts: typeof attempts;
   model: typeof model;
   pairs: typeof pairs;
+  players: typeof players;
 }>;
 
 /**

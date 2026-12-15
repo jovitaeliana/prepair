@@ -36,11 +36,12 @@ const api = {
   cancelDrillRun: () => invoke("cancelDrillRun"),
   getDrillCompletion: (subconceptId) => invoke("getDrillCompletion", subconceptId),
   getDrillCompletions: (subconceptIds) => invoke("getDrillCompletions", subconceptIds),
-  // Ladder and pair (src/main/sync.ts).
+  // Ladder, account and pair (src/main/sync.ts).
   getLadder: () => invoke("getLadder"),
   getRecallResult: (subconceptId) => invoke("getRecallResult", subconceptId),
-  createAccount: (identity) => invoke("createAccount", identity),
-  recoverAccount: (recoveryCode) => invoke("recoverAccount", recoveryCode),
+  signIn: () => invoke("signIn"),
+  cancelSignIn: () => invoke("cancelSignIn"),
+  signOut: () => invoke("signOut"),
   updateAccount: (identity) => invoke("updateAccount", identity),
   createInvite: () => invoke("createInvite"),
   joinPair: (code) => invoke("joinPair", code),

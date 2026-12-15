@@ -4,6 +4,8 @@
 // (src/shared/ladder.ts), so they show with no network and no account.
 // Drill, exercise and question attempts are copied in from the drill engine's log; recall matches
 // are written here when the judge grades them.
+// One log is active at a time: the solo log in the user data folder while signed out, or the
+// signed-in account's log under accounts/ (src/main/sync.ts switches between them).
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -89,7 +91,11 @@ export interface Ladder {
   attempts(): Promise<readonly Attempt[]>;
   /** The local player's standing and activity, folded from the log. */
   mine(): Promise<{ standing: Standing; activity: ActivityItem[] }>;
-  /** Copies drill engine attempts the log does not have yet. */
+  /**
+   * Copies drill engine attempts made since the last call into the active log. A cursor over the
+   * drill log (drill-import.json) remembers how far it has read, so each attempt goes to the log
+   * that was active when it was made, and an account never inherits another's drills.
+   */
   importDrills(): Promise<void>;
   /** Records a graded recall match; the attempt id is the match id. */
   recordRecall(matchId: string, subconcept: Subconcept, grade: Grade): Promise<RecallResult>;
@@ -97,17 +103,47 @@ export interface Ladder {
   recallResult(subconceptId: string): Promise<RecallResult>;
   /** Replaces the log with `attempts`, as after reading a recovered account's history back. */
   replace(attempts: readonly Attempt[]): Promise<void>;
-  /** Called after every change to the log. */
+  /** Makes the log at `path` the active one, after pending writes land. */
+  switchTo(path: string): Promise<void>;
+  /** The active log's file. */
+  path(): string;
+  /** Called after every change to the log, and after a switch. */
   onChange(listener: () => void): void;
 }
 
+/** Every readable attempt in a log file that is not the active one, oldest first. */
+export async function readLog(path: string): Promise<Attempt[]> {
+  return parseLines(await readText(path), AttemptSchema);
+}
+
+/** The solo log: play while signed out. */
 export function ladderPath(): string {
   return join(app.getPath("userData"), "ladder-attempts.jsonl");
 }
 
-export function openLadder(path = ladderPath()): Ladder {
+const DrillCursorSchema = z.object({ lines: z.number().int().min(0) });
+
+function toAttempt(r: z.infer<typeof DrillRecordSchema>): Attempt {
+  return {
+    id: r.id,
+    at: Date.parse(r.at),
+    subconceptId: r.subconceptId,
+    contentVersion: r.contentVersion,
+    kind: "item",
+    section: r.ref.section,
+    itemId: r.ref.id,
+    got: r.score.got,
+    of: r.score.of,
+    correct: r.correct,
+    complete: r.complete,
+  };
+}
+
+export function openLadder(start = ladderPath()): Ladder {
+  let path = start;
   let log: Promise<Attempt[]> | null = null;
   let writes: Promise<unknown> = Promise.resolve();
+  let imports: Promise<unknown> = Promise.resolve();
   const listeners = new Set<() => void>();
   const recalls = new Map<string, Promise<RecallResult>>();
 
@@ -171,25 +207,29 @@ export function openLadder(path = ladderPath()): Ladder {
     attempts: all,
     mine,
 
-    async importDrills() {
-      const records = parseLines(await readText(drillLogPath()), DrillRecordSchema);
-      await append(
-        records.map(
-          (r): Attempt => ({
-            id: r.id,
-            at: Date.parse(r.at),
-            subconceptId: r.subconceptId,
-            contentVersion: r.contentVersion,
-            kind: "item",
-            section: r.ref.section,
-            itemId: r.ref.id,
-            got: r.score.got,
-            of: r.score.of,
-            correct: r.correct,
-            complete: r.complete,
-          }),
-        ),
-      );
+    importDrills() {
+      const run = imports.then(async () => {
+        const cursorPath = join(app.getPath("userData"), "drill-import.json");
+        let done = 0;
+        try {
+          done = DrillCursorSchema.parse(JSON.parse(await readFile(cursorPath, "utf8"))).lines;
+        } catch {
+          // No cursor yet: everything in the drill log is new to the ladder.
+        }
+        const text = await readText(drillLogPath());
+        // Only whole lines: a line the drill engine is still writing is read next time.
+        const lines = text
+          .slice(0, text.lastIndexOf("\n") + 1)
+          .split("\n")
+          .slice(0, -1);
+        if (lines.length <= done) return;
+        const fresh = parseLines(lines.slice(done).join("\n"), DrillRecordSchema);
+        await append(fresh.map(toAttempt));
+        await mkdir(dirname(cursorPath), { recursive: true });
+        await writeFile(cursorPath, JSON.stringify({ lines: lines.length }), "utf8");
+      });
+      imports = run.catch(() => undefined);
+      return run;
     },
 
     recordRecall(matchId, subconcept, grade) {
@@ -245,6 +285,17 @@ export function openLadder(path = ladderPath()): Ladder {
       writes = write.catch(() => undefined);
       return write;
     },
+
+    async switchTo(next) {
+      await writes;
+      await imports;
+      if (next === path) return;
+      path = next;
+      log = null;
+      changed();
+    },
+
+    path: () => path,
 
     onChange(listener) {
       listeners.add(listener);

@@ -20,7 +20,7 @@ bun run test:e2e   # runs drills and host in parallel, then app, then pair; spen
 bun run test:e2e:drills # the drill engine over every content item, plus its failure modes (about 1.5 to 2 min)
 bun run test:e2e:host   # two recall matches and one assistant question straight through the AI host
 bun run test:e2e:app    # builds, then drives the app window: setup, every screen, the sidebar, drills, one match
-bun run test:e2e:pair   # builds, then two app windows pair and sync over a local Convex backend
+bun run test:e2e:pair   # builds, then app windows sign in, pair and sync over a local Convex backend and the WorkOS emulator
 bun run package         # builds prepair.app, prepair.dmg, the update zip and latest.json into release/
 bun run test:packaged   # packages, then opens both slices of the app as Finder would and plays a drill
 bun run package:win     # Windows only: release/prepair-setup.exe and latest.yml
@@ -37,7 +37,9 @@ Recall matches need [Claude Code](https://code.claude.com) installed and signed 
 The AI host test writes transcripts and grades to `artifacts/e2e/<timestamp>/`.
 The app test uses a temporary notes folder and a fresh attempt log, plays an item of every drill kind (free-text parts go to the real judge), checks the sidebar notes and assistant, and writes a screenshot of each distinct screen and state, the match transcript and the assistant transcript to `artifacts/e2e-app/<timestamp>/`.
 It runs under Node's test runner because Playwright's Electron launch hangs under Bun.
-The pair test starts the open-source Convex backend binary on free ports with a temporary database (downloading it into the Convex CLI's cache the first time), pushes `convex/` to it, runs two app instances with separate user data folders, and deletes the backend when done.
+The pair test starts the open-source Convex backend binary on free ports with a temporary database (downloading it into the Convex CLI's cache the first time), pushes `convex/` to it, runs app instances with separate user data folders, and deletes the backend when done.
+It runs the WorkOS emulator (`@workos/emulate`) in its own process, with every player it signs in seeded, and sets the backend's `WORKOS_API_URL` to it.
+Each window signs in through its own main process: the test replaces `shell.openExternal` there with a browser stand-in that asks the emulator to sign in a player (`login_hint`) and follows the redirect into the app's loopback listener.
 Player A connects through a TCP proxy the test cuts to play offline.
 It writes screenshots of both windows, the server's attempt rows and `result.json` to `artifacts/e2e-pair/<timestamp>/`.
 
@@ -115,30 +117,55 @@ Rank comes from attempts, never from stored totals.
 The Convex functions and the app both import it, so they agree, and the rules can be retuned and replayed (`npx convex run attempts:recompute '{"player": "<id>"}'`).
 Its tunable constants are at the top of the file.
 
-Main keeps the ladder log, `ladder-attempts.jsonl` in the user data folder (`src/main/ladder.ts`): each drill engine attempt is copied in after it is marked (and on start, any the log lacks), and each recall match is written when the judge grades it.
-The player's own rank, RR today and activity are folded from this log, so they show with no account and no network.
+Main keeps the ladder log (`src/main/ladder.ts`): each drill engine attempt is copied in after it is marked, and each recall match is written when the judge grades it.
+Signed out, the active log is the solo log, `ladder-attempts.jsonl` in the user data folder; signed in, it is the account's own, in `accounts/<key>/`.
+A cursor over the drill log (`drill-import.json`) sends each drill attempt to the log that was active when it was made.
+The player's own rank, RR today and activity are folded from the active log, so they show with no account and no network.
 
-`src/main/sync.ts` owns the Convex connection; the renderer never sees the server or the device secret, and its CSP stays `'self'`.
-An account is a random device secret, kept encrypted with Electron `safeStorage` in `account.json`, and a recovery code that is shown once; the server keeps only SHA-256 hashes of both.
-When the OS keychain is unavailable, no account is made; when it cannot unlock a saved one, the sync state is `locked`, the app plays solo, and only the recovery code replaces the account.
-The ladder log is the outbox: attempts upload in log order in batches of 50, and `sync.json` records how many the server has confirmed.
+### Sign-in
+
+Accounts are WorkOS AuthKit users; the sign-in page offers what the WorkOS environment enables, Google among them.
+`src/main/auth.ts` signs in through the system browser as a public client: PKCE (S256) and `state`, no client secret, and no API key anywhere in the app.
+AuthKit returns to a one-shot listener on `http://127.0.0.1:<random port>/callback`, registered with WorkOS as `http://127.0.0.1:*/callback`, the one plain HTTP address WorkOS allows native apps in production.
+It needs no protocol registration, so it works the same unsigned, packaged or in development, on macOS and Windows, and in several app instances at once.
+A sign-in can be cancelled, times out after 10 minutes, and refuses a callback whose `state` it did not make.
+The refresh token is the session: `session.json` holds it encrypted with the OS keychain (`safeStorage`), it rotates on every refresh, and the new one is written before its access token is used.
+Access tokens (5 minutes) stay in memory; one refresh runs at a time.
+A refresh WorkOS refuses (`invalid_grant`) signs the machine out; a refresh that fails for a passing reason keeps the session and is tried again.
+Without a working OS keychain, sign-in fails with `keychain` and the app stays solo; a saved session the keychain can no longer open is dropped, and the machine is signed out.
+Signing out, by the player or by WorkOS, keeps the account's folder, so unsent attempts upload at the next sign-in.
+Until the account screens exist, development builds have Sign In, Cancel Sign-In and Sign Out under Develop in the app menu.
+
+### Sync
+
+`src/main/sync.ts` owns the Convex connection: one `ConvexClient` authenticated with `setAuth`, so the renderer never sees a token and its CSP stays `'self'`.
+After sign-in it calls `players.ensure`, which makes the player on first use.
+The first time an account signs in on a machine, its history comes down (`attempts.mine`) into the account's log, and solo play joins it on a machine where no account has signed in before (`solo-joined.json`).
+The account's log is the outbox: attempts upload in log order in batches of 50, and `accounts/<key>/sync.json` records how many the server has confirmed.
 Each attempt carries an id made on the device, and the server skips one it already has, so a retry or a crash between upload and cursor write never counts twice.
 The server orders a player's attempts by arrival (`seq`) and dates each at the device's time, but never later than its own.
 Main pushes a `LadderSnapshot` to the renderer on every change (`ladderChanged`); the partner's standing and feed come from a live `pairs.view` query.
 
-Until the player has an account and a partner, the app is solo and the partner shown is sample data.
-The screens for making an account, inviting, joining, the recovery code and sync state wait on a pick of the mocks in `design/mocks/pair/`; meanwhile `createAccount`, `createInvite`, `joinPair`, `recoverAccount` and `updateAccount` are typed IPC calls.
+Sync states: `signed-out` (solo), `signing-in`, `offline`, `syncing` and `synced`.
+Until the player has signed in and paired, the partner shown is sample data.
+The screens for signing in, inviting, joining and sync state wait on a pick of the mocks in `design/mocks/sign-in/`; meanwhile `signIn`, `cancelSignIn`, `signOut`, `createInvite`, `joinPair` and `updateAccount` are typed IPC calls.
+The name and character the partner sees are the ones set up on the machine (`identity.json`), sent to the account when they differ.
+`openSync` also returns a `SyncSession` for the multi-device sync: the authenticated client, the signed-in player with a listener for sign-out and account switches, a random per-install id (`device.json`) and the account's folder.
 
-Convex (`convex/`): `players` (identity and hashes), `playerStandings` (partner-visible ranks, mastery count and 15-minute `recentRr` buckets), `playerState` (private fold state and `lastSeq`), `solvedItems` (O(1) solved item keys), `syncHeads` (per-player sync cursor), `groups`, `memberships`, `invites`, `attempts` and `activity`.
-Public functions: `accounts.create`, `accounts.recover`, `accounts.update`, `pairs.createInvite`, `pairs.join`, `pairs.view`, `attempts.submit`, `attempts.mine`; `attempts.recompute` (with its scheduled `recomputeStep`) is internal and replays a player's log in bounded batches.
+Convex (`convex/`): `players` (the WorkOS identity's `tokenIdentifier`, name and character), `playerStandings` (partner-visible ranks, mastery count and 15-minute `recentRr` buckets), `playerState` (private fold state and `lastSeq`), `solvedItems` (O(1) solved item keys), `syncHeads` (per-player sync cursor), `groups`, `memberships`, `invites`, `attempts` and `activity`.
+Public functions: `players.ensure`, `players.update`, `pairs.createInvite`, `pairs.join`, `pairs.view`, `attempts.submit`, `attempts.mine`; `attempts.recompute` (with its scheduled `recomputeStep`) is internal and replays a player's log in bounded batches.
 `pairs.view` takes no time cutoff, reads only the partner's standing and recent feed, and does not re-run on the caller's own devices or on attempts that change nothing visible.
-Every public function but `create` and `recover` proves who calls it with the device secret.
+Functions learn who is calling only from the WorkOS token: `requirePlayer` in `convex/model.ts` looks the caller up by `tokenIdentifier` (`getPlayer` when signed out is allowed).
+`convex/auth.config.ts` accepts tokens whose issuer is `WORKOS_API_URL/user_management/WORKOS_CLIENT_ID`, both deployment env values declared in `convex/convex.config.ts`.
 Grades come from the player's machine and are not re-graded on the server, which is accepted for two friends; the server checks shape, ownership and idempotency.
 
 The deployment URL is `VITE_CONVEX_URL`, read when main is built (from `.env.local` in development).
 A release build must be built with `VITE_CONVEX_URL` set to the production deployment's URL.
 `PREPAIR_CONVEX_URL` overrides it when the app starts; the pair test uses it.
 With neither, the app stays solo.
+The WorkOS client is `VITE_WORKOS_CLIENT_ID`, also read when main is built; a release build needs the production client's id.
+`PREPAIR_WORKOS_API` and `PREPAIR_WORKOS_CLIENT_ID` override WorkOS's address and the client when the app starts, and `PREPAIR_SIGN_IN_TIMEOUT_MS` shortens the sign-in timeout; the pair test uses them.
+A deployment needs its env set before a push: `WORKOS_CLIENT_ID`, and `WORKOS_API_URL` set to `https://api.workos.com`.
 
 ## Release
 
@@ -158,6 +185,7 @@ git push --follow-tags
 The tag starts `.github/workflows/release.yml`: a macOS job (lint, typecheck, package, the packaged-app check) and a Windows job (package, the packaged-app check) run side by side, and only when both pass does a third job publish every file with one `gh release create` on the public releases-only repo `<owner>/prepair-releases`.
 Each platform is built on its own runner; electron-builder's NSIS target is most reliable on Windows itself.
 It needs the `RELEASES_TOKEN` secret (a fine-grained token with Contents read and write on that repo) and the `VITE_CONVEX_URL` repository variable set to the production Convex deployment.
+Sign-in also needs a `VITE_WORKOS_CLIENT_ID` repository variable (the production WorkOS client), passed to both build jobs the way `VITE_CONVEX_URL` is.
 `https://github.com/<owner>/prepair-releases/releases/latest/download/prepair.dmg` and `.../prepair-setup.exe` always serve the newest builds.
 
 ### Signing and first launch
@@ -223,7 +251,7 @@ To deploy on Railway, once:
 
 ## Layout
 
-- `src/main`: Electron main process. `notes.ts` owns the notes folder; `ladder.ts` the ladder log; `sync.ts` the account, upload and pair; `updates.ts` and `update-install.sh` the updater.
+- `src/main`: Electron main process. `notes.ts` owns the notes folder; `ladder.ts` the ladder log; `auth.ts` the WorkOS sign-in and session; `sync.ts` the signed-in account, upload and pair; `updates.ts` and `update-install.sh` the updater.
 - `src/preload`: exposes the typed `window.prepair` bridge.
 - `src/shared/ipc.ts`: the IPC contract shared by main, preload and renderer.
 - `src/renderer`: React UI. Screens read view models (`src/shared/view-models.ts`) from `src/renderer/src/data`, which combines the page content main serves, the attempt log, the ladder snapshot, and sample data for what is not built yet.
@@ -234,4 +262,4 @@ To deploy on Railway, once:
 - `e2e`: end-to-end tests.
 - `site/`: the landing page, served by Caddy on Railway.
 - `src/shared/ladder.ts`: the RR and rank rules, shared by the app and the server.
-- `convex/`: Convex schema and functions for accounts, pairs and the attempt log.
+- `convex/`: Convex schema and functions for players, pairs and the attempt log, and the WorkOS auth config.

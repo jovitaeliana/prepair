@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign-in mocks</title>
+<meta name="claude:search" content="Three static mock directions for signing in with Google in a desktop interview prep app, and pairing two players: signed out, finishing sign-in in the browser, signed in on several computers, invite and join, sync state and sign out. Each direction shows its states as app windows drawn with the app's own styles.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@300..800&family=JetBrains+Mono:wght@400..700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+<style>
+:root{--sans:"Host Grotesk",ui-sans-serif,system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace}
+html,body{height:auto}
+body{overflow:auto;padding:24px 16px 64px}
+.doc{max-width:1140px;margin:0 auto;display:grid;gap:40px}
+.doc>header h1{font-size:30px;font-weight:600;letter-spacing:-.02em}
+.doc>header p{color:var(--muted);max-width:72ch;margin-top:8px}
+.opt{display:grid;gap:16px}
+.opt>h2{font-size:22px}
+.opt>p{color:var(--muted);max-width:78ch}
+.frames{display:grid;gap:20px}
+figure{margin:0;display:grid;gap:8px}
+figcaption{font-size:13px;color:var(--muted)}
+.scroll{overflow-x:auto}
+.win{width:1100px;height:600px;border:1px solid var(--line-2);border-radius:12px;overflow:hidden;background:var(--ground);position:relative}
+.win .app{height:100%}
+.win main{overflow:hidden}
+.nav-item{border:0;background:none;width:100%;text-align:left}
+.status.second{margin-top:-6px}
+.dot.warn{background:var(--warn)}
+.gbtn{display:inline-flex;align-items:center;gap:10px;height:var(--h-btn);padding:0 16px;border-radius:var(--pill);border:1px solid var(--line-2);background:var(--panel);font-weight:500;cursor:pointer}
+.gbtn.big{height:var(--h-btn-big);padding:0 22px;font-size:15px}
+.gbtn svg{width:18px;height:18px}
+.err{font-size:13px;color:var(--bad)}
+.pend{color:var(--warn)}
+.join{display:flex;gap:8px;align-items:end}
+.join .field{flex:1}
+.codebox{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.code-in.sm{font-size:20px;padding:12px 16px}
+.slot{display:grid;gap:12px;justify-items:start}
+.sheetbg{position:absolute;inset:0;background:rgba(10,37,64,.28);display:grid;place-items:center}
+.sheet{width:540px;background:var(--panel);border-radius:12px;border:1px solid var(--line);display:grid}
+.sheet .tabsrow{display:flex;border-bottom:1px solid var(--line);padding:0 18px}
+.sheet .tabsrow button{border:0;background:none;padding:14px 12px;font-weight:500;color:var(--muted);border-bottom:2px solid transparent}
+.sheet .tabsrow button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--primary)}
+.sheet .body{padding:20px 18px;display:grid;gap:14px}
+.sheet .foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--line)}
+.addp{display:flex;gap:10px;align-items:center;padding:6px 8px;border:0;background:none;width:100%;text-align:left;color:var(--soft-ink);font-weight:500;border-radius:8px}
+.addp .plus{width:28px;height:28px;border-radius:50%;border:1px solid var(--line-2);display:grid;place-items:center;font-size:18px;line-height:1}
+.acct{font-size:12px;color:var(--muted)}
+.devs{display:grid;gap:2px}
+.confirm{display:grid;gap:12px;padding:16px 18px;border-top:1px solid var(--line)}
+.confirm .row{justify-content:flex-end}
+</style>
+</head>
+<body>
+<div class="doc">
+<header>
+  <h1>Sign in with Google: three directions</h1>
+  <p>Static mocks of the account and pairing screens once accounts are Google sign-ins. Sign-in finishes in the browser and returns to the app. Signing in is optional: with no account the app plays solo, and progress made solo joins the account at the first sign-in. Ranks, names and addresses are sample data.</p>
+</header>
+
+<section class="opt" id="a">
+  <h2>A. Setup step and Profile</h2>
+  <p>Setup gains a sign-in step that can be skipped. Profile holds the account, the computers signed in, the pair and sign out. Sync state is a second status line in the sidebar.</p>
+  <div class="frames">
+    <figure><figcaption>A1. Setup, signed out</figcaption><div class="scroll"><div class="win" id="a1"></div></div></figure>
+    <figure><figcaption>A2. Setup, finishing sign-in in the browser</figcaption><div class="scroll"><div class="win" id="a2"></div></div></figure>
+    <figure><figcaption>A3. Profile, signed in, not paired yet</figcaption><div class="scroll"><div class="win" id="a3"></div></div></figure>
+    <figure><figcaption>A4. Profile, paired, offline, sign out asked</figcaption><div class="scroll"><div class="win" id="a4"></div></div></figure>
+  </div>
+</section>
+
+<section class="opt" id="b">
+  <h2>B. The Pair screen</h2>
+  <p>Setup stays as it is. The Pair screen leads: signed out, the partner's column asks for sign-in; signed in, it holds the invite and the join field. The account and sign out sit at the end of the Pair header. Sync state shows there too.</p>
+  <div class="frames">
+    <figure><figcaption>B1. Pair, signed out</figcaption><div class="scroll"><div class="win" id="b1"></div></div></figure>
+    <figure><figcaption>B2. Pair, finishing sign-in in the browser</figcaption><div class="scroll"><div class="win" id="b2"></div></div></figure>
+    <figure><figcaption>B3. Pair, signed in, no partner yet</figcaption><div class="scroll"><div class="win" id="b3"></div></div></figure>
+    <figure><figcaption>B4. Pair, paired, offline, account menu open</figcaption><div class="scroll"><div class="win" id="b4"></div></div></figure>
+  </div>
+</section>
+
+<section class="opt" id="c">
+  <h2>C. Account sheet from the sidebar</h2>
+  <p>The sidebar's own standing is the entry point: "Sign in" under the name when signed out, a sync mark when signed in, and "Add partner" in the partner's place. One sheet holds sign-in, the account, invite and join.</p>
+  <div class="frames">
+    <figure><figcaption>C1. Signed out, sheet open</figcaption><div class="scroll"><div class="win" id="c1"></div></div></figure>
+    <figure><figcaption>C2. Finishing sign-in in the browser</figcaption><div class="scroll"><div class="win" id="c2"></div></div></figure>
+    <figure><figcaption>C3. Signed in, account tab</figcaption><div class="scroll"><div class="win" id="c3"></div></div></figure>
+    <figure><figcaption>C4. Join with a used code</figcaption><div class="scroll"><div class="win" id="c4"></div></div></figure>
+  </div>
+</section>
+</div>
+
+<script>
+{
+const G = '<svg viewBox="0 0 18 18" aria-hidden="true"><path fill="#4285F4" d="M17.6 9.2c0-.6-.1-1.2-.2-1.7H9v3.3h4.8a4.1 4.1 0 0 1-1.8 2.7v2.2h2.9c1.7-1.6 2.7-3.9 2.7-6.5z"/><path fill="#34A853" d="M9 18c2.4 0 4.5-.8 6-2.2l-2.9-2.2c-.8.5-1.8.9-3.1.9-2.4 0-4.4-1.6-5.1-3.8H.9v2.3A9 9 0 0 0 9 18z"/><path fill="#FBBC05" d="M3.9 10.7a5.4 5.4 0 0 1 0-3.4V5H.9a9 9 0 0 0 0 8z"/><path fill="#EA4335" d="M9 3.6c1.3 0 2.5.5 3.4 1.3l2.6-2.6A9 9 0 0 0 .9 5l3 2.3C4.6 5.2 6.6 3.6 9 3.6z"/></svg>';
+const gbtn = (big = false) => `<button class="gbtn${big ? " big" : ""}">${G}Sign in with Google</button>`;
+const NAV = ["Today", "Ladder", "Pair", "Profile"];
+const me = { name: "Ada", art: "crab.png", rank: "Gold 2", rr: 64 };
+const jun = { name: "Jun", art: "turtle.png", rank: "Silver 3", rr: 88 };
+const emblem = '<svg class="rk" viewBox="0 0 20 20"><path d="M10 1l8 5v8l-8 5-8-5V6z" fill="#c9a227"/><path d="M10 5l4 5-4 5-4-5z" fill="#1d2b3a"/></svg>';
+const standing = (p, extra = "") =>
+  `<div class="pr"><img class="av" src="${p.art}" alt=""><div><b>${p.name}</b><small>${emblem}${p.rank}</small>${extra}</div><span class="num">${p.rr}</span></div>`;
+const status = (lines) =>
+  lines.map(([cls, text], i) => `<div class="status${i ? " second" : ""}"><span class="dot ${cls}"></span>${text}</div>`).join("");
+const READY = [["ready", "Claude Code ready"]];
+
+function side({ current = "Today", partner = standing(jun), meExtra = "", lines = READY } = {}) {
+  return `<nav class="side"><div class="brand"><img src="app-icon.svg" alt="">prepair</div>
+    ${NAV.map((n) => `<button class="nav-item" ${n === current ? 'aria-current="page"' : ""}>${n}${n === "Today" ? '<span class="count">3</span>' : ""}</button>`).join("")}
+    <div class="standings">${standing(me, meExtra)}${partner}${status(lines)}</div></nav>`;
+}
+const app = (sideHtml, mainHtml) => `<div class="app">${sideHtml}<main>${mainHtml}</main></div>`;
+const head = (title, end = "") => `<header class="page"><h1>${title}</h1>${end ? `<div class="end">${end}</div>` : ""}</header>`;
+const kv = (icon, label, value, action = "") =>
+  `<div class="kv">${icon || "<span></span>"}<span class="${icon ? "" : "muted"}">${icon ? `<b>${label}</b>` : label}</span><span class="${action ? "" : "span"}">${value}</span>${action}</div>`;
+const wiz = (body) => `<div class="app focus"><main><div class="wiz"><img src="app-icon.svg" alt=""><div class="step">${body}</div></div></main></div>`;
+const set = (id, html) => { document.getElementById(id).innerHTML = html; };
+const profileTop = `${head("Profile", '<button class="btn primary" disabled>Save profile</button>')}
+  <div class="field"><label>Display name</label><input value="Ada"></div>`;
+const devices = '<span class="devs"><span>This Mac, synced now</span><span class="muted">Windows PC, synced 3h ago</span></span>';
+const inviteRow = '<span class="codebox"><span class="num">KRAB-7Q4M</span></span>';
+const joinInput = '<input class="num" style="height:32px;border:1px solid var(--line-2);border-radius:8px;padding:0 10px;width:100%" placeholder="Partner\'s code">';
+
+// A
+set("a1", wiz(`<h1>Sync and pair</h1><p>Sign in to keep your rank on every computer and play against a friend.</p>
+  ${gbtn(true)}<button class="btn">Play without an account</button>`));
+set("a2", wiz(`<h1>Sync and pair</h1><p>Finish signing in in your browser.</p>
+  <div class="row"><button class="btn">Open the page again</button><button class="btn">Cancel</button></div>`));
+set("a3", app(side({ current: "Profile", partner: "", lines: [...READY, ["ready", "Synced"]] }),
+  `<section class="screen">${profileTop}
+  <div class="panel">
+    ${kv("", "Account", "ada.l@gmail.com, Google", '<button class="btn xs">Sign out</button>')}
+    ${kv("", "Computers", devices)}
+    ${kv("", "Invite", inviteRow, '<button class="btn xs">Copy</button>')}
+    ${kv("", "Join", joinInput, '<button class="btn xs">Join</button>')}
+  </div></section>`));
+set("a4", app(side({ current: "Profile", lines: [...READY, ["warn", "Offline, 2 to upload"]] }),
+  `<section class="screen">${profileTop}
+  <div class="panel">
+    ${kv("", "Account", "ada.l@gmail.com, Google", '<button class="btn xs" aria-pressed="true">Sign out</button>')}
+    <div class="confirm"><span>2 attempts on this computer have not uploaded. They upload the next time you sign in here.</span>
+      <div class="row"><button class="btn sm">Cancel</button><button class="btn sm primary">Sign out</button></div></div>
+    ${kv('<img class="av" src="turtle.png" alt="">', "Partner", "Jun, paired 2 Dec")}
+    ${kv("", "Computers", devices)}
+    ${kv("", "Sync", '<span class="pend">Offline, 2 attempts waiting</span>')}
+  </div></section>`));
+
+// B
+const vrow = (label, mine, theirs) => `<div class="vrow"><div><div><b>${mine}</b></div>${emblem}</div><div>${label}</div><div>${theirs}</div></div>`;
+const versus = (slot) => `<div class="versus">
+  <div class="vh"><img class="av" src="crab.png" alt=""><b>Ada</b></div><div class="vs">vs</div>
+  <div class="vh"><div class="slot">${slot}</div></div>
+  ${vrow("DSA", "Gold 2", '<span class="muted">-</span>')}
+  ${vrow("System design", "Gold 1", '<span class="muted">-</span>')}</div>`;
+set("b1", app(side({ current: "Pair", partner: "" }),
+  `<section class="screen">${head("Pair")}${versus(`<b>Sign in to pair</b>${gbtn()}<span class="acct">Progress on this computer joins your account.</span>`)}</section>`));
+set("b2", app(side({ current: "Pair", partner: "" }),
+  `<section class="screen">${head("Pair")}${versus('<b>Finish signing in in your browser</b><div class="row"><button class="btn sm">Open again</button><button class="btn sm">Cancel</button></div>')}</section>`));
+set("b3", app(side({ current: "Pair", partner: "", lines: [...READY, ["ready", "Synced"]] }),
+  `<section class="screen">${head("Pair", '<span class="acct">ada.l@gmail.com</span>')}${versus(`<b>Invite a partner</b>
+    <div class="codebox"><span class="code-in sm">KRAB-7Q4M</span><button class="btn sm">Copy</button></div>
+    <div class="join"><div class="field"><label>Or enter theirs</label><input placeholder="XXXX-XXXX"></div><button class="btn sm">Join</button></div>`)}</section>`));
+set("b4", app(side({ current: "Pair", lines: [...READY, ["warn", "Offline"]] }),
+  `<section class="screen">${head("Pair", '<span class="pend">Offline, 2 waiting</span><button class="btn sm">ada.l@gmail.com</button>')}
+  <div style="position:absolute;right:28px;top:76px;width:280px;z-index:2;padding:14px 16px;display:grid;gap:10px" class="panel">
+    <span class="acct">Signed in with Google</span>${devices}
+    <div class="row" style="justify-content:flex-end"><button class="btn xs">Sign out</button></div>
+  </div>
+  <div class="two even"><div class="panel feed"><h2>Activity</h2><ul class="list">
+    <li><div class="who"><img class="av" src="crab.png" alt="">You solved a drill in Hash Tracking</div><span class="num plus">+2</span><span class="num pend">waiting</span></li>
+    <li><div class="who"><img class="av" src="turtle.png" alt="">Jun mastered Inheritance and Polymorphism</div><span class="num plus">+24</span><span class="num muted">2h</span></li>
+    <li><div class="who"><img class="av" src="crab.png" alt="">You solved a question in Request Lifecycle</div><span class="num plus">+4</span><span class="num muted">3h</span></li>
+  </ul></div></div></section>`));
+
+// C
+const today = `<section class="screen">${head("Today")}<div class="panel" style="padding:18px"><h2>Next</h2><p class="muted" style="margin-top:6px">Hash Tracking, step 2 of 7: subproblem drills</p></div></section>`;
+const signInLink = '<button class="addp" style="padding:0;width:auto;font-size:12px">Sign in</button>';
+const addPartner = '<button class="addp"><span class="plus">+</span>Add partner</button>';
+const sheet = (tabs, tab, body, foot) => `<div class="sheetbg"><div class="sheet" role="dialog">
+  ${tabs.length ? `<div class="tabsrow">${tabs.map((t) => `<button aria-selected="${t === tab}">${t}</button>`).join("")}</div>` : ""}
+  <div class="body">${body}</div><div class="foot">${foot}</div></div></div>`;
+set("c1", app(side({ meExtra: signInLink, partner: "" }), today) + sheet([], "",
+  `<b>Sign in</b><span class="muted">Keeps your rank on every computer and lets you pair. Progress on this computer joins your account.</span><div>${gbtn(true)}</div>`,
+  '<button class="btn">Not now</button>'));
+set("c2", app(side({ meExtra: signInLink, partner: "" }), today) + sheet([], "",
+  `<b>Finish signing in in your browser</b><span class="muted">This closes by itself once you are signed in.</span>`,
+  '<button class="btn">Open the page again</button><button class="btn">Cancel</button>'));
+set("c3", app(side({ meExtra: '<div class="acct">Synced</div>', partner: addPartner }), today) + sheet(["Account", "Invite", "Join"], "Account",
+  `${kv("", "Signed in", "ada.l@gmail.com, Google")}${kv("", "Computers", devices)}${kv("", "Sync", "Synced now")}`,
+  '<button class="btn">Sign out</button><button class="btn primary">Done</button>'));
+set("c4", app(side({ meExtra: '<div class="acct">Synced</div>', partner: addPartner }), today) + sheet(["Account", "Invite", "Join"], "Join",
+  `<div class="field" style="max-width:none"><label>Partner's code</label><input class="num" value="KRAB-7Q4M"></div><div class="err">That code has been used. Ask for a new one.</div>`,
+  '<button class="btn">Close</button><button class="btn primary">Join</button>'));
+}
+</script>
+</body>
+</html>

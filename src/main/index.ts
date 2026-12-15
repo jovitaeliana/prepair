@@ -7,15 +7,18 @@ import { registerIpcHandlers } from "./ipc";
 import { openLadder } from "./ladder";
 import { notesHandlers, notesRoot, openNotesBundle, watchNotes } from "./notes";
 import { pageHandlers } from "./page";
-import { openSync } from "./sync";
+import { openSync, type Sync } from "./sync";
 import { startUpdates, updateMenuItems } from "./updates";
 
 /**
  * Replaces Electron's default menu, which binds Cmd+R to reload: a reload would wipe a running
- * recall match. Developer tools stay available in development only. Nothing here binds Cmd+T:
- * the renderer owns it for the sidebar's new tab, in text fields too.
+ * recall match. Developer tools, and sign-in and sign-out until the account screens exist, stay
+ * in development only. Nothing here binds Cmd+T: the renderer owns it for the sidebar's new tab,
+ * in text fields too.
  */
-function appMenu(): Menu {
+function appMenu(sync: Sync): Menu {
+  const report = (action: void | Promise<void>) =>
+    void Promise.resolve(action).catch((error: unknown) => console.error("Account menu:", error));
   const template: MenuItemConstructorOptions[] = [
     // The standard app menu, with "Check for Updates…" under About in the packaged app. Windows
     // has no Services or Hide.
@@ -41,7 +44,18 @@ function appMenu(): Menu {
     { role: "editMenu" },
     ...(app.isPackaged
       ? []
-      : [{ label: "Develop", submenu: [{ role: "toggleDevTools" as const }] }]),
+      : [
+          {
+            label: "Develop",
+            submenu: [
+              { role: "toggleDevTools" as const },
+              { type: "separator" as const },
+              { label: "Sign In", click: () => report(sync.handlers.signIn()) },
+              { label: "Cancel Sign-In", click: () => report(sync.handlers.cancelSignIn()) },
+              { label: "Sign Out", click: () => report(sync.handlers.signOut()) },
+            ],
+          },
+        ]),
     { role: "windowMenu" },
   ];
   return Menu.buildFromTemplate(template);
@@ -103,9 +117,9 @@ void app.whenReady().then(async () => {
     ...notesHandlers(notes),
     ...pageHandlers(),
     ...drillHandlers(ai.claude, () => ladder.importDrills()),
-    ...sync,
+    ...sync.handlers,
   });
-  Menu.setApplicationMenu(appMenu());
+  Menu.setApplicationMenu(appMenu(sync));
   createWindow();
   startUpdates();
   let watcher: FSWatcher | null = null;

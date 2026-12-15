@@ -8,10 +8,11 @@ import {
   activityEvent,
   character,
   fail,
+  getPlayer,
   membershipOf,
   membersOf,
-  playerBySecret,
   recentRrBucket,
+  requirePlayer,
   standingOf,
   storedTrackRank,
 } from "./model";
@@ -47,10 +48,10 @@ async function dissolve(ctx: MutationCtx, membership: Doc<"memberships">): Promi
  * Fails once the group is full.
  */
 export const createInvite = mutation({
-  args: { secret: v.string() },
+  args: {},
   returns: v.string(),
-  handler: async (ctx, { secret }) => {
-    const player = await playerBySecret(ctx, secret);
+  handler: async (ctx) => {
+    const player = await requirePlayer(ctx);
     const now = Date.now();
     let group: Id<"groups">;
     const membership = await membershipOf(ctx, player._id);
@@ -80,10 +81,10 @@ export const createInvite = mutation({
  * again. A player alone in a group of their own leaves it; one already paired cannot join.
  */
 export const join = mutation({
-  args: { secret: v.string(), code: v.string() },
+  args: { code: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const player = await playerBySecret(ctx, args.secret);
+    const player = await requirePlayer(ctx);
     const code = normalizeCode(args.code);
     const invite = await ctx.db
       .query("invites")
@@ -133,7 +134,7 @@ const partner = v.object({
  * scans attempts, so the caller's own attempts and wrong attempts by either player never re-run it.
  */
 export const view = query({
-  args: { secret: v.string() },
+  args: {},
   returns: v.object({
     pairedAt: v.union(v.number(), v.null()),
     code: v.union(v.string(), v.null()),
@@ -142,8 +143,10 @@ export const view = query({
       v.object({ id: v.string(), player: v.id("players"), at: v.number(), event: activityEvent }),
     ),
   }),
-  handler: async (ctx, { secret }) => {
-    const me = await playerBySecret(ctx, secret);
+  handler: async (ctx) => {
+    // Signed out, or signed in before `players.ensure`: nobody to pair yet.
+    const me = await getPlayer(ctx);
+    if (!me) return { pairedAt: null, code: null, partners: [], activity: [] };
     const membership = await membershipOf(ctx, me._id);
     if (!membership) return { pairedAt: null, code: null, partners: [], activity: [] };
     const [group, allMembers] = await Promise.all([

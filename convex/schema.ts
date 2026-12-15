@@ -9,15 +9,15 @@ import { v } from "convex/values";
 import { activityEvent, attempt, character, recentRrBucket, storedTrackRank, track } from "./model";
 
 export default defineSchema({
-  /** Identity and credentials only; changes only on profile update or account recovery. */
+  /**
+   * One per signed-in account. `tokenIdentifier` is the WorkOS identity as Convex reports it
+   * (issuer and user id), so every function finds the caller with `requirePlayer`.
+   */
   players: defineTable({
+    tokenIdentifier: v.string(),
     name: v.string(),
     character,
-    secretHash: v.string(),
-    recoveryHash: v.string(),
-  })
-    .index("by_secret", ["secretHash"])
-    .index("by_recovery", ["recoveryHash"]),
+  }).index("by_token", ["tokenIdentifier"]),
 
   /** Partner-visible standing. Patched only when ranks, mastery count or recent RR changes. */
   playerStandings: defineTable({

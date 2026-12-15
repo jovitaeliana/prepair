@@ -1,29 +1,35 @@
 /// <reference types="vite/client" />
-// Accounts, pairing and upload. The main process owns the Convex connection, so the device secret
-// never reaches the renderer and the renderer's CSP stays 'self'.
-// The local ladder log (src/main/ladder.ts) is the outbox: attempts are uploaded in log order, in
-// batches, and a cursor file records how many the server has confirmed. The server skips an
-// attempt it already has, so a crash between upload and cursor write, or a retried batch, never
-// counts twice. With no account, no server or no network the app works solo from the local log.
+// The signed-in account, upload and pair. The main process owns the WorkOS session
+// (src/main/auth.ts) and the Convex connection: one ConvexClient authenticated with setAuth, so
+// no token reaches the renderer and the renderer's CSP stays 'self'.
+// Each account has a folder on this machine, accounts/<key>/, holding its ladder log (the outbox)
+// and upload cursor; signed out, the app plays from the solo log. Attempts upload in log order, in
+// batches, and the cursor records how many the server has confirmed; the server skips an attempt
+// it already has, so a crash between upload and cursor write, or a retried batch, never counts
+// twice. The first time an account signs in on a machine, its history comes down from the
+// server, and solo play on a machine where nobody has signed in before joins it.
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { ConvexClient, ConvexHttpClient } from "convex/browser";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
-import { app, BrowserWindow, safeStorage } from "electron";
+import { app, BrowserWindow } from "electron";
 import { z } from "zod";
 import { api } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
 import type { IpcHandlers, LadderSnapshot, SyncStatus } from "../shared/ipc";
 import { type Attempt, loadRanks, playerStanding, rrSinceBuckets } from "../shared/ladder";
 import type { CharacterId, PlayerIdentity } from "../shared/view-models";
-import type { Ladder } from "./ladder";
+import { type Auth, type AuthUser, openAuth, SignInError, workosConfig } from "./auth";
+import { type Ladder, ladderPath, readLog } from "./ladder";
 
 type SyncHandlers = Pick<
   IpcHandlers,
   | "getLadder"
   | "getRecallResult"
-  | "createAccount"
-  | "recoverAccount"
+  | "signIn"
+  | "cancelSignIn"
+  | "signOut"
   | "updateAccount"
   | "createInvite"
   | "joinPair"
@@ -31,13 +37,41 @@ type SyncHandlers = Pick<
 
 type PairView = FunctionReturnType<typeof api.pairs.view>;
 
-const KEYCHAIN_MISSING =
-  "The system keychain is not available, so the account cannot be kept on this device";
+/** The signed-in player, once `players.ensure` has answered on this connection. */
+export interface SignedInPlayer {
+  playerId: Id<"players">;
+  /** The account's folder name on this machine; differs for every account. */
+  accountKey: string;
+  user: AuthUser;
+}
+
+/**
+ * What the multi-device sync builds on. The client is authenticated as `player()`; when the player
+ * changes (sign-in, sign-out, another account) listeners hear it before any work for the new
+ * player starts, and work begun for an earlier player should check `player()` before it writes.
+ */
+export interface SyncSession {
+  /** The authenticated client, or null when signed out or before the player is known. */
+  client(): ConvexClient | null;
+  player(): SignedInPlayer | null;
+  onPlayerChange(listener: (player: SignedInPlayer | null) => void): () => void;
+  /** A random id for this install, kept in device.json in the user data folder. */
+  readonly deviceId: string;
+  /** The signed-in account's folder on this machine (accounts/<key>), or null. */
+  accountDir(): string | null;
+}
+
+export interface Sync {
+  handlers: SyncHandlers;
+  session: SyncSession;
+}
 
 /** Attempts per upload; the server takes at most 100. */
 const BATCH = 50;
 /** Wait before uploading again after the server refused a batch for a reason other than shape. */
 const RETRY_MS = 30_000;
+/** Wait before asking for a token again after a refresh failed for a passing reason. */
+const REAUTH_MS = 15_000;
 
 /**
  * The deployment URL: PREPAIR_CONVEX_URL at run time (tests point it at a local backend), else
@@ -55,20 +89,14 @@ const IdentitySchema = z.object({
   character: CharacterSchema,
 });
 
-/** account.json: who this device plays as. The secret is encrypted with the OS keychain. */
-const AccountFileSchema = z.object({
-  v: z.literal(1),
-  name: z.string(),
-  character: CharacterSchema,
-  secret: z.string(),
-});
-
-interface Account extends PlayerIdentity {
-  secret: string;
-}
-
-/** sync.json: how many attempts at the start of the log the server has confirmed. */
+/** sync.json in an account folder: how many attempts at the start of its log the server has. */
 const CursorSchema = z.object({ uploaded: z.number().int().min(0) });
+/** joined.json in an account folder: the account's history came down to this machine. */
+const JoinedSchema = z.object({ playerId: z.string() });
+/** device.json: this install. */
+const DeviceSchema = z.object({ id: z.string().min(1) });
+/** solo-joined.json: solo play on this machine has joined an account, so later solo play stays. */
+const SoloJoinedSchema = z.object({ accountKey: z.string() });
 
 /** The server's error code and message, for errors it raised on purpose (convex/model.ts). */
 const ServerErrorSchema = z.object({ code: z.string(), message: z.string() });
@@ -87,23 +115,10 @@ function errorCode(error: unknown): string | null {
   return data.success ? data.data.code : null;
 }
 
-/** 32 random bytes as hex. */
-function randomHex(bytes: number): string {
-  return Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("hex");
-}
-
-/** A recovery code a person can copy: 20 characters in groups of four. */
-function recoveryCode(): string {
-  const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-  const chars = [...crypto.getRandomValues(new Uint8Array(20))].map(
-    (b) => alphabet[b % alphabet.length],
-  );
-  return chars.join("").replace(/(.{4})(?!$)/g, "$1-");
-}
-
-async function readJson(path: string): Promise<unknown> {
+async function readJson<T>(path: string, schema: z.ZodType<T>): Promise<T | null> {
   try {
-    return JSON.parse(await readFile(path, "utf8"));
+    const parsed = schema.safeParse(JSON.parse(await readFile(path, "utf8")));
+    return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
@@ -147,64 +162,60 @@ function pairOf(view: PairView | null): LadderSnapshot["pair"] {
 }
 
 /**
- * Opens the account on this device, if any, starts uploading and watching the pair, and returns
- * the ladder and pair IPC handlers.
+ * Opens the session saved on this machine, if any, starts uploading and watching the pair, and
+ * returns the ladder and account IPC handlers with the session the next sync stage builds on.
  */
-export async function openSync(ladder: Ladder): Promise<SyncHandlers> {
+export async function openSync(ladder: Ladder): Promise<Sync> {
   const userData = app.getPath("userData");
-  const accountPath = join(userData, "account.json");
-  const cursorPath = join(userData, "sync.json");
   const url = serverUrl();
+  const auth: Auth = await openAuth(workosConfig());
 
-  let account: Account | null = null;
-  // Why an account saved on this device cannot be used, if it cannot. The app then stays solo
-  // and says so, and only a recovery code (with a working keychain) replaces the account.
-  let locked: string | null = null;
-  const saved = AccountFileSchema.safeParse(await readJson(accountPath));
-  if (saved.success) {
-    if (!safeStorage.isEncryptionAvailable()) {
-      locked = KEYCHAIN_MISSING;
-    } else {
-      try {
-        const secret = safeStorage.decryptString(Buffer.from(saved.data.secret, "base64"));
-        account = { name: saved.data.name, character: saved.data.character, secret };
-      } catch (error) {
-        console.error("The account on this device could not be unlocked:", error);
-        locked = "The account on this device could not be unlocked";
-      }
-    }
+  let deviceId = (await readJson(join(userData, "device.json"), DeviceSchema))?.id;
+  if (!deviceId) {
+    deviceId = crypto.randomUUID();
+    await writeJson(join(userData, "device.json"), { id: deviceId });
   }
-  let uploaded = CursorSchema.safeParse(await readJson(cursorPath)).data?.uploaded ?? 0;
 
+  /** The account active on this machine: its folder, and the user it belongs to. */
+  let active: { key: string; dir: string; user: AuthUser } | null = null;
+  let player: SignedInPlayer | null = null;
+  let identity: PlayerIdentity | null = null;
+  let uploaded = 0;
   let client: ConvexClient | null = null;
+  let authenticated = false;
   let view: PairView | null = null;
   let unsubscribe: (() => void) | null = null;
   let connected = false;
   let lastError: string | null = null;
   let midnight: NodeJS.Timeout | null = null;
+  let retry: NodeJS.Timeout | null = null;
+  let reauth: NodeJS.Timeout | null = null;
+  const playerListeners = new Set<(player: SignedInPlayer | null) => void>();
 
-  const http = () => {
-    if (!url) throw new Error("No sync server is configured in this build");
-    return new ConvexHttpClient(url);
-  };
+  const identityPath = join(userData, "identity.json");
+  identity = await readJson(identityPath, IdentitySchema);
 
   async function snapshot(): Promise<LadderSnapshot> {
     const [mine, all] = await Promise.all([ladder.mine(), ladder.attempts()]);
     const pending = Math.max(0, all.length - uploaded);
-    const sync: SyncStatus = locked
-      ? { state: "locked", error: locked }
-      : !account
-        ? { state: "solo" }
-        : {
-            state: !connected ? "offline" : pending > 0 ? "syncing" : "synced",
-            pending,
-            error: lastError,
-          };
+    const sync: SyncStatus = !active
+      ? auth.signingIn()
+        ? { state: "signing-in" }
+        : { state: "signed-out", error: lastError }
+      : {
+          state: !connected || !player ? "offline" : pending > 0 ? "syncing" : "synced",
+          pending,
+          error: lastError,
+        };
     return {
       me: mine.standing,
       myActivity: mine.activity,
-      account: account && { name: account.name, character: account.character },
-      pair: pairOf(view),
+      account: active && {
+        email: active.user.email,
+        name: identity?.name ?? active.user.firstName ?? active.user.email.split("@")[0] ?? "",
+        character: identity?.character ?? "crab",
+      },
+      pair: active ? pairOf(view) : null,
       sync,
     };
   }
@@ -224,16 +235,23 @@ export async function openSync(ladder: Ladder): Promise<SyncHandlers> {
     });
   }
 
+  function setPlayer(next: SignedInPlayer | null): void {
+    if (player?.playerId === next?.playerId && player?.accountKey === next?.accountKey) return;
+    player = next;
+    for (const listener of playerListeners) listener(next);
+    changed();
+  }
+
   async function setUploaded(n: number): Promise<void> {
     uploaded = n;
-    await writeJson(cursorPath, { uploaded });
+    if (active) await writeJson(join(active.dir, "sync.json"), { uploaded });
     changed();
   }
 
   /** Uploads a batch; an attempt the server refuses as malformed is skipped, not retried forever. */
-  async function submit(c: ConvexClient, secret: string, batch: Attempt[]): Promise<void> {
+  async function submit(c: ConvexClient, batch: Attempt[]): Promise<void> {
     try {
-      await c.mutation(api.attempts.submit, { secret, attempts: batch });
+      await c.mutation(api.attempts.submit, { attempts: batch });
     } catch (error) {
       if (errorCode(error) !== "bad-input" || batch.length === 1) {
         if (errorCode(error) === "bad-input") {
@@ -242,16 +260,16 @@ export async function openSync(ladder: Ladder): Promise<SyncHandlers> {
         }
         throw error;
       }
-      for (const one of batch) await submit(c, secret, [one]);
+      for (const one of batch) await submit(c, [one]);
     }
   }
 
   let flushing = false;
   let again = false;
-  let retry: NodeJS.Timeout | null = null;
   async function flush(): Promise<void> {
     const c = client;
-    if (!c || !account) return;
+    const owner = player;
+    if (!c || !owner) return;
     if (flushing) {
       again = true;
       return;
@@ -261,10 +279,11 @@ export async function openSync(ladder: Ladder): Promise<SyncHandlers> {
       do {
         again = false;
         const all = await ladder.attempts();
-        while (uploaded < all.length && client === c) {
+        while (uploaded < all.length && client === c && player === owner) {
           const batch = all.slice(uploaded, uploaded + BATCH);
           // Waits while offline: the client sends queued mutations when it reconnects.
-          await submit(c, account.secret, batch);
+          await submit(c, batch);
+          if (player !== owner) return;
           await setUploaded(uploaded + batch.length);
         }
       } while (again);
@@ -291,12 +310,68 @@ export async function openSync(ladder: Ladder): Promise<SyncHandlers> {
     }, msToMidnight() + 1000);
   }
 
-  function watch(): void {
-    if (!client || !account) return;
+  /**
+   * The first sign-in of this account on this machine: its history comes down, and solo play
+   * joins it if no account has taken this machine's solo play before. The account log becomes
+   * the history in server order, then local attempts the server does not have, still to upload.
+   */
+  async function joinMachine(c: ConvexClient, key: string): Promise<void> {
+    const history: Attempt[] = [];
+    for (let after = 0; ; ) {
+      const page = await c.query(api.attempts.mine, { afterSeq: after });
+      history.push(...page.attempts);
+      after = page.lastSeq;
+      if (page.done) break;
+    }
+    const known = new Set(history.map((a) => a.id));
+    const soloJoined = join(userData, "solo-joined.json");
+    const solo = (await readJson(soloJoined, SoloJoinedSchema)) ? [] : await readLog(ladderPath());
+    const local = [...(await ladder.attempts()), ...solo].filter((a) => {
+      if (known.has(a.id)) return false;
+      known.add(a.id);
+      return true;
+    });
+    await ladder.replace([...history, ...local]);
+    await setUploaded(history.length);
+    if (!(await readJson(soloJoined, SoloJoinedSchema))) {
+      await writeJson(soloJoined, { accountKey: key });
+      if (solo.length > 0) await writeFile(ladderPath(), "", "utf8");
+    }
+  }
+
+  /** Once the client is authenticated: the player row, the first-sign-in join, then sync. */
+  async function ready(c: ConvexClient): Promise<void> {
+    const account = active;
+    if (!account || player) return;
+    try {
+      const me = await c.mutation(api.players.ensure, {
+        name: identity?.name ?? account.user.firstName ?? account.user.email.split("@")[0] ?? "",
+        character: identity?.character ?? "crab",
+      });
+      if (active !== account || client !== c) return;
+      identity ??= { name: me.name, character: me.character };
+      const joinedPath = join(account.dir, "joined.json");
+      if (!(await readJson(joinedPath, JoinedSchema))) {
+        await joinMachine(c, account.key);
+        await writeJson(joinedPath, { playerId: me.playerId });
+      }
+      if (active !== account || client !== c) return;
+      lastError = null;
+      setPlayer({ playerId: me.playerId, accountKey: account.key, user: account.user });
+      watch(c);
+      void flush();
+    } catch (error) {
+      lastError = serverError(error).message;
+      console.error("Setting up the signed-in player failed:", error);
+      changed();
+    }
+  }
+
+  function watch(c: ConvexClient): void {
     unsubscribe?.();
-    unsubscribe = client.onUpdate(
+    unsubscribe = c.onUpdate(
       api.pairs.view,
-      { secret: account.secret },
+      {},
       (next) => {
         view = next;
         changed();
@@ -310,37 +385,90 @@ export async function openSync(ladder: Ladder): Promise<SyncHandlers> {
   }
 
   function connect(): void {
-    if (!url || !account || client) return;
+    if (!url || !active || client) return;
     const c = new ConvexClient(url);
     client = c;
+    const authenticate = () =>
+      c.setAuth(
+        (args) => auth.fetchToken(args),
+        (isAuthenticated) => {
+          authenticated = isAuthenticated;
+          if (isAuthenticated) {
+            void ready(c);
+          } else if (auth.user() && client === c) {
+            // A refresh failed for a passing reason (offline, WorkOS down): ask again later.
+            if (reauth) clearTimeout(reauth);
+            reauth = setTimeout(() => {
+              reauth = null;
+              if (client === c && auth.user()) authenticate();
+            }, REAUTH_MS);
+          }
+          changed();
+        },
+      );
     c.subscribeToConnectionState((state) => {
       if (state.isWebSocketConnected === connected) return;
       connected = state.isWebSocketConnected;
       changed();
-      if (connected) void flush();
+      if (connected && authenticated) void flush();
     });
-    watch();
-    void flush();
+    authenticate();
   }
 
-  async function saveAccount(next: Account): Promise<void> {
-    if (!safeStorage.isEncryptionAvailable()) throw new Error(KEYCHAIN_MISSING);
-    await writeJson(accountPath, {
-      v: 1,
-      name: next.name,
-      character: next.character,
-      secret: safeStorage.encryptString(next.secret).toString("base64"),
-    });
-    account = next;
-    locked = null;
+  /** Makes the signed-in account active on this machine: its folder, log and cursor. */
+  async function activate(user: AuthUser): Promise<void> {
+    const key = auth.accountKey();
+    if (!key || active?.key === key) return;
+    const dir = join(userData, "accounts", key);
+    active = { key, dir, user };
+    await ladder.switchTo(join(dir, "ladder-attempts.jsonl"));
+    uploaded = (await readJson(join(dir, "sync.json"), CursorSchema))?.uploaded ?? 0;
+    connect();
+    changed();
   }
 
-  function requireAccount(): Account {
-    if (!account) throw new Error("No account on this device");
-    return account;
+  /** Back to solo play. The account's folder stays, so unsent attempts upload at next sign-in. */
+  async function deactivate(): Promise<void> {
+    if (!active) return;
+    active = null;
+    unsubscribe?.();
+    unsubscribe = null;
+    for (const timer of [retry, reauth, midnight]) if (timer) clearTimeout(timer);
+    retry = reauth = midnight = null;
+    const c = client;
+    client = null;
+    authenticated = false;
+    connected = false;
+    view = null;
+    setPlayer(null);
+    await c?.close();
+    await ladder.switchTo(ladderPath());
+    uploaded = 0;
+    changed();
   }
 
-  // Attempts made before this version, or lost to a crash between the drill log and this one.
+  // Account switches run one after another, so a sign-out never interleaves with a sign-in.
+  let transition: Promise<void> = Promise.resolve();
+  function follow(): Promise<void> {
+    transition = transition
+      .then(async () => {
+        const user = auth.user();
+        if (user && auth.accountKey() !== active?.key) {
+          await deactivate();
+          await activate(user);
+        } else if (!user && active) {
+          await deactivate();
+        }
+        changed();
+      })
+      .catch((error: unknown) => console.error("Switching accounts failed:", error));
+    return transition;
+  }
+  // Sign-in, sign-out, a session WorkOS ended, and a sign-in starting or ending.
+  auth.onChange(() => void follow());
+  await follow();
+  // Attempts made before this version, or lost to a crash between the drill log and this one,
+  // go to the log that is active now.
   await ladder.importDrills().catch((error: unknown) => {
     console.error("The drill log could not be read into the ladder log:", error);
   });
@@ -348,103 +476,92 @@ export async function openSync(ladder: Ladder): Promise<SyncHandlers> {
     changed();
     void flush();
   });
-  connect();
   app.on("will-quit", () => {
-    if (midnight) clearTimeout(midnight);
-    if (retry) clearTimeout(retry);
+    for (const timer of [retry, reauth, midnight]) if (timer) clearTimeout(timer);
     void client?.close();
   });
 
+  /** A one-shot authenticated client that fails at once when offline, for invite and join. */
+  async function oneShot(): Promise<ConvexHttpClient> {
+    if (!url) throw new Error("offline: No sync server is configured in this build");
+    if (!player) throw new Error("signed-out: Sign in first");
+    const token = await auth.fetchToken({ forceRefreshToken: false });
+    if (!token) throw new Error("offline: The session could not be refreshed");
+    const http = new ConvexHttpClient(url);
+    http.setAuth(token);
+    return http;
+  }
+
+  const session: SyncSession = {
+    client: () => (player ? client : null),
+    player: () => player,
+    onPlayerChange(listener) {
+      playerListeners.add(listener);
+      return () => playerListeners.delete(listener);
+    },
+    deviceId,
+    accountDir: () => active?.dir ?? null,
+  };
+
   return {
-    getLadder: snapshot,
+    session,
+    handlers: {
+      getLadder: snapshot,
 
-    getRecallResult: (subconceptId) => ladder.recallResult(z.string().parse(subconceptId)),
+      getRecallResult: (subconceptId) => ladder.recallResult(z.string().parse(subconceptId)),
 
-    async createAccount(identity) {
-      const { name, character } = IdentitySchema.parse(identity);
-      if (account || locked) throw new Error("This device already has an account");
-      // Checked before the server makes an account this device could not keep.
-      if (!safeStorage.isEncryptionAvailable()) throw new Error(KEYCHAIN_MISSING);
-      const secret = randomHex(32);
-      const code = recoveryCode();
-      try {
-        await http().mutation(api.accounts.create, {
-          name,
-          character,
-          secret,
-          recoveryCode: code,
-        });
-      } catch (error) {
-        throw serverError(error);
-      }
-      await saveAccount({ name, character, secret });
-      // Everything in the local log so far belongs to the new account.
-      await setUploaded(0);
-      connect();
-      return { recoveryCode: code };
-    },
-
-    async recoverAccount(code) {
-      const recovery = z.string().trim().min(1).max(64).parse(code);
-      if (account) throw new Error("This device already has an account");
-      if (!safeStorage.isEncryptionAvailable()) throw new Error(KEYCHAIN_MISSING);
-      const secret = randomHex(32);
-      try {
-        const player = await http().mutation(api.accounts.recover, {
-          recoveryCode: recovery,
-          secret,
-        });
-        // Read the account's history back, then keep any local attempts it does not have.
-        const history: Attempt[] = [];
-        for (let after = 0; ; ) {
-          const page = await http().query(api.attempts.mine, { secret, afterSeq: after });
-          history.push(...page.attempts);
-          after = page.lastSeq;
-          if (page.done) break;
+      async signIn() {
+        if (auth.user()) throw new Error("busy: Already signed in; sign out first");
+        try {
+          await auth.signIn();
+          lastError = null;
+          await follow();
+        } catch (error) {
+          lastError = error instanceof Error ? error.message : String(error);
+          changed();
+          throw error instanceof SignInError ? new Error(error.message) : error;
         }
-        const known = new Set(history.map((a) => a.id));
-        const local = (await ladder.attempts()).filter((a) => !known.has(a.id));
-        await ladder.replace([...history, ...local]);
-        await saveAccount({ name: player.name, character: player.character, secret });
-        await setUploaded(history.length);
-        connect();
-        return { name: player.name, character: player.character };
-      } catch (error) {
-        throw serverError(error);
-      }
-    },
+      },
 
-    async updateAccount(identity) {
-      const next = IdentitySchema.parse(identity);
-      if (!account) return;
-      await saveAccount({ ...account, ...next });
-      changed();
-      try {
-        await http().mutation(api.accounts.update, { secret: account.secret, ...next });
-      } catch (error) {
-        throw serverError(error);
-      }
-    },
+      async cancelSignIn() {
+        auth.cancelSignIn();
+      },
 
-    async createInvite() {
-      const { secret } = requireAccount();
-      try {
-        return { code: await http().mutation(api.pairs.createInvite, { secret }) };
-      } catch (error) {
-        throw serverError(error);
-      }
-    },
+      async signOut() {
+        await auth.signOut();
+        await follow();
+      },
 
-    async joinPair(code) {
-      const { secret } = requireAccount();
-      try {
-        await http().mutation(api.pairs.join, {
-          secret,
-          code: z.string().trim().min(1).max(32).parse(code),
-        });
-      } catch (error) {
-        throw serverError(error);
-      }
+      async updateAccount(next) {
+        const parsed = IdentitySchema.parse(next);
+        identity = parsed;
+        await writeJson(identityPath, parsed);
+        changed();
+        if (!player) return;
+        try {
+          await (await oneShot()).mutation(api.players.update, parsed);
+        } catch (error) {
+          throw serverError(error);
+        }
+      },
+
+      async createInvite() {
+        try {
+          return { code: await (await oneShot()).mutation(api.pairs.createInvite, {}) };
+        } catch (error) {
+          throw serverError(error);
+        }
+      },
+
+      async joinPair(code) {
+        try {
+          await (await oneShot()).mutation(api.pairs.join, {
+            code: z.string().trim().min(1).max(32).parse(code),
+          });
+        } catch (error) {
+          throw serverError(error);
+        }
+      },
     },
   };
 }
