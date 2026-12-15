@@ -7,7 +7,7 @@
 // marked then, with one judge request. The clock is src/main/clock.ts.
 import { createHash, randomInt, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { BrowserWindow } from "electron";
 import { z } from "zod";
 import { CURRICULUM_MAP } from "../content/map";
@@ -107,9 +107,32 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
 const hash = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
 
+/** Deterministic integer generator for stable option order within one game. */
+function seededInt(seed: string): (max: number) => number {
+  let a = Number.parseInt(hash(seed).slice(0, 8), 16) >>> 0;
+  return (max) => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) % max;
+  };
+}
+
+async function writeAtomic(path: string, content: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  const temp = `${path}.${randomUUID()}.tmp`;
+  await writeFile(temp, content, "utf8");
+  await rename(temp, path);
+}
+
 /** An item's view without its ref, under a title that names no subconcept or pattern. */
-function rankedView(item: ContentItem, title: string): RankedItemView {
-  const { ref: _ref, ...view } = publicView(item);
+function rankedView(
+  item: ContentItem,
+  title: string,
+  nextInt?: (max: number) => number,
+): RankedItemView {
+  const { ref: _ref, ...view } = publicView(item, nextInt);
   return { ...view, title };
 }
 
@@ -140,21 +163,56 @@ interface DueWork {
   title: string;
 }
 
+/** Static parts of an open game, cached per game id so option order and items stay stable. */
+interface CachedGameParts {
+  gameId: string;
+  items: (Candidate | null)[];
+  parts: Omit<GameView["parts"][number], "answer">[];
+}
+
 export function openGames(deps: GamesDeps): Games {
   const { ladder, engine, claude } = deps;
   const finishing = new Map<string, Promise<GameResult>>();
   const results = new Map<string, GameResult>();
+  let activeFolder = ladder.folder();
   let lastResult: GameResult | null = null;
   /** The open game's id as last read, for the synchronous assertNoGame. */
   let openId: string | null = null;
   let timer: NodeJS.Timeout | null = null;
   let dueRevision = 0;
+  let suppressChanged = 0;
+  let gameFileQueue: Promise<unknown> = Promise.resolve();
+  let cachedGame: CachedGameParts | null = null;
+  let cachedAnswers: { folder: string; gameId: string; answers: (Answer | null)[] } | null = null;
+  let cachedSeen: { folder: string; at: number } | null = null;
   let cachedDue: {
     folder: string;
     revision: number;
     day: number;
     promise: Promise<DueWork[]>;
   } | null = null;
+
+  /** Drops per-account caches and results whenever the active log switches folders. */
+  function syncFolder(): string {
+    const folder = ladder.folder();
+    if (folder !== activeFolder) {
+      activeFolder = folder;
+      results.clear();
+      lastResult = null;
+      openId = null;
+      cachedGame = null;
+      cachedAnswers = null;
+      cachedSeen = null;
+      cachedDue = null;
+    }
+    return folder;
+  }
+
+  function serializeGameFile<T>(task: () => Promise<T>): Promise<T> {
+    const run = gameFileQueue.then(task);
+    gameFileQueue = run.catch(() => undefined);
+    return run;
+  }
 
   /** Only the subconcepts a game draws from: the tier alone for placement, else up to it. */
   async function gameContent(track: Track, tier: Tier, cumulative: boolean): Promise<Subconcept[]> {
@@ -167,25 +225,41 @@ export function openGames(deps: GamesDeps): Games {
     return all.filter((s): s is Subconcept => s !== null);
   }
 
-  const savedPath = () => join(ladder.folder(), "game.json");
+  const savedPath = (folder = syncFolder()) => join(folder, "game.json");
 
   /** The saved answers of the open game, one per part; none for a game started elsewhere. */
-  async function loadAnswers(open: OpenGame): Promise<(Answer | null)[]> {
-    const saved = await readFile(savedPath(), "utf8")
+  async function loadAnswers(open: OpenGame, folder = syncFolder()): Promise<(Answer | null)[]> {
+    if (cachedAnswers && cachedAnswers.folder === folder && cachedAnswers.gameId === open.id) {
+      return cachedAnswers.answers;
+    }
+    const saved = await readFile(savedPath(folder), "utf8")
       .then((text) => SavedSchema.safeParse(JSON.parse(text)))
       .catch(() => null);
-    const answers = saved?.success && saved.data.gameId === open.id ? saved.data.answers : [];
-    return open.parts.map((_, i) => answers[i] ?? null);
+    const raw = saved?.success && saved.data.gameId === open.id ? saved.data.answers : [];
+    const answers = open.parts.map((_, i) => raw[i] ?? null);
+    if (ladder.folder() === folder) cachedAnswers = { folder, gameId: open.id, answers };
+    return answers;
   }
 
-  async function saveAnswers(gameId: string, answers: (Answer | null)[]): Promise<void> {
-    const path = savedPath();
-    await mkdir(join(path, ".."), { recursive: true });
-    await writeFile(`${path}.tmp`, JSON.stringify({ gameId, answers }), "utf8");
-    await rename(`${path}.tmp`, path);
+  async function saveAnswersUnlocked(
+    gameId: string,
+    answers: (Answer | null)[],
+    folder: string,
+  ): Promise<void> {
+    await writeAtomic(savedPath(folder), JSON.stringify({ gameId, answers }));
+    if (ladder.folder() === folder) cachedAnswers = { folder, gameId, answers: [...answers] };
+  }
+
+  function saveAnswers(
+    gameId: string,
+    answers: (Answer | null)[],
+    folder = syncFolder(),
+  ): Promise<void> {
+    return serializeGameFile(() => saveAnswersUnlocked(gameId, answers, folder));
   }
 
   async function openGame(): Promise<{ track: Track; open: OpenGame } | null> {
+    syncFolder();
     const { state } = await ladder.current();
     for (const track of TRACKS) {
       const open = state.games[track].open;
@@ -195,12 +269,14 @@ export function openGames(deps: GamesDeps): Games {
       }
     }
     openId = null;
+    cachedGame = null;
     return null;
   }
 
-  /** Each part's item; null for the oral defence and for items content no longer has. */
-  async function partItems(open: OpenGame): Promise<(Candidate | null)[]> {
-    return Promise.all(
+  /** Static items and views of `open`, cached per game id with seeded multiple-choice order. */
+  async function gameParts(open: OpenGame): Promise<CachedGameParts> {
+    if (cachedGame?.gameId === open.id) return cachedGame;
+    const items = await Promise.all(
       open.parts.map(async (part) => {
         if (part.category === "defence") return null;
         const subconcept = await subconceptContent(part.subconceptId);
@@ -210,10 +286,28 @@ export function openGames(deps: GamesDeps): Games {
         return subconcept && item ? { subconcept, item, category: part.category } : null;
       }),
     );
+    const parts = open.parts.map((part, index) => {
+      const title = partTitle(open.parts, index);
+      const coding = part.category === "defence" ? items[part.of] : items[index];
+      const nextInt = seededInt(`${open.id}:${index}`);
+      const item = !coding
+        ? missingView(title)
+        : part.category === "defence"
+          ? rankedView(defenceItem(coding, part.of), title, nextInt)
+          : rankedView(coding.item, title, nextInt);
+      return { index, category: part.category, title, item };
+    });
+    const built: CachedGameParts = { gameId: open.id, items, parts };
+    if (openId === open.id) cachedGame = built;
+    return built;
   }
 
-  async function gameView(track: Track, open: OpenGame): Promise<GameView> {
-    const [items, answers] = await Promise.all([partItems(open), loadAnswers(open)]);
+  function buildGameView(
+    track: Track,
+    open: OpenGame,
+    parts: CachedGameParts["parts"],
+    answers: readonly (Answer | null)[],
+  ): GameView {
     return {
       id: open.id,
       kind: open.kind,
@@ -223,17 +317,13 @@ export function openGames(deps: GamesDeps): Games {
       endsAt: open.endsAt,
       timeLeftMs: Math.max(0, open.endsAt - now()),
       passPercent: PASS_PERCENT,
-      parts: open.parts.map((part, index) => {
-        const title = partTitle(open.parts, index);
-        const coding = part.category === "defence" ? items[part.of] : items[index];
-        const item = !coding
-          ? missingView(title)
-          : part.category === "defence"
-            ? rankedView(defenceItem(coding, part.of), title)
-            : rankedView(coding.item, title);
-        return { index, category: part.category, title, answer: answers[index] ?? null, item };
-      }),
+      parts: parts.map((part) => ({ ...part, answer: answers[part.index] ?? null })),
     };
+  }
+
+  async function gameView(track: Track, open: OpenGame): Promise<GameView> {
+    const [{ parts }, answers] = await Promise.all([gameParts(open), loadAnswers(open)]);
+    return buildGameView(track, open, parts, answers);
   }
 
   /**
@@ -243,8 +333,12 @@ export function openGames(deps: GamesDeps): Games {
   function finish(track: Track, open: OpenGame, timedOut: boolean): Promise<GameResult> {
     const running = finishing.get(open.id);
     if (running) return running;
+    const folder = syncFolder();
     const run = (async (): Promise<GameResult> => {
-      const [items, answers] = await Promise.all([partItems(open), loadAnswers(open)]);
+      const [{ items }, answers] = await Promise.all([
+        gameParts(open),
+        serializeGameFile(() => loadAnswers(open, folder).then((a) => [...a])),
+      ]);
       const scores: PartScore[] = open.parts.map((part, i) =>
         (part.category === "defence" ? items[part.of] : items[i])
           ? { got: 0, of: 1 }
@@ -282,42 +376,57 @@ export function openGames(deps: GamesDeps): Games {
         tier: open.tier,
         results: scores,
       };
-      const recorded = await ladder.record([end]);
-      const step = recorded.steps[0];
-      const event = step?.events.find((e) => e.kind === "game");
-      if (!step || event?.kind !== "game") {
-        throw new Error("This game was already finished on another computer");
+      suppressChanged += 1;
+      try {
+        const recorded = await ladder.record([end]);
+        const step = recorded.steps[0];
+        const event = step?.events.find((e) => e.kind === "game");
+        if (!step || event?.kind !== "game") {
+          if (openId === open.id) openId = null;
+          throw new Error("This game was already finished on another computer");
+        }
+        if (openId === open.id) openId = null;
+        await serializeGameFile(async () => {
+          await rm(savedPath(folder), { force: true });
+          if (cachedAnswers?.folder === folder && cachedAnswers.gameId === open.id) {
+            cachedAnswers = null;
+          }
+        });
+        const games = step.state.games[track];
+        const result: GameResult = {
+          gameId: open.id,
+          kind: open.kind,
+          track,
+          tier: open.tier,
+          percent: event.percent,
+          passed: event.passed,
+          passPercent: PASS_PERCENT,
+          before: recorded.before[track],
+          after: recorded.after[track],
+          rrChange: step.rr,
+          cooldownUntil: open.kind === "promotion" && step.rr < 0 ? games.cooldownUntil : null,
+          nextProbe: open.kind === "placement" && event.passed ? games.placementNext : null,
+          timedOut,
+          parts: open.parts.map((part, i) => {
+            const s = scores[i];
+            const answered = answers[i] !== null;
+            return {
+              category: part.category,
+              title: partTitle(open.parts, i),
+              credit: answered && s && s.of > 0 ? s.got / s.of : answered ? null : 0,
+              feedback: feedback[i] ?? null,
+            };
+          }),
+        };
+        if (ladder.folder() === folder) {
+          if (cachedGame?.gameId === open.id) cachedGame = null;
+          results.set(open.id, result);
+          lastResult = result;
+        }
+        return result;
+      } finally {
+        suppressChanged -= 1;
       }
-      await rm(savedPath(), { force: true });
-      const games = step.state.games[track];
-      const result: GameResult = {
-        gameId: open.id,
-        kind: open.kind,
-        track,
-        tier: open.tier,
-        percent: event.percent,
-        passed: event.passed,
-        passPercent: PASS_PERCENT,
-        before: recorded.before[track],
-        after: recorded.after[track],
-        rrChange: step.rr,
-        cooldownUntil: open.kind === "promotion" && step.rr < 0 ? games.cooldownUntil : null,
-        nextProbe: open.kind === "placement" && event.passed ? games.placementNext : null,
-        timedOut,
-        parts: open.parts.map((part, i) => {
-          const s = scores[i];
-          const answered = answers[i] !== null;
-          return {
-            category: part.category,
-            title: partTitle(open.parts, i),
-            credit: answered && s && s.of > 0 ? s.got / s.of : answered ? null : 0,
-            feedback: feedback[i] ?? null,
-          };
-        }),
-      };
-      results.set(open.id, result);
-      lastResult = result;
-      return result;
     })();
     finishing.set(open.id, run);
     void run
@@ -498,17 +607,22 @@ export function openGames(deps: GamesDeps): Games {
     timer.unref();
   }
 
-  const seenPath = () => join(ladder.folder(), "ranked-seen.json");
+  const seenPath = (folder = syncFolder()) => join(folder, "ranked-seen.json");
 
   /** Weekly drops shown already: up to this time. */
   async function dropsSeenAt(): Promise<number> {
-    const seen = await readFile(seenPath(), "utf8")
+    const folder = syncFolder();
+    if (cachedSeen?.folder === folder) return cachedSeen.at;
+    const seen = await readFile(seenPath(folder), "utf8")
       .then((text) => SeenSchema.safeParse(JSON.parse(text)))
       .catch(() => null);
-    return seen?.success ? seen.data.dropsSeenAt : 0;
+    const at = seen?.success ? seen.data.dropsSeenAt : 0;
+    if (ladder.folder() === folder) cachedSeen = { folder, at };
+    return at;
   }
 
   async function status(): Promise<RankedStatus> {
+    syncFolder();
     await settle();
     const found = await openGame();
     const { state: folded, due, drops: recorded } = await ladder.current();
@@ -535,7 +649,7 @@ export function openGames(deps: GamesDeps): Games {
   let lastJson = "";
   /** Pushes rankedChanged when the status, less the ticking time left, changed. */
   function changed(): void {
-    if (queued) return;
+    if (suppressChanged > 0 || queued) return;
     queued = true;
     setImmediate(() => {
       queued = false;
@@ -557,9 +671,12 @@ export function openGames(deps: GamesDeps): Games {
   }
 
   ladder.onChange(() => {
+    syncFolder();
     dueRevision += 1;
     changed();
   });
+  // Populate openId right away so assertNoGame sees an open game before the first setImmediate.
+  void openGame().catch(() => undefined);
 
   async function current(gameId: string): Promise<{ track: Track; open: OpenGame }> {
     await settle();
@@ -643,26 +760,28 @@ export function openGames(deps: GamesDeps): Games {
 
       async answerGamePart(gameId, part, answerInput) {
         deps.assertCanWrite();
+        const folder = syncFolder();
         const { track, open } = await current(gameId);
         if (now() > open.endsAt) {
           await finish(track, open, true);
           throw new Error("Time is up");
         }
         const answer = AnswerSchema.parse(answerInput);
-        const view = await gameView(track, open);
-        const shown = view.parts[part];
+        const { parts } = await gameParts(open);
+        const shown = parts[part];
         if (!shown) throw new Error(`The game has no part ${part + 1}`);
         if (shown.item.kind !== answer.kind) {
           throw new Error(`Part ${part + 1} takes a ${shown.item.kind} answer`);
         }
-        const answers = view.parts.map((p) => p.answer);
-        answers[part] = answer;
-        await saveAnswers(gameId, answers);
+        const answers = await serializeGameFile(async () => {
+          if (ladder.folder() !== folder) throw new Error("No such game");
+          const next = [...(await loadAnswers(open, folder))];
+          next[part] = answer;
+          await saveAnswersUnlocked(gameId, next, folder);
+          return next;
+        });
         changed();
-        return {
-          ...view,
-          parts: view.parts.map((p) => (p.index === part ? { ...p, answer } : p)),
-        };
+        return buildGameView(track, open, parts, answers);
       },
 
       async runGameCode(gameId, part, program, entry) {
@@ -679,6 +798,7 @@ export function openGames(deps: GamesDeps): Games {
 
       async finishGame(gameId) {
         deps.assertCanWrite();
+        syncFolder();
         const known = results.get(gameId);
         if (known) return known;
         const { track, open } = await current(gameId);
@@ -686,6 +806,7 @@ export function openGames(deps: GamesDeps): Games {
       },
 
       async getGameResult(gameId) {
+        syncFolder();
         const found = results.get(gameId) ?? (await finishing.get(gameId));
         if (!found) throw new Error("No result for this game on this computer");
         return found;
@@ -704,8 +825,10 @@ export function openGames(deps: GamesDeps): Games {
       },
 
       async markDropsSeen() {
-        await mkdir(ladder.folder(), { recursive: true });
-        await writeFile(seenPath(), JSON.stringify({ dropsSeenAt: now() }), "utf8");
+        const folder = syncFolder();
+        const seenAt = now();
+        await writeAtomic(seenPath(folder), JSON.stringify({ dropsSeenAt: seenAt }));
+        if (ladder.folder() === folder) cachedSeen = { folder, at: seenAt };
         changed();
       },
 
