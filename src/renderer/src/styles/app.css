@@ -1113,8 +1113,11 @@ button.cl {
 /* A staged item (Drill.tsx isStaged) fills its pane: the stem takes what it needs, up to about
    two thirds of it, and scrolls inside itself past that; the questions keep the rest and scroll
    beneath it, so the whole program stays in view where it can. Below
-   the minimum height the pane around it scrolls instead. */
+   the minimum height the pane around it scrolls instead. In a game or due work the drill is
+   also a .ws, a grid, which would split the height evenly, so the column is set here. */
 .drill.staged {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 240px;
   gap: var(--s12);

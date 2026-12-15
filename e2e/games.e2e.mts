@@ -67,6 +67,8 @@
 // - Navigation, Settings, the account sheet or the assistant stay usable during a game or due
 //   work: "promotion pass" and "reimplementation and spaced review".
 // - The coding part's Run does nothing: "promotion pass".
+// - A trace or triggers part splits its height evenly between the program and the questions, so
+//   the program is cut short while the questions have room to spare: "promotion pass".
 // - Claude Code not ready when a game needs the judge: the game does not start and the card says
 //   why: "Claude Code not ready".
 // - The offers on Today and the Ladder show the wrong state (available, cooling down with its
@@ -215,6 +217,32 @@ async function lockInAll(
     await pageOf(p).getByRole("button", { name, exact: true }).click();
   }
   await pageOf(p).getByTestId("game-result").waitFor({ timeout: 300_000 });
+}
+
+/**
+ * The trace or triggers part on screen gives its stem the height it needs before the questions:
+ * the stem is cut short only once the questions are down to their minimum share (app.css
+ * `.drill.staged`).
+ */
+async function stemComesFirst(p: Player): Promise<void> {
+  const layout = await pageOf(p).evaluate(() => {
+    const drill = document.querySelector<HTMLElement>(".drill.staged");
+    const stem = drill?.querySelector<HTMLElement>(":scope > .stem");
+    const questions = drill?.querySelector<HTMLElement>(":scope > .qs");
+    if (!drill || !stem || !questions) return null;
+    return {
+      display: getComputedStyle(drill).display,
+      stemCut: stem.scrollHeight - stem.clientHeight,
+      questions: questions.clientHeight,
+      least: Math.max(0.34 * drill.clientHeight, 150),
+    };
+  });
+  assert.ok(layout, "a stem over questions");
+  assert.equal(layout.display, "flex", "a column, not .ws's grid");
+  assert.ok(
+    layout.stemCut <= 1 || layout.questions <= layout.least + 1,
+    `the stem is cut by ${layout.stemCut}px while the questions have ${layout.questions}px (least ${layout.least}px)`,
+  );
 }
 
 /** Ends the game on screen through the rail's End game and its confirmation. */
@@ -764,6 +792,8 @@ test("promotion pass", async () => {
     }
     const name = named[part];
     if (name) await shot(p, name);
+    // Parts 0 to 4 are the three traces and the two triggers.
+    if (part < 5) await stemComesFirst(p);
   });
   assert.equal(await outcome(p), "promoted");
   await shot(p, "res-promoted");
