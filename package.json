@@ -1,6 +1,6 @@
 {
   "name": "prepair",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Ranked interview prep ladder for a pair of players",
   "main": "./out/main/index.js",
