@@ -18,12 +18,12 @@ files:
   - "!node_modules/prettier/**"
 electronLanguages: [en]
 mac:
-  # One build runs on Apple Silicon and Intel, so there is one download and one update file.
+  # Apple Silicon only. Intel Macs are not supported.
   target:
     - target: dmg
-      arch: universal
+      arch: arm64
     - target: zip
-      arch: universal
+      arch: arm64
   icon: build/icon.icns
   category: public.app-category.education
   artifactName: ${productName}-${version}-mac.${ext}

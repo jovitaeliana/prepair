@@ -22,7 +22,7 @@ bun run test:e2e:host   # two recall matches and one assistant question straight
 bun run test:e2e:app    # builds, then drives the app window: setup, every screen, the sidebar, drills, one match
 bun run test:e2e:pair   # builds, then app windows sign in, pair and sync over a local Convex backend and the WorkOS emulator
 bun run package         # builds prepair.app, prepair.dmg, the update zip and latest.json into release/
-bun run test:packaged   # packages, then opens both slices of the app as Finder would and plays a drill
+bun run test:packaged   # packages, then opens the app as Finder would and plays a drill
 bun run package:win     # Windows only: release/prepair-setup.exe and latest.yml
 bun run test:packaged:win # Windows only: packages, then runs the same check on release/win-unpacked
 bun run test:update     # builds versions 1.0.0 and 1.0.1 and updates one to the other (about 5 min)
@@ -187,7 +187,7 @@ A deployment needs its env set before a push: `WORKOS_CLIENT_ID`, and `WORKOS_AP
 
 ## Release
 
-On macOS prepair ships as a universal app (Apple Silicon and Intel in one bundle), so there is one download and one update file.
+On macOS prepair ships for Apple Silicon only; Intel Macs are not supported.
 On Windows it ships as an unsigned x64 NSIS installer, `prepair-setup.exe`, that installs for the current user without an administrator prompt.
 `electron-builder.yml` configures both.
 `bun run package` writes `release/prepair.dmg`, `release/prepair-<version>-mac.zip` and `release/latest.json`, which `scripts/release/manifest.ts` writes with the zip's size and SHA-512.
@@ -240,7 +240,7 @@ A failure leaves the installed app as it was.
 The one unguarded moment is between the installer's two renames, a few microseconds: if the installer is killed exactly then, prepair is missing from Applications and `.prepair-old.app` next to it is the old app.
 Tests build with `MAIN_VITE_UPDATE_FEED` to point the app at a local server.
 
-`bun run test:packaged` opens `release/mac-universal/prepair.app` through Launch Services, as Finder does, once per slice (x86_64 under Rosetta), with launchd's environment and no shell PATH; it checks the window, a code drill marked by Pyodide, Claude Code detection, the notes folder and the Pyodide cache, and writes screenshots and `result.json` to `artifacts/packaged/<timestamp>/`.
+`bun run test:packaged` opens `release/mac-arm64/prepair.app` through Launch Services, as Finder does, with launchd's environment and no shell PATH; it checks the window, a code drill marked by Pyodide, Claude Code detection, the notes folder and the Pyodide cache, and writes screenshots and `result.json` to `artifacts/packaged/<timestamp>/`.
 In macOS CI, where Claude Code is installed but not signed in, `PREPAIR_CHECK_CLAUDE=installed` accepts a signed-out Claude Code.
 `bun run test:packaged:win` runs the same check on `release/win-unpacked/prepair.exe`; in Windows CI Claude Code is not installed and `PREPAIR_CHECK_CLAUDE=missing` expects detection to say so cleanly.
 The Windows build, check and updater are written but have not yet run on a Windows machine.

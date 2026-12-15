@@ -312,7 +312,7 @@ async function expectNoInstall(
 before(async () => {
   mkdirSync(artifactDir, { recursive: true });
   run("node_modules/.bin/electron-vite", ["build"], { MAIN_VITE_UPDATE_FEED: feedUrl });
-  const arch = process.arch === "arm64" ? "--arm64" : "--x64";
+  const arch = "--arm64";
   const builder = "node_modules/.bin/electron-builder";
   run(builder, [
     "--mac",

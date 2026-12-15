@@ -1,9 +1,9 @@
 // Checks the packaged app as a player gets it, on a fresh profile and notes folder in temp
 // directories, with update checks off (PREPAIR_NO_UPDATES); the test reaches its window over the
 // DevTools port. Screenshots and result.json go to artifacts/packaged/<timestamp>/.
-// - macOS: release/mac-universal/prepair.app, built by `bun run test:packaged`. It is opened with
-//   `open`, through Launch Services as Finder opens it, so it gets launchd's environment and no
-//   shell PATH. Each slice of the universal app runs in turn (x86_64 under Rosetta).
+// - macOS: release/mac-arm64/prepair.app (Apple Silicon only), built by `bun run test:packaged`.
+//   It is opened with `open`, through Launch Services as Finder opens it, so it gets launchd's
+//   environment and no shell PATH.
 // - Windows: release/win-unpacked/prepair.exe, built by `bun run test:packaged:win`, started
 //   directly. Written for CI and not yet run on a Windows machine.
 //
@@ -20,7 +20,6 @@
 //   clean "missing".
 // - The notes folder is not created or seeded (content chunks missing): no index.md.
 // - The update check runs under test: update.log exists.
-// - The universal merge broke the Intel slice: the x86_64 pass fails.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -38,7 +37,7 @@ declare global {
 
 const root = join(import.meta.dirname, "..");
 const windows = process.platform === "win32";
-const bundle = join(root, "release", "mac-universal", "prepair.app");
+const bundle = join(root, "release", "mac-arm64", "prepair.app");
 const executable = windows
   ? join(root, "release", "win-unpacked", "prepair.exe")
   : join(bundle, "Contents", "MacOS", "prepair");
@@ -58,7 +57,6 @@ const claudeStates: ClaudeStatus["state"][] =
 
 interface SliceResult {
   arch: string;
-  translated: boolean;
   version: string;
   claude: ClaudeStatus;
   drill: {
@@ -139,8 +137,6 @@ async function start(
   }
   execFileSync("open", [
     "-n",
-    "--arch",
-    arch,
     "--env",
     "PREPAIR_NO_UPDATES=1",
     "--env",
@@ -176,28 +172,19 @@ async function attach(userData: string): Promise<{ browser: Browser; page: Page 
   return { browser, page };
 }
 
-for (const arch of windows ? ["x64"] : ["arm64", "x86_64"]) {
+for (const arch of [windows ? "x64" : "arm64"]) {
   test(`the ${arch} app opens as a player opens it and works`, async () => {
     mkdirSync(artifactDir, { recursive: true });
     const started = Date.now();
     const userData = mkdtempSync(join(tmpdir(), "prepair-packaged-"));
     const notesParent = mkdtempSync(join(tmpdir(), "prepair-packaged-notes-"));
     const notesDir = join(notesParent, "prepair");
-    const { pid, stop } = await start(arch, userData, notesDir);
+    const { stop } = await start(arch, userData, notesDir);
     const { browser, page } = await attach(userData);
     try {
       await page.waitForSelector("h1", { timeout: 60_000 });
       await page.screenshot({ path: join(artifactDir, `${arch}-1-window.png`) });
 
-      // Rosetta marks a translated process with P_TRANSLATED in its flags.
-      let translated = false;
-      if (!windows) {
-        const flags = execFileSync("ps", ["-o", "flags=", "-p", String(pid)], {
-          encoding: "utf8",
-        });
-        translated = (Number.parseInt(flags.trim(), 16) & 0x20000) !== 0;
-        assert.equal(translated, arch === "x86_64", `main process flags ${flags.trim()}`);
-      }
       const { version } = await page.evaluate(() => window.prepair.getAppInfo());
 
       const claude = await page.evaluate(() => window.prepair.detectClaude());
@@ -242,7 +229,6 @@ for (const arch of windows ? ["x64"] : ["arm64", "x86_64"]) {
 
       results.push({
         arch,
-        translated,
         version,
         claude,
         drill,
