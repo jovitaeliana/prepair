@@ -1,7 +1,8 @@
 // The app shell: first-run setup gate, the left sidebar (full or rail), the main pane with page
 // history, and the right sidebar of notes and assistant threads. A running recall match, a ranked
 // game or open due work covers the main pane and locks both sidebars, Settings and history until
-// it ends. A game's result takes the whole window until the player continues.
+// it ends. A game's result takes the whole window until the player continues. What's new waits
+// until none of those, setup or the session cover is up.
 import {
   lazy,
   Suspense,
@@ -20,6 +21,7 @@ import { SessionCover } from "./components/SessionCover";
 import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { SidePanel } from "./components/SidePanel";
+import { WhatsNew } from "./components/WhatsNew";
 import { recallOutcome, sessionBlocked, sessionBlocks, useRanked, useSessionStatus } from "./data";
 import { useDueSession } from "./due";
 import { shortcutKey } from "./platform";
@@ -30,6 +32,7 @@ import { Setup } from "./screens/Setup";
 import { Today } from "./screens/Today";
 import { type AppShell, AppShellContext } from "./shell";
 import { setOpen, useSidebarLayout } from "./sidebar";
+import { loadWhatsNew, useWhatsNew } from "./whats-new";
 
 // Keep the two initial screens (Setup and Today) eager; load secondary screens on navigation.
 const Ladder = lazy(() => import("./screens/Ladder").then((m) => ({ default: m.Ladder })));
@@ -94,6 +97,12 @@ export function App() {
         : null;
 
   useEffect(recheckClaude, []);
+  useEffect(() => {
+    window.prepair.getAppInfo().then(
+      (info) => loadWhatsNew(info.version),
+      (e: unknown) => console.error("The app version did not load:", e),
+    );
+  }, []);
 
   // Each move lands where the player left that page, or at the top of a new one.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs on each move by design
@@ -208,7 +217,19 @@ export function App() {
   const right = sidePanel.open && !lockedBy ? `${sidePanel.width}px` : "var(--side-strip)";
   // Under the session cover the app stays mounted, so work in progress keeps its state, but
   // takes no focus, clicks or keys.
-  const covered = sessionBlocks(useSessionStatus());
+  const session = useSessionStatus();
+  const covered = sessionBlocks(session);
+  const walk = useWhatsNew();
+  // Only once ranked status and the session are known, so it cannot open just before a game
+  // resumes or the cover goes up.
+  const walkShown =
+    walk !== null &&
+    entry !== null &&
+    !lockedBy &&
+    ranked !== null &&
+    session !== null &&
+    !covered &&
+    profile?.setupComplete === true;
 
   return (
     <AppShellContext.Provider value={shell}>
@@ -251,6 +272,7 @@ export function App() {
           <Settings />
         </div>
       )}
+      {walkShown && <WhatsNew walk={walk} />}
       <SessionCover />
     </AppShellContext.Provider>
   );

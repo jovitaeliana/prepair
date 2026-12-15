@@ -47,6 +47,11 @@ export function saveProfile(profile: LocalProfile): void {
   for (const listener of listeners) listener();
 }
 
+/** Whether first-run setup is done, for code outside React. */
+export function setupComplete(): boolean {
+  return current?.setupComplete ?? false;
+}
+
 /** The saved profile, or null before first-run setup has saved one. */
 export function useProfile(): LocalProfile | null {
   return useSyncExternalStore(

@@ -22,6 +22,7 @@ import {
 import { dayMonth } from "../format";
 import { closeSettings, openSettings, type SettingsSection, useSettings } from "../settings";
 import { useAppShell } from "../shell";
+import { openWhatsNew } from "../whats-new";
 import { Check, ClaudeGuidance, claudeStatusText } from "./Claude";
 import { Icon, type IconName } from "./Icon";
 
@@ -185,6 +186,20 @@ function ProfileSection() {
           }}
         >
           Run setup again
+        </button>
+      </Row>
+      <Row name="What's new" description="The changes in each version.">
+        <button
+          type="button"
+          className="btn xs"
+          disabled={!version}
+          onClick={() => {
+            if (!version) return;
+            closeSettings();
+            openWhatsNew(version);
+          }}
+        >
+          Open
         </button>
       </Row>
       <Row name="Version">

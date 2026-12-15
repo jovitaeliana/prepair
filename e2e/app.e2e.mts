@@ -56,15 +56,18 @@
 //   screenshots each of them.
 //
 // Ways What's new can fail, and the test that covers each ("what's new ..."):
-// - It shows on a fresh install, or never after an update from an older profile (one from 0.2.0
-//   stored no last seen version), or misses versions skipped between launches.
+// - It shows on a fresh install ("first-run setup"), or never after an update from an older
+//   profile (one from 0.2.0 stored no last seen version), or misses versions skipped between
+//   launches.
 // - It shows again once closed, or does not close with Done or Esc.
 // - Back and Next do not walk the steps in order, oldest version first.
 // - An action leads nowhere: it shows when there is nothing to do, or does not close the
 //   walkthrough and go there.
 // - It opens over setup, a recall match, a ranked game, due work or the active-computer cover
-//   instead of waiting: setup here, the match in the recall match test, a game in
-//   e2e/games.e2e.mts and the cover in e2e/account.e2e.mts.
+//   instead of waiting. Notes queue only at launch, and Settings is locked during a match and due
+//   work, so those two cannot be open under it; setup not done is a fresh install, which sees
+//   none ("first-run setup"). A game resumed at launch is in e2e/games.e2e.mts and the cover in
+//   e2e/account.e2e.mts.
 // - It cannot be opened again from Settings.
 //
 // Runs under Node's test runner, not Bun: Playwright's Electron launch hangs under Bun.
@@ -339,6 +342,117 @@ test("first-run setup", async () => {
   // Claude Code is ready, so Settings carries no problem mark.
   await sidebar.getByRole("button", { name: "Settings", exact: true }).waitFor();
   assert.equal(await sidebar.getByTestId("settings-problem").count(), 0);
+  // Skipping declined placement in both tracks, for good.
+  const ranked = await page.evaluate(() => window.prepair.getRanked());
+  assert.equal(ranked.tracks.dsa.placement, null);
+  assert.equal(ranked.tracks["system-design"].placement, null);
+  // A fresh install sees no What's new: it has seen this version.
+  const version = (await page.evaluate(() => window.prepair.getAppInfo())).version;
+  await until("this version to be seen", async () => (await whatsNewSeen()) === version);
+  assert.equal(await whatsNew().count(), 0);
+});
+
+const whatsNew = () => page.getByTestId("whats-new");
+const whatsNewSeen = () =>
+  page.evaluate(() => {
+    const raw = localStorage.getItem("prepair.whatsNew.v1");
+    return raw === null ? undefined : (JSON.parse(raw) as { seen: string | null }).seen;
+  });
+
+/** Every step's version and title, oldest first, from the notes file (src/shared/whats-new.ts). */
+function notesUpTo(version: string): { version: string; title: string }[] {
+  const script = `import { notesBetween } from "./src/shared/whats-new.ts";
+console.log(JSON.stringify(notesBetween(null, ${JSON.stringify(version)}).flatMap((n) => n.steps.map((s) => ({ version: n.version, title: s.title })))));`;
+  return JSON.parse(execFileSync("bun", ["-e", script], { cwd: root }).toString());
+}
+
+/** The step on screen: "<version>/<title>". */
+async function walkStep(): Promise<string> {
+  const version = /What's new in (\S+)/.exec((await whatsNew().locator("h2").textContent()) ?? "");
+  return `${version?.[1]}/${await whatsNew().locator("h3").textContent()}`;
+}
+
+/** Moves the walkthrough to a step with Back or Next. */
+async function walkTo(steps: string[], target: string): Promise<void> {
+  const to = steps.indexOf(target);
+  assert.ok(to >= 0, `a step ${target}`);
+  for (let at = steps.indexOf(await walkStep()); at !== to; at += at < to ? 1 : -1) {
+    await whatsNew()
+      .getByRole("button", { name: at < to ? "Next" : "Back" })
+      .click();
+  }
+  assert.equal(await walkStep(), target);
+}
+
+test("what's new: after an update from a 0.2.0 profile, closed for good, and from Settings", async () => {
+  const version = (await page.evaluate(() => window.prepair.getAppInfo())).version;
+  const steps = notesUpTo(version).map((s) => `${s.version}/${s.title}`);
+  assert.ok(steps.length > 0, `notes up to ${version}`);
+  // A profile from 0.2.0: setup done and no last seen version. Every version's steps show,
+  // oldest first, with Back and Next.
+  await page.evaluate(() => localStorage.removeItem("prepair.whatsNew.v1"));
+  await page.reload();
+  await whatsNew().waitFor();
+  assert.equal(await walkStep(), steps[0]);
+  assert.match((await whatsNew().textContent()) ?? "", new RegExp(`1 of ${steps.length}`));
+  await capture("whats-new-first-step");
+  const seen: string[] = [await walkStep()];
+  for (let i = 1; i < steps.length; i++) {
+    await whatsNew().getByRole("button", { name: "Next" }).click();
+    seen.push(await walkStep());
+  }
+  assert.deepEqual(seen, steps);
+  await whatsNew().getByRole("button", { name: "Back" }).click();
+  assert.equal(await walkStep(), steps.at(-2) ?? steps[0]);
+  await whatsNew().getByRole("button", { name: "Next" }).click();
+  assert.equal(
+    await whatsNew().getByRole("button", { name: "Back" }).isDisabled(),
+    steps.length < 2,
+  );
+  // Placement was declined in setup, so no step offers it.
+  assert.equal(await whatsNew().getByRole("button", { name: "Play placement" }).count(), 0);
+  await whatsNew().getByRole("button", { name: "Done" }).click();
+  await whatsNew().waitFor({ state: "detached" });
+  assert.equal(await whatsNewSeen(), version);
+  await page.reload();
+  await heading("Today");
+  await page.waitForTimeout(1000);
+  assert.equal(await whatsNew().count(), 0, "not again once closed");
+
+  // Versions skipped since the last one seen all show; Esc closes it for good too.
+  await page.evaluate(() =>
+    localStorage.setItem("prepair.whatsNew.v1", JSON.stringify({ seen: "0.1.0" })),
+  );
+  await page.reload();
+  await whatsNew().waitFor();
+  assert.equal(await walkStep(), steps[0]);
+  await page.keyboard.press("Escape");
+  await whatsNew().waitFor({ state: "detached" });
+  assert.equal(await whatsNewSeen(), version);
+
+  // From Settings: every version's notes, opened on the newest version's first step. An action
+  // closes it and goes there.
+  await settingsEntry().click();
+  await settings().getByRole("button", { name: "Open", exact: true }).click();
+  await settings().waitFor({ state: "detached" });
+  await whatsNew().waitFor();
+  assert.equal(
+    await walkStep(),
+    steps.find((s) => s.startsWith(`${version}/`)),
+  );
+  await capture("whats-new-from-settings");
+  await walkTo(steps, "0.2.0/Settings");
+  await whatsNew().getByRole("button", { name: "Open Settings" }).click();
+  await whatsNew().waitFor({ state: "detached" });
+  await settings().getByRole("heading", { name: "LeetCode" }).waitFor();
+  await page.keyboard.press("Escape");
+  await settings().waitFor({ state: "detached" });
+  await settingsEntry().click();
+  await settings().getByRole("button", { name: "Open", exact: true }).click();
+  await walkTo(steps, "0.2.0/Due work");
+  await whatsNew().getByRole("button", { name: "Open Today" }).click();
+  await whatsNew().waitFor({ state: "detached" });
+  await heading("Today");
 });
 
 test("every sidebar screen, and no reload in the app menu", async () => {
