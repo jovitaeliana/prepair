@@ -78,7 +78,7 @@ It writes a numbered screenshot of each state, named after the mock state it mat
 `src/drill-host` makes every drill, exercise and question of a content file playable.
 It runs in the main process with no Electron imports; `src/main/drills.ts` exposes it over IPC.
 Python runs in Pyodide (Python 3.14) in worker threads, so player code never blocks the window.
-The Python pool boots only when a DSA subconcept's drills are opened or Python code runs, never on launch or for `getDrillCompletion` / `getDrillCompletions`.
+The Python pool boots only when a DSA subconcept's drills, a DSA ranked game or a DSA due item are opened, or Python code runs, never on launch or for `getDrillCompletion` / `getDrillCompletions`.
 Every graded submission gets a fresh interpreter, started from a memory snapshot in about 50 to 120 ms, with two spares kept waiting so a first submit or a Run followed by Submit rarely waits on a restore; the snapshot is cached on disk under `userData` with a checksum and rebuilt automatically if Pyodide, the harness, the hash seed or the runtime changes, or if the file is missing or corrupt.
 Each hidden test has 2 s; a scratch run or a changed program has 10 s; output past 64 KiB is dropped.
 A hidden test's 2 s covers importing the solution, the test's setup and the call; before it, an untimed job writes the test's files, compiles them and removes the last test's, so a slow machine's engine work is never charged to the player.

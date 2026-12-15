@@ -86,10 +86,10 @@ function withAsks<F extends { question: string }>(followUps: F[]) {
 }
 
 /** A copy of `list` in random order. */
-function shuffled<T>(list: readonly T[]): T[] {
+function shuffled<T>(list: readonly T[], nextInt: (max: number) => number = randomInt): T[] {
   const out = [...list];
   for (let i = out.length - 1; i > 0; i--) {
-    const j = randomInt(i + 1);
+    const j = nextInt(i + 1);
     [out[i], out[j]] = [out[j] as T, out[i] as T];
   }
   return out;
@@ -252,7 +252,10 @@ export function triggerOptions(statements: readonly { answer: string }[]): strin
 }
 
 /** What the renderer may see of an item: no recorded answers, tests or explanations. */
-export function publicView(item: ContentItem): ItemView {
+export function publicView(
+  item: ContentItem,
+  nextInt: (max: number) => number = randomInt,
+): ItemView {
   const base = { ref: item.ref, title: item.title, prompt: item.prompt, judged: isJudged(item) };
   switch (item.kind) {
     case "trace":
@@ -315,7 +318,10 @@ export function publicView(item: ContentItem): ItemView {
       return {
         ...base,
         kind: "multipleChoice",
-        options: shuffled(item.question.options.map((o) => o.text)),
+        options: shuffled(
+          item.question.options.map((o) => o.text),
+          nextInt,
+        ),
       };
     case "form":
       return {
@@ -333,6 +339,6 @@ export function subconceptDrills(s: Subconcept): SubconceptDrills {
     subconceptId: s.id,
     name: s.name,
     track: s.track,
-    items: contentItems(s).map(publicView),
+    items: contentItems(s).map((item) => publicView(item)),
   };
 }

@@ -27,6 +27,7 @@ import {
   playerStanding,
   rrSinceBuckets,
   TRACKS,
+  WEEK_MS,
   weeklyDrops,
 } from "../shared/ladder";
 import { LEETCODE_USERNAME } from "../shared/leetcode";
@@ -99,6 +100,8 @@ export interface SyncSession {
 export interface Sync {
   handlers: SyncHandlers;
   session: SyncSession;
+  /** Recomputes ladder state and pushes ladderChanged if anything moved (e.g. a weekly drop). */
+  refresh(): void;
 }
 
 /** Attempts per upload; the server takes at most 100. */
@@ -179,11 +182,6 @@ async function writeJson(path: string, value: unknown): Promise<void> {
   const temp = `${path}.tmp`;
   await writeFile(temp, JSON.stringify(value), { encoding: "utf8", mode: 0o600 });
   await rename(temp, path);
-}
-
-function msToMidnight(): number {
-  const at = now();
-  return nextDay(at) - at;
 }
 
 /**
@@ -538,13 +536,35 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
     return run;
   }
 
+  function nextRefreshMs(): number {
+    const at = now();
+    const moments = [nextDay(at) + 1000];
+    const partner = view?.partners[0];
+    if (partner) {
+      const ranks = loadRanks(partner.ranks);
+      for (const { track, at: clock } of partner.weekClocks) {
+        if (clock === null) continue;
+        const after = weeklyDrops(track, ranks[track], clock, at);
+        if (after.clock === null) continue;
+        const nextDrop = after.clock + WEEK_MS;
+        if (
+          nextDrop > at &&
+          weeklyDrops(track, after.rank, after.clock, nextDrop).drops.length > 0
+        ) {
+          moments.push(nextDrop + 50);
+        }
+      }
+    }
+    return Math.max(1_000, Math.min(...moments) - at);
+  }
+
   function scheduleMidnight(): void {
     if (midnight) clearTimeout(midnight);
-    // RR today rolls over locally from the 15-minute buckets without re-subscribing.
+    // RR today and partner weekly drops roll over locally without re-subscribing.
     midnight = setTimeout(() => {
       changed();
       scheduleMidnight();
-    }, msToMidnight() + 1000);
+    }, nextRefreshMs());
   }
 
   /** Moves solo play into the account's pending outbox on the first sign-in on this machine. */
@@ -618,6 +638,7 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
       (next) => {
         if (epoch !== sessionEpoch) return;
         view = next;
+        scheduleMidnight();
         changed();
       },
       (error) => {
@@ -846,6 +867,7 @@ export async function openSync(ladder: Ladder): Promise<Sync> {
 
   return {
     session,
+    refresh: changed,
     handlers: {
       getLadder: snapshot,
 

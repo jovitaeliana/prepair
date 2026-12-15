@@ -52,6 +52,8 @@ export interface DrillHost {
   drills(subconceptId: string): Promise<SubconceptDrills>;
   /** Marks an attempt, appends it to the log, and returns the result with the recorded answers. */
   submit(request: AttemptRequest): Promise<AttemptResult>;
+  /** Starts booting the Python snapshot and spare interpreters ahead of DSA marking or runs. */
+  warm(): void;
   /**
    * Marks answers without logging them, with every judged part in one judge request: ranked
    * games, reimplementations and reviews, which main records in the ladder log itself.
@@ -167,12 +169,17 @@ export function createDrillHost(options: DrillHostOptions): DrillHost {
       return { ...result, logged };
     },
 
+    warm() {
+      pool.warm();
+    },
+
     async markBatch(entries) {
       if (entries.some((e) => e.subconcept.track === "dsa")) pool.warm();
       const marked = await markBatch(
         pool,
         options.judge,
         options.judgeTimeoutMs ?? 60_000,
+        verdicts,
         entries,
       );
       return marked.map(scored);
