@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vertical space mocks</title>
+<meta name="claude:search" content="Static design mocks for the work pane of a desktop interview practice app: a pinned program over scrolling questions in a timed game and in a lesson drill. Three directions for giving the program and the questions more height, each at two window sizes, with live measurements of every region.">
+<style>
+/*FONTS*/
+</style>
+<style>
+/*APP_CSS*/
+</style>
+<style>
+/* ---------------------------------------------------------------------------------------------
+   Mock page. Everything above is the app's own tokens.css and app.css, unchanged. */
+html,body{height:auto;min-height:100%}
+body.ov{overflow:auto}
+body.one{overflow:hidden}
+#bar{position:sticky;top:0;height:44px;display:flex;align-items:center;gap:6px;padding:0 12px;background:var(--ink);color:#fff;font-size:13px;z-index:10;white-space:nowrap}
+#bar button{height:28px;border-radius:6px;border:1px solid rgba(255,255,255,.25);background:transparent;color:#fff;padding:0 10px;font:inherit;cursor:pointer}
+#bar button[aria-pressed=true]{background:#fff;color:var(--ink);font-weight:600}
+#bar .sep{width:1px;height:20px;background:rgba(255,255,255,.25);margin:0 6px}
+#bar .note{opacity:.75;overflow:hidden;text-overflow:ellipsis;min-width:0;margin-left:6px}
+body.bare #bar{display:none}
+#stage{padding:0}
+body.one #stage{padding:16px}
+body.bare #stage{padding:0}
+.frame{position:relative;overflow:hidden;background:var(--ground);box-shadow:0 0 0 1px var(--line-2);flex:none}
+body.bare .frame{box-shadow:none}
+.frame .app{height:100%}
+.crumb button{border:0;padding:0;font:inherit}
+.frame button{font:inherit}
+
+/* Stand-ins for the app's left navigation and right sidebar strip. They only take their real
+   widths; the mocks are about height. */
+nav.side .nav-item{color:var(--ink);font-size:var(--t14);width:100%;text-align:left}
+nav.side .nav-item.on{background:var(--primary-tint);font-weight:600}
+nav.side .brand i{width:30px;height:30px;border-radius:8px;background:var(--primary);display:block}
+.mstrip i{display:block;width:28px;height:28px;border-radius:50%;border:1px solid var(--line-2)}
+
+/* ---------------------------------------------------------------------------------------------
+   Changes. Each class is one change; a direction is a set of them (see PRESETS in the script).
+   o-slim: the game's header row 60 to 44 px, Lock in at the small button height. */
+.o-slim .gb-wh{height:44px}
+/* o-fix: in a game the staged drill also has .ws, whose display: grid (later in app.css) beats
+   .drill's flex, so the stem and questions split the free height evenly. This gives it the flex
+   column the lesson already has, so the stem keeps up to two thirds as intended. */
+.o-fix .drill.ws.staged{display:flex;flex-direction:column}
+.o-slim .gb-wh .btn{height:var(--h-btn-sm)}
+/* o-pad: the work area's padding 24 to 16 px. */
+.o-pad .gb-wb{padding:var(--s16)}
+.o-pad .gb-wh{padding:0 var(--s16)}
+/* o-part: 8 px above and below each question instead of 12. */
+.o-part .drill .parts>.part{padding:var(--s8) 0}
+.o-part .drill .part{gap:var(--s6)}
+/* o-box: every answer box starts one row high (32 px) and grows with what is typed. The mock
+   shows them empty, as the screenshot does. */
+.o-box .drill input.tin{height:32px}
+.o-box .drill textarea.tin{height:32px;min-height:32px;padding:5px var(--s10);resize:none;overflow:hidden}
+/* o-inl: a one-line answer (value, count, exception) sits on its question's row. */
+.o-inl .drill .part.inl{grid-template-columns:minmax(0,1fr) minmax(200px,34%);align-items:center;column-gap:var(--s16)}
+.o-inl .drill .part.inl>.pmark{grid-column:1/-1}
+/* o-tight: prose at 1.5 line height, program lines at 1.5, 8 px gaps in the stem. */
+.o-tight .gb-wb .prose,.o-tight .subc .prose{line-height:1.5}
+.o-tight .drill.staged,.o-tight .drill.staged>.stem{gap:var(--s8)}
+.o-tight .drill .listing{padding:6px 0;line-height:1.5}
+/* o-lesson: the lesson's title joins its meta row, Read first is one row of links, and the
+   page's own gaps tighten. */
+.o-lesson .screen.subc{padding-top:var(--s16);gap:var(--s12)}
+.o-lesson .subc:has(.drill.staged),.o-lesson .subc{padding-bottom:var(--s12)}
+.o-lesson .subc .ipane{gap:var(--s12)}
+.o-lesson .imeta{min-height:36px;flex-wrap:nowrap}
+.o-lesson .imeta .back{display:inline-flex;align-items:center;gap:2px;border:0;background:none;padding:0;color:var(--primary-hover);font-weight:600;cursor:pointer;white-space:nowrap}
+.o-lesson .imeta .back .ic{width:14px;height:14px;stroke-width:2.5}
+.o-lesson .imeta .t{font-size:var(--t17);font-weight:600;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.o-lesson .imeta .muted{white-space:nowrap}
+.rf1{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s4) var(--s14);font-size:var(--t14)}
+.rf1 .ln{padding:0;border:0;background:none;color:var(--primary-hover);font-weight:500;text-decoration:none;cursor:pointer}
+.rf1 .count{font-size:var(--t13);color:var(--muted)}
+@container (max-width: 839px){ .o-lesson .subc .souter{display:none} }
+
+/* o-rail (C): no header row over the work. The rail already names and highlights the part; its
+   note and Lock in move to the end of the question row under the program. */
+.o-rail .gb-wb{padding-top:var(--s16)}
+.c-end{margin-left:auto;display:flex;gap:var(--s10);align-items:center}
+
+/* o-cols (B): the program beside the questions. The prompt runs across the top; the program
+   takes the width it needs, up to 56 percent; both columns scroll on their own. */
+.o-cols .drill.staged.cols{display:grid;grid-template-columns:fit-content(56%) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;gap:var(--s12) var(--s24);flex:1;min-height:240px}
+.o-cols .drill.staged.cols>.stem-p{grid-column:1/-1;display:grid;gap:var(--s8)}
+.o-cols .drill.staged.cols>.stem{grid-column:1;grid-row:2/-1;min-height:0;overflow:auto;display:block}
+.o-cols .drill.staged.cols>.qs{grid-column:2;grid-row:2/-1;min-height:0;overflow:auto;border-top:0;border-left:1px solid var(--line);padding-left:var(--s20)}
+.o-cols .drill.staged.cols:has(>.dfoot)>.qs{grid-row:2}
+.o-cols .drill.staged.cols>.dfoot{grid-column:2;grid-row:3;margin-left:21px}
+/* B, coding: the editor fills its column and Run with its output stays under it in view. */
+.o-cols .gb-wb:has(>.gb-split){display:flex;flex-direction:column}
+.o-cols .gb-split{flex:1;min-height:0;align-items:stretch;grid-template-rows:minmax(0,1fr)}
+.o-cols .gb-split>.drill{min-height:0;overflow:auto}
+.o-cols .gb-split>.drill.edcol{display:flex;flex-direction:column;overflow:hidden}
+.o-cols .gb-split>.drill.edcol>.editor{flex:1 1 0;min-height:160px;overflow:auto}
+.o-cols .gb-split>.drill.edcol>.editor textarea{height:100%}
+
+/* o-one (C): one question at a time under a program that takes the rest of the pane. */
+.o-one .drill.staged.single{display:flex;flex-direction:column}
+.o-one .drill.staged.single>.stem{flex:1 1 auto;min-height:0;overflow:auto}
+.o-one .drill.staged>.qone{flex:none;min-height:0;overflow:visible}
+.qone{flex:none;display:grid;gap:var(--s6);border-top:1px solid var(--line);padding-top:var(--s8)}
+.qone .parts>.part{border-top:0!important;padding:0!important}
+.qnav{display:flex;align-items:center;gap:var(--s2)}
+.qnav button.qn{min-width:30px;height:28px;padding:0 var(--s6);border:0;border-radius:var(--r8);background:none;font:500 var(--t13)/1 var(--mono);color:var(--muted);cursor:pointer}
+.qnav button.qn.done{color:var(--ink)}
+.qnav button.qn.done::after{content:"";display:inline-block;width:5px;height:5px;margin-left:4px;border-radius:50%;background:var(--good);vertical-align:2px}
+.qnav button[aria-current]{background:var(--primary-tint);color:var(--ink);box-shadow:inset 0 -2px 0 var(--primary)}
+.qnav .lab{font-size:var(--t13);color:var(--muted);margin-right:var(--s6)}
+.qnav .end{margin-left:auto;display:flex;gap:var(--s10);align-items:center;min-width:0}
+.qnav .end .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+
+/* ---------------------------------------------------------------------------------------------
+   Overview page */
+.ov-wrap{max-width:1680px;margin:0 auto;padding:20px 20px 60px;display:grid;gap:28px;font-size:14px;color:var(--ink)}
+.ov-wrap h1{font-size:22px;letter-spacing:-.015em}
+.ov-wrap h2{font-size:17px;margin:0 0 4px}
+.ov-wrap p{max-width:110ch;line-height:1.55}
+.ov-wrap code{font:13px var(--mono)}
+.ov-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;align-items:start}
+.ov-cell{display:grid;gap:8px;min-width:0}
+.ov-cell .hd{display:flex;gap:8px;align-items:baseline}
+.ov-cell .hd b{font-size:15px}
+.ov-cell .hd a{margin-left:auto;font-size:13px;color:var(--primary-hover)}
+.ov-shot{position:relative;overflow:hidden;cursor:pointer}
+.ov-shot .frame{transform-origin:0 0;position:absolute;left:0;top:0;pointer-events:none}
+.ov-nums{font:12.5px/1.5 var(--mono);color:var(--ink)}
+.ov-nums .plus{color:var(--good)}
+.ov-nums .minus{color:var(--bad)}
+.ov-note{font-size:13px;line-height:1.5;color:var(--ink)}
+.ov-note .cost{color:var(--warn)}
+table.m{border-collapse:collapse;font-size:13px}
+table.m th,table.m td{border-top:1px solid var(--line);padding:5px 12px 5px 0;text-align:left;vertical-align:top}
+table.m td.n,table.m th.n{text-align:right;font-family:var(--mono);font-size:12.5px;white-space:nowrap}
+table.m tr.sum td{font-weight:600;border-top:1px solid var(--line-2)}
+table.m tr.sub td:first-child{padding-left:16px;color:var(--muted)}
+.tables{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:24px;align-items:start}
+.sizes{display:flex;gap:6px;align-items:center}
+.sizes button{height:28px;border-radius:6px;border:1px solid var(--line-2);background:var(--panel);padding:0 10px;cursor:pointer;font:inherit}
+.sizes button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+#measure{position:absolute;left:-30000px;top:0}
+</style>
+</head>
+<body>
+<div id="bar"></div>
+<div id="stage"></div>
+<div id="measure" aria-hidden="true"></div>
+<script>
+// ---------------------------------------------------------------------------------------------
+// Content: the real items, copied from src/content/subconcepts/dsa/bronze/values-types-and-operators.ts
+
+const TRACE = {
+  title: "advice(temp, raining) on five days",
+  prompt: [
+    "`advice` is a function. Each `print(advice(...))` runs its body with `temp` and `raining` set to the two values in brackets, and the `return` that runs hands back the word that is printed.",
+    "Trace the program by hand and answer each question.",
+  ],
+  program: `def advice(temp, raining):
+    if temp >= 25 and not raining:
+        return "shorts"
+    elif raining or temp < 5:
+        return "coat"
+    elif temp >= 15:
+        return "jumper"
+    else:
+        return "jacket"
+
+print(advice(30, True))
+print(advice(18, False))
+print(advice(25, False))
+print(advice(4, False))
+print(advice(10, False))`,
+  // [question, input kind as src/drill-host/items.ts derives it from the check]
+  checkpoints: [
+    ["What is printed?", "output"],
+    ["For `advice(30, True)`, why is the first condition False?", "value"],
+    ["For `advice(18, False)`, is `not raining` on line 2 ever evaluated?", "text"],
+    ["For `advice(18, False)`, which line returns, and how many conditions were tested?", "value"],
+    ["`advice(25, False)` passes both `temp >= 25` and `temp >= 15`. Which line runs after line 2?", "value"],
+    ["Swap the tests so that `temp >= 15` comes first and `temp >= 25 and not raining` third. What does `advice(25, False)` return now?", "text"],
+  ],
+};
+
+const CODING = {
+  prompt: [
+    "A small cinema prices tickets with the rules below, read from the top. The first rule that fits decides the price.",
+    "Under 5: 0. From 5 to 15: 6. 65 or over: 7. A student of any other age: 8. Everyone else: 12.",
+    "Write the body of `ticket_price(age, is_student)`, where `age` is a whole number and `is_student` is True or False. The starter gives the first line; `return` hands the price back.",
+  ],
+  tests: 8,
+  // What a player has typed partway: the reference body and two scratch prints.
+  code: `def ticket_price(age, is_student):
+    if age < 5:
+        return 0
+    elif age <= 15:
+        return 6
+    elif age >= 65:
+        return 7
+    elif is_student:
+        return 8
+    else:
+        return 12
+
+print(ticket_price(16, True))
+print(ticket_price(64, False))`,
+  out: "8\n12",
+};
+
+// The boxes Drill.tsx draws per checkpoint input kind (CHECKPOINT_INPUT).
+const INPUT = {
+  output: { lines: 3, mono: true, ph: "Empty if it prints nothing" },
+  value: { lines: 1, mono: true, ph: "As Python prints it" },
+  count: { lines: 1, mono: true, ph: "A whole number" },
+  exception: { lines: 1, mono: true, ph: "Exception name" },
+  "exception-line": { lines: 1, mono: true, ph: "Exception name, line number" },
+  text: { lines: 3, mono: false, ph: "" },
+};
+
+// ---------------------------------------------------------------------------------------------
+// Directions and the single changes they are made of
+
+const SIZES = {
+  small: { w: 1100, h: 652, label: "1100 x 652" },
+  roomy: { w: 1440, h: 872, label: "1440 x 872" },
+};
+const SCREENS = { trace: "Game, trace part", coding: "Game, coding part", lesson: "Lesson drill" };
+const TODAY = { fix: false, head: "full", pad: false, part: false, box: false, inl: false, tight: false, lesson: false, layout: "stack" };
+const PRESETS = {
+  T: { ...TODAY },
+  A: { ...TODAY, fix: true, head: "slim", pad: true, part: true, box: true, inl: true, tight: true, lesson: true },
+  B: { ...TODAY, head: "slim", pad: true, part: true, box: true, lesson: true, layout: "cols" },
+  C: { ...TODAY, head: "rail", pad: true, part: true, box: true, inl: true, lesson: true, layout: "one" },
+};
+const DIR_NAME = {
+  T: "Today",
+  A: "A. Tighter stack",
+  B: "B. Program beside questions",
+  C: "C. One question at a time",
+};
+const DIR_NOTE = {
+  T: `Today's CSS and markup, unchanged. <span class="cost">In a game the staged drill also carries <code>.ws</code>, whose <code>display: grid</code> overrides <code>.drill</code>'s flex, so the stem and questions split the free height evenly and the "two thirds to the program" rule does not apply there.</span>`,
+  A: `Same layout as today; every region earns its height. Header 44, padding 16, boxes start one row high and grow, value, count and exception answers sit on their question's row, program and prose lines at 1.5. Lesson title joins its meta row, Read first is one line. <span class="cost">Cost: still one column, so a long program and the questions share one height; at the small size the program keeps most of it.</span>`,
+  B: `The program sits beside the questions, each with the full height of the pane. The prompt runs across the top. Same trims as A except the inline answers (the column is too narrow). <span class="cost">Cost: needs width. The questions column is about 340 px at the small size, so long questions wrap to two or three lines; programs with long lines wrap in a narrower column. In the lesson at 1440 the section outline stays, so the item has about 640 px for both columns.</span>`,
+  C: `The header row goes; the rail already names and highlights the part. The program takes the pane; one question shows under it, with a number row to move between them (a dot marks answered). Lock in and its note sit at the end of that row; in a coding part, beside Run. <span class="cost">Cost: the player cannot read every question at once, and answers to earlier ones are out of sight; one more click (or Tab) per question. Lock in moves from the top right to the bottom right of the pane, still always on screen.</span>`,
+};
+const CHANGES = [
+  ["Fix: game stem gets its two thirds", { fix: true }],
+  ["Header row 60 to 44 px", { head: "slim" }],
+  ["Header into the rail", { head: "rail" }],
+  ["Work padding 24 to 16 px", { pad: true }],
+  ["Boxes start one row high", { box: true }],
+  ["Short answers on the question's row", { inl: true }],
+  ["Question padding 12 to 8 px", { part: true }],
+  ["Program and prose lines at 1.5", { tight: true }],
+  ["Lesson: title row merged, Read first one line", { lesson: true }],
+  ["Program beside questions (layout only)", { layout: "cols" }],
+  ["One question at a time (layout only)", { layout: "one" }],
+];
+
+// ---------------------------------------------------------------------------------------------
+// Markup, as the React components render it
+
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const prose = (t) => t.split("`").map((p, i) => (i % 2 ? `<code>${esc(p)}</code>` : esc(p))).join("");
+const ICON = {
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5" />',
+  lock: '<rect x="5" y="10.5" width="14" height="10" rx="2" /><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3" />',
+  left: '<path d="M14.5 6 8.5 12l6 6" />',
+  right: '<path d="M9.5 6l6 6-6 6" />',
+};
+const icon = (n, cls = "ic") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
+
+function classesOf(o) {
+  return [
+    o.fix && "o-fix",
+    o.head === "slim" && "o-slim",
+    o.head === "rail" && "o-rail",
+    o.pad && "o-pad",
+    o.part && "o-part",
+    o.box && "o-box",
+    o.inl && "o-inl",
+    o.tight && "o-tight",
+    o.lesson && "o-lesson",
+    o.layout === "cols" && "o-cols",
+    o.layout === "one" && "o-one",
+  ].filter(Boolean).join(" ");
+}
+
+function listing(code) {
+  const lines = code.split("\n").map((l, i) => `<div><span class="ln">${i + 1}</span>${esc(l)}</div>`).join("");
+  return `<figure class="file"><pre class="listing num">${lines}</pre></figure>`;
+}
+
+function box(kind, o, i) {
+  const k = INPUT[kind];
+  const cls = k.mono ? "tin num" : "tin";
+  const ph = k.ph ? ` placeholder="${esc(k.ph)}"` : "";
+  if (k.lines === 1) return `<input class="${cls}" aria-label="Answer ${i + 1}"${ph}>`;
+  return `<textarea class="${cls}" aria-label="Answer ${i + 1}"${ph} rows="${o.box ? 1 : k.lines}"></textarea>`;
+}
+
+function part(i, [q, kind], o) {
+  const inl = o.inl && o.layout !== "cols" && INPUT[kind].lines === 1;
+  return `<li class="part${inl ? " inl" : ""}" data-part="checkpoint-${i + 1}"><p>${prose(q)}</p>${box(kind, o, i)}</li>`;
+}
+
+const promptHtml = (ps) => ps.map((p) => `<p class="prose">${prose(p)}</p>`).join("");
+
+/** The trace item's body. `host` is "game" (inside .gb-wb) or "lesson" (inside .ipane). */
+function traceDrill(o, host) {
+  const base = host === "game" ? "drill ws staged" : "drill staged";
+  const foot = host === "lesson" && o.layout !== "one" ? `<div class="dfoot"><button class="btn primary sm">Submit</button></div>` : "";
+  const parts = TRACE.checkpoints.map((c, i) => part(i, c, o)).join("");
+  if (o.layout === "cols") {
+    return `<div class="${base} cols" data-kind="trace"><div class="stem-p">${promptHtml(TRACE.prompt)}</div><div class="stem">${listing(TRACE.program)}</div><div class="qs"><ol class="parts">${parts}</ol></div>${foot}</div>`;
+  }
+  if (o.layout === "one") {
+    const at = 1;
+    const nums = TRACE.checkpoints.map((_, i) => `<button class="qn${i < at ? " done" : ""}"${i === at ? ' aria-current="step"' : ""}>${i + 1}</button>`).join("");
+    const end = host === "lesson"
+      ? `<span class="end"><button class="btn sm">Next</button><button class="btn primary sm">Submit</button></span>`
+      : o.head === "rail"
+        ? `<span class="end"><button class="btn sm">Next</button><span class="sub">Locked in answers cannot be reopened.</span><button class="btn primary sm">Lock in, next</button></span>`
+        : `<span class="end"><button class="btn sm">Next</button></span>`;
+    return `<div class="${base} single" data-kind="trace"><div class="stem">${promptHtml(TRACE.prompt)}${listing(TRACE.program)}</div><div class="qone qs"><div class="qnav"><span class="lab">Question</span>${nums}${end}</div><ol class="parts" style="counter-reset: part ${at}">${part(at, TRACE.checkpoints[at], o)}</ol></div></div>`;
+  }
+  return `<div class="${base}" data-kind="trace"><div class="stem">${promptHtml(TRACE.prompt)}${listing(TRACE.program)}</div><div class="qs"><ol class="parts">${parts}</ol></div>${foot}</div>`;
+}
+
+function rail(o, at, partTitle, note, action) {
+  const items = [
+    ["Bronze probe", 1, "Trace 1"],
+    ["Bronze probe", 2, "Trace 2"],
+    ["Bronze probe", 3, "Triggers"],
+    ["Bronze probe", 4, "Problem"],
+    ["Silver probe", null, "If you pass"],
+    ["Gold probe", null, "If you pass both"],
+  ];
+  const lis = items.map(([g, n, name], i) => {
+    const state = n === null ? "later" : n - 1 < at ? "done" : n - 1 === at ? "now" : "later";
+    const head = g !== items[i - 1]?.[0] ? `<span class="h">${g}</span>` : "";
+    const now = "";
+    return `<li class="gi">${head}<span class="i ${state}"${state === "now" ? ' aria-current="step"' : ""}><span class="n num">${n ?? ""}</span><span>${name}</span><span class="s">${state === "done" ? icon("check", "ic sm") : ""}</span></span>${now}</li>`;
+  }).join("");
+  return `<aside class="gb-rail" aria-label="Placement"><div class="gb-head"><b>Placement</b><span class="sub">DSA, Bronze probe</span></div><div class="gb-clock"><span class="num">08:36</span><span class="sub">left of 10:00</span></div><div class="gb-bar" aria-hidden="true"><i style="width:86%"></i></div><ol class="gb-items">${lis}</ol><div class="gb-stakes"><div><span>Above 80%</span><span>Silver probe</span></div><div><span>80% or below</span><span>Bronze 1</span></div><button class="btn sm">End game</button></div></aside>`;
+}
+
+function gameFrame(o, at, partTitle, note, action, body) {
+  const head = o.head === "rail" ? "" : `<header class="gb-wh"><b>${partTitle}</b><span class="sub">${note}</span><div class="end"><button class="btn primary">${action}</button></div></header>`;
+  return `<div class="app focus"><main><div class="gb" data-kind="placement">${rail(o, at, partTitle, note, action)}<div class="gb-work">${head}<div class="gb-wb">${body}</div></div></div></main></div>`;
+}
+
+function gameTrace(o) {
+  return gameFrame(o, 1, "Trace 2", "Tracing. Locked in answers cannot be reopened.", "Lock in, next", traceDrill(o, "game"));
+}
+
+function gameCoding(o) {
+  const lines = CODING.code.split("\n").length;
+  const gutter = Array.from({ length: Math.max(lines + 1, 6) }, (_, i) => i + 1).join("\n");
+  const body = `<div class="gb-split" data-kind="code"><div class="drill ws">${promptHtml(CODING.prompt)}<p class="hidden-tests">${icon("lock", "ic sm")}${CODING.tests} hidden tests run when the game ends.</p></div><div class="drill ws edcol"><div class="editor num"><pre class="gutter" aria-hidden="true">${gutter}</pre><textarea aria-label="Code" rows="${Math.max(lines + 1, 6)}" wrap="off" spellcheck="false">${esc(CODING.code)}</textarea></div><div class="row"><button class="btn sm">Run</button><span class="sub">Ungraded. Run as often as you like.</span>${o.head === "rail" ? `<span class="c-end"><button class="btn primary sm">Finish game</button></span>` : ""}</div><div class="runout"><span class="muted">Run<span class="num"> 38 ms</span></span><pre class="out num">${esc(CODING.out)}</pre></div></div></div>`;
+  return gameFrame(o, 3, "Problem", "Coding. Locked in answers cannot be reopened.", "Finish game", body);
+}
+
+const DRILLS = [
+  "Five assignments and a chain", "Rebinding and swapping", "Types of results", "// and % with negatives",
+  "What and and or return", "advice(temp, raining) on five days", "ticket_price(age, is_student)",
+  "/, // or %", "One chain or separate tests",
+];
+
+function lessonFrame(o) {
+  const nav = ["Today", "Ladder", "Pair", "Due"].map((n, i) => `<button class="nav-item${i === 1 ? " on" : ""}">${n}</button>`).join("");
+  const side = `<nav class="side" aria-label="Main"><div class="brand"><i></i>prepair</div>${nav}</nav>`;
+  const strip = `<aside class="mpanel" aria-label="Sidebar"><div class="mstrip"><i></i><i></i></div></aside>`;
+  const header = `<header class="page"><span class="history"><button class="ibtn sm" aria-label="Previous page">${icon("left")}</button><button class="ibtn sm" aria-label="Next page" disabled>${icon("right")}</button></span><h1>Values, Operators and Conditionals</h1><span class="crumb"><button>Ladder</button>, DSA, Bronze, Values and Control Flow</span><span class="end"><b>11 of 27 done</b><span class="bar"><i style="width:41%"></i></span><span class="num">95 / 310 RR</span></span></header>`;
+  const sec = (name, done, of, open, rows) => `<div class="ssec"><button class="shead" aria-expanded="${open}">${icon("right", "ic chev")}<span class="name">${name}</span><span class="muted">${done} of ${of}</span><span class="bar"><i style="width:${Math.round((done / of) * 100)}%"></i></span><span class="pct">${Math.round((done / of) * 100)}%</span></button>${open ? rows : ""}</div>`;
+  const rows = DRILLS.map((t, i) => `<button class="srow"${i === 5 ? ' aria-current="page"' : ""}><span class="mark">${i < 5 ? icon("check") : ""}</span><span class="title">${prose(t)}</span><span class="meta num">${i < 5 ? "100%" : ""}</span></button>`).join("");
+  const souter = `<nav class="souter" aria-label="Sections"><button class="allsec">${icon("left")}All sections</button>${sec("Learn", 6, 6, false)}${sec("Drills", 5, 9, true, rows)}${sec("Exercises", 0, 5, false)}${sec("Questions", 0, 4, false)}${sec("Problems", 0, 3, false)}</nav>`;
+  const links = `<button class="ln">and, or, not</button><button class="ln">One branch runs</button><a class="ln" href="#">Python tutorial: More Control Flow Tools</a>`;
+  let meta;
+  let rf;
+  if (o.lesson) {
+    meta = `<div class="imeta"><button class="back allsec-inline">${icon("left")}All sections</button><span class="t">${prose(TRACE.title)}</span><span class="muted">Drills, 6 of 9</span><span class="num muted">trace, 10 RR</span><span class="end"><button class="btn sm">Previous</button><button class="btn sm">Next</button></span></div>`;
+    rf = `<div class="rf1" data-testid="read-first"><b>Read first</b>${links}<span class="count">0 of 2 read</span></div>`;
+  } else {
+    meta = `<div class="imeta"><span class="muted">Drills, 6 of 9</span><span class="num muted">trace</span><span class="num muted">10 RR</span><span class="end"><button class="btn sm">Previous</button><button class="btn sm">Next</button></span></div><h2 class="ititle">${prose(TRACE.title)}</h2>`;
+    rf = `<div class="readfirst" data-open="true" data-testid="read-first"><button class="rfhead" aria-expanded="true">${icon("right", "ic chev")}<b>Read first</b><span class="count">0 of 2 read</span></button><div class="rfbody">${links}</div></div>`;
+  }
+  const ipane = `<div class="ipane">${meta}${rf}${traceDrill(o, "lesson")}</div>`;
+  return `<div class="app" style="--right: var(--side-strip)">${side}<main><section class="screen subc">${header}<div class="split">${souter}${ipane}</div></section></main>${strip}</div>`;
+}
+
+function frameHtml(o, screen, size) {
+  const s = SIZES[size];
+  const inner = screen === "trace" ? gameTrace(o) : screen === "coding" ? gameCoding(o) : lessonFrame(o);
+  return `<div class="frame ${classesOf(o)}" data-screen="${screen}" data-size="${size}" style="width:${s.w}px;height:${s.h}px">${inner}</div>`;
+}
+
+// The inline "All sections" link replaces the outline's own only where the outline is folded.
+function fixLesson(fr) {
+  const back = fr.querySelector(".allsec-inline");
+  if (!back) return;
+  const souter = fr.querySelector(".souter");
+  if (souter && getComputedStyle(souter).display !== "none") back.remove();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Measurement: every number on the page is read from the rendered frames.
+
+function measure(fr) {
+  const f = fr.getBoundingClientRect();
+  const k = f.width / fr.offsetWidth || 1;
+  const R = (el) => {
+    const r = el.getBoundingClientRect();
+    return { top: (r.top - f.top) / k, bottom: (r.bottom - f.top) / k, h: r.height / k };
+  };
+  const m = { screen: fr.dataset.screen };
+  const hdr = fr.querySelector(".gb-wh");
+  m.header = hdr ? R(hdr).h : 0;
+  if (fr.dataset.screen === "coding") {
+    const wb = R(fr.querySelector(".gb-wb"));
+    const ed = fr.querySelector(".editor");
+    const er = R(ed);
+    const lh = parseFloat(getComputedStyle(ed).lineHeight);
+    const vis = Math.max(0, Math.min(er.bottom, wb.bottom) - Math.max(er.top, wb.top));
+    m.editorTop = er.top;
+    m.editorRows = Math.floor(Math.max(0, vis - 10) / lh);
+    m.codeLines = CODING.code.split("\n").length;
+    const out = R(fr.querySelector(".runout"));
+    m.runVisible = out.bottom <= wb.bottom + 0.5;
+    m.runBottom = out.bottom;
+    m.workH = wb.h;
+    return m;
+  }
+  const stem = fr.querySelector(".drill .stem");
+  const sr = R(stem);
+  const pl = fr.querySelector(".listing");
+  const lr = R(pl);
+  const lines = [...pl.querySelectorAll(":scope > div")];
+  m.lines = lines.length;
+  m.linesVisible = lines.filter((d) => { const r = R(d); return r.top >= sr.top - 0.5 && r.bottom <= sr.bottom + 0.5; }).length;
+  m.programShown = Math.max(0, Math.min(lr.bottom, sr.bottom) - Math.max(lr.top, sr.top));
+  m.programNeeds = lr.h;
+  const firstP = fr.querySelector(".drill .prose");
+  m.itemTop = R(firstP).top;
+  const ps = [...fr.querySelectorAll(".drill .prose")];
+  m.prose = R(ps[ps.length - 1]).bottom - R(ps[0]).top;
+  m.proseToProgram = lr.top - R(ps[ps.length - 1]).bottom;
+  const qs = fr.querySelector(".drill .qs");
+  const qr = R(qs);
+  m.qsTop = qr.top;
+  m.stemBottom = sr.bottom;
+  m.qsH = qr.h;
+  const parts = [...qs.querySelectorAll(".part")];
+  m.qShown = parts.length;
+  m.qVisible = parts.filter((p) => { const r = R(p); return r.top >= qr.top - 0.5 && r.bottom <= qr.bottom + 0.5; }).length;
+  m.parts = parts.map((p) => {
+    const lab = R(p.querySelector("p"));
+    const inp = R(p.querySelector(".tin"));
+    return { h: R(p).h, label: lab.h, input: inp.h, inline: p.classList.contains("inl") };
+  });
+  // Rows of the item that are not the program or the questions: the gap between them and the
+  // pane's end.
+  const foot = fr.querySelector(".dfoot");
+  m.foot = foot ? R(foot).h : 0;
+  m.bottomGap = fr.offsetHeight - Math.max(qr.bottom, sr.bottom, foot ? R(foot).bottom : 0);
+  return m;
+}
+
+const px = (n) => `${Math.round(n)}`;
+const signed = (n) => (Math.round(n) > 0 ? `<span class="plus">+${Math.round(n)}</span>` : Math.round(n) < 0 ? `<span class="minus">${Math.round(n)}</span>` : "0");
+
+function numsLine(m, base) {
+  if (m.screen === "coding") {
+    return `editor rows in view ${m.editorRows} of ${m.codeLines + 1}${base ? ` (${signed(m.editorRows - base.editorRows)})` : ""}<br>Run output in view: ${m.runVisible ? "yes" : "no, scroll"}`;
+  }
+  const prog = `program ${m.linesVisible} of ${m.lines} lines, ${px(m.programShown)} px${base ? ` (${signed(m.programShown - base.programShown)})` : ""}`;
+  const q = m.qShown === 1
+    ? `questions 1 shown at a time, ${px(m.qsH)} px`
+    : `questions ${m.qVisible} of ${m.qShown} whole, ${px(m.qsH)} px${base ? ` (${signed(m.qsH - base.qsH)})` : ""}`;
+  return `${prog}<br>${q}`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pages
+
+const state = { view: "overview", dir: "T", screen: "trace", size: "small" };
+
+function parseHash() {
+  const h = location.hash.slice(1);
+  const one = /^([TABC])-(trace|coding|lesson)-(small|roomy)$/.exec(h);
+  if (one) Object.assign(state, { view: "one", dir: one[1], screen: one[2], size: one[3] });
+  else {
+    const ov = /^overview(?:-(small|roomy))?$/.exec(h);
+    Object.assign(state, { view: "overview", size: ov?.[1] ?? state.size });
+  }
+  document.body.classList.toggle("bare", new URLSearchParams(location.search).has("bare"));
+}
+
+function bar() {
+  const b = (label, on, hash) => `<button aria-pressed="${on}" onclick="location.hash='${hash}'">${label}</button>`;
+  const s = state;
+  const one = s.view === "one";
+  const dirs = Object.keys(PRESETS).map((d) => b(DIR_NAME[d].replace(/^([ABC])\. .*/, "$1"), one && s.dir === d, `${d}-${s.screen}-${s.size}`)).join("");
+  const scr = Object.keys(SCREENS).map((k) => b(SCREENS[k], one && s.screen === k, `${s.dir}-${k}-${s.size}`)).join("");
+  const siz = Object.keys(SIZES).map((k) => b(SIZES[k].label, s.size === k, one ? `${s.dir}-${s.screen}-${k}` : `overview-${k}`)).join("");
+  document.getElementById("bar").innerHTML = `${b("Overview", !one, `overview-${s.size}`)}<span class="sep"></span>${dirs}<span class="sep"></span>${scr}<span class="sep"></span>${siz}<span class="note">${one ? DIR_NAME[s.dir] : "Click a frame to open it at full size"}</span>`;
+}
+
+function renderOne() {
+  const st = document.getElementById("stage");
+  st.innerHTML = frameHtml(PRESETS[state.dir], state.screen, state.size);
+  fixLesson(st.querySelector(".frame"));
+}
+
+/** Renders hidden frames at full size for the tables, and returns their measurements. */
+function measureSet(list) {
+  const host = document.getElementById("measure");
+  host.innerHTML = list.map(([o, screen, size]) => frameHtml(o, screen, size)).join("");
+  const frames = [...host.querySelectorAll(".frame")];
+  frames.forEach(fixLesson);
+  const out = frames.map(measure);
+  host.innerHTML = "";
+  return out;
+}
+
+function breakdownTable(screen) {
+  const [small, roomy] = measureSet([[PRESETS.T, screen, "small"], [PRESETS.T, screen, "roomy"]]);
+  const row = (label, a, b, cls = "") => `<tr class="${cls}"><td>${label}</td><td class="n">${a}</td><td class="n">${b}</td></tr>`;
+  const kinds = TRACE.checkpoints.map((c) => c[1]);
+  let rows = "";
+  const both = (f) => [f(small), f(roomy)];
+  const add = (label, f, cls) => { const [a, b] = both(f); rows += row(label, a, b, cls); };
+  add("Window content height", (m) => px(screen === "lesson" ? SIZES[m === small ? "small" : "roomy"].h : SIZES[m === small ? "small" : "roomy"].h), "sum");
+  if (screen === "trace") {
+    add("Header row (part, note, Lock in)", (m) => px(m.header));
+    add("Work padding above the item", (m) => px(m.itemTop - m.header));
+  } else {
+    add("Page above the item (padding, title row, outline fold, meta row, item title, Read first, gaps)", (m) => px(m.itemTop));
+  }
+  add("Prompt, 2 paragraphs (needed)", (m) => px(m.prose));
+  add("Gap prompt to program", (m) => px(m.proseToProgram));
+  add("Program shown / needed", (m) => `${px(m.programShown)} / ${px(m.programNeeds)}`);
+  add("Program lines in view", (m) => `${m.linesVisible} of ${m.lines}`);
+  add("Gap and rule above the questions", (m) => px(m.qsTop - m.stemBottom));
+  add("Questions area", (m) => px(m.qsH));
+  TRACE.checkpoints.forEach((c, i) => {
+    add(`Q${i + 1} (${c[1]}): label + box + padding and rule`, (m) => `${px(m.parts[i].label)} + ${px(m.parts[i].input)} + ${px(m.parts[i].h - m.parts[i].label - m.parts[i].input)} = ${px(m.parts[i].h)}`, "sub");
+  });
+  add("All six questions need", (m) => px(m.parts.reduce((n, p) => n + p.h, 0)));
+  add("Questions whole in view", (m) => `${m.qVisible} of 6`, "sum");
+  if (screen === "lesson") add("Submit row", (m) => px(m.foot));
+  add("Below the item (padding)", (m) => px(m.bottomGap));
+  return `<div><h2>${SCREENS[screen]}, today</h2><table class="m"><tr><th></th><th class="n">${SIZES.small.label}</th><th class="n">${SIZES.roomy.label}</th></tr>${rows}</table></div>`;
+}
+
+function changesTable(screen) {
+  const list = [];
+  for (const size of ["small", "roomy"]) {
+    list.push([PRESETS.T, screen, size]);
+    for (const [, ch] of CHANGES) list.push([{ ...PRESETS.T, ...ch }, screen, size]);
+  }
+  const ms = measureSet(list);
+  const n = CHANGES.length + 1;
+  const sm = ms.slice(0, n);
+  const rm = ms.slice(n);
+  const cell = (m, b) => `${signed(m.programShown - b.programShown)} / ${signed(m.qsH - b.qsH)}`;
+  const vis = (m) => (m.qShown === 1 ? "1*" : `${m.qVisible}`);
+  let rows = `<tr><td>Today</td><td class="n">${sm[0].linesVisible}, ${vis(sm[0])}</td><td class="n">${rm[0].linesVisible}, ${vis(rm[0])}</td><td class="n"></td><td class="n"></td></tr>`;
+  CHANGES.forEach(([label, ch], i) => {
+    if (screen !== "lesson" && ch.lesson) return;
+    if (screen === "lesson" && (ch.head || ch.fix)) return;
+    const a = sm[i + 1], b = rm[i + 1];
+    rows += `<tr><td>${label}</td><td class="n">${a.linesVisible}, ${vis(a)}</td><td class="n">${b.linesVisible}, ${vis(b)}</td><td class="n">${cell(a, sm[0])}</td><td class="n">${cell(b, rm[0])}</td></tr>`;
+  });
+  return `<div><h2>${SCREENS[screen]}, one change at a time</h2><table class="m"><tr><th></th><th class="n">lines, questions<br>small</th><th class="n">lines, questions<br>roomy</th><th class="n">px program / questions<br>small</th><th class="n">roomy</th></tr>${rows}</table></div>`;
+}
+
+function renderOverview() {
+  const st = document.getElementById("stage");
+  const size = state.size;
+  const screens = Object.keys(SCREENS);
+  const cells = screens.map((screen) => {
+    const head = `<h2>${SCREENS[screen]}, ${SIZES[size].label}</h2>`;
+    const row = Object.keys(PRESETS).map((d) => `<div class="ov-cell" data-dir="${d}" data-screen="${screen}"><div class="hd"><b>${DIR_NAME[d]}</b><a href="#${d}-${screen}-${size}">full size</a></div><div class="ov-shot" onclick="location.hash='${d}-${screen}-${size}'">${frameHtml(PRESETS[d], screen, size)}</div><div class="ov-nums"></div><div class="ov-note">${DIR_NOTE[d]}</div></div>`).join("");
+    return `<section>${head}<div class="ov-row">${row}</div></section>`;
+  }).join("");
+  st.innerHTML = `<div class="ov-wrap">
+<div><h1>Vertical space in the work pane</h1>
+<p>Every frame below is the app's own <code>tokens.css</code> and <code>app.css</code>, with its bundled fonts, around markup copied from <code>Drill.tsx</code>, <code>Game.tsx</code>, <code>RankedRail.tsx</code> and <code>Subconcept.tsx</code>, filled with the real <code>advice(temp, raining)</code> and <code>ticket_price</code> items. A direction is today's CSS plus a few scoped overrides. Every number is measured in the browser from the rendered frames. ${SIZES.small.label} is the smallest the app allows (a 1100 x 680 window less the macOS title bar); ${SIZES.roomy.label} is a 1440 x 900 window.</p>
+<p><b>Recommendation.</b> First, fix the game's staged drill, which today lays out as a grid and gives the program a third of the height instead of up to two thirds (+156 px of program at the small size, in one CSS rule). Then B: the program beside the questions, with boxes that start one row high and the lesson's title row and Read first folded into two lines. B is the only direction that shows the whole program and most of the questions at both sizes, and it matches the coding part, which already puts the statement left and the editor right. A is the fallback where the pane is too narrow for two columns. Details and open questions are in README.md.</p>
+<div class="sizes">${Object.keys(SIZES).map((k) => `<button aria-pressed="${k === size}" onclick="location.hash='overview-${k}'">${SIZES[k].label}</button>`).join("")}</div></div>
+${cells}
+<section><div class="tables">${breakdownTable("trace")}${breakdownTable("lesson")}</div></section>
+<section><p>Each change on its own, over today. "lines" is program lines in view of 15; "questions" is questions whole in view of 6 (1* is one at a time by design). px columns are height given to the program / to the questions area.</p><div class="tables">${changesTable("trace")}${changesTable("lesson")}</div></section>
+</div>`;
+  // Scale each frame to its cell, then fill in its numbers.
+  const base = {};
+  for (const cell of st.querySelectorAll(".ov-cell")) {
+    const shot = cell.querySelector(".ov-shot");
+    const fr = shot.querySelector(".frame");
+    fixLesson(fr);
+    const k = shot.clientWidth / fr.offsetWidth;
+    fr.style.transform = `scale(${k})`;
+    shot.style.height = `${fr.offsetHeight * k}px`;
+    const m = measure(fr);
+    if (cell.dataset.dir === "T") base[cell.dataset.screen] = m;
+    cell.querySelector(".ov-nums").innerHTML = numsLine(m, cell.dataset.dir === "T" ? null : base[cell.dataset.screen]);
+  }
+}
+
+function render() {
+  parseHash();
+  document.body.classList.toggle("ov", state.view === "overview");
+  document.body.classList.toggle("one", state.view === "one");
+  bar();
+  if (state.view === "one") renderOne();
+  else renderOverview();
+}
+window.addEventListener("hashchange", render);
+window.addEventListener("resize", () => state.view === "overview" && render());
+document.fonts.ready.then(render);
+render();
+</script>
+</body>
+</html>
