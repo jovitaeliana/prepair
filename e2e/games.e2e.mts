@@ -532,14 +532,133 @@ test("promotion demote", async () => {
   seedLog(p, goldThree("demote"));
   await start(p, T);
   const view = await startGame(p, "dsa", "promotion");
-  const result = await finishGame(p, view.id);
+  const { result, finishEvents } = await pageOf(p).evaluate(async (id) => {
+    let events = 0;
+    const off = window.prepair.on("rankedChanged", () => {
+      events += 1;
+    });
+    try {
+      const res = await window.prepair.finishGame(id);
+      await new Promise((r) => setTimeout(r, 150));
+      return { result: res, finishEvents: events };
+    } finally {
+      off();
+    }
+  }, view.id);
+  assert.equal(finishEvents, 1, "finishing emits one rankedChanged");
   assert.equal(result.percent, 0);
   assert.deepEqual(result.after, { tier: "gold", subtier: 2, rr: 50 });
   assert.equal(result.cooldownUntil, null);
   await quit(p);
   passed(
     "promotion demote",
-    "an empty promotion game scored 0% and demoted Gold 3 to Gold 2 at 50 RR",
+    "an empty promotion game scored 0%, emitted one rankedChanged and demoted Gold 3 to Gold 2 at 50 RR",
+  );
+});
+
+test("option order, concurrent answers and immediate drill", async () => {
+  const p = solo("stable");
+  const sdSub = "system-design.networking-fundamentals.request-lifecycle";
+  const gameId = "stable-mc-game";
+  seedLog(p, [
+    {
+      id: gameId,
+      at: T,
+      contentVersion: "e2e",
+      kind: "placement",
+      phase: "start",
+      gameId,
+      track: "system-design",
+      tier: "gold",
+      seed: 1,
+      durationMs: 10 * MINUTE,
+      parts: [
+        {
+          category: "trigger",
+          subconceptId: sdSub,
+          section: "multipleChoice",
+          itemId: "first-request-order",
+          weight: 50,
+        },
+        {
+          category: "trigger",
+          subconceptId: sdSub,
+          section: "multipleChoice",
+          itemId: "why-tls-second",
+          weight: 50,
+        },
+      ],
+    },
+  ]);
+  await start(p, T + MINUTE);
+  const first = await pageOf(p).evaluate(() => window.prepair.getGame());
+  assert.ok(first?.parts[0]?.item.kind === "multipleChoice");
+  assert.ok(first.parts[1]?.item.kind === "multipleChoice");
+  const options0 = first.parts[0].item.options;
+  const options1 = first.parts[1].item.options;
+
+  // Repeated reads and concurrent answer writes keep option order fixed and lose neither answer.
+  for (let i = 0; i < 3; i++) {
+    const st = await ranked(p);
+    assert.ok(st.game?.parts[0]?.item.kind === "multipleChoice");
+    assert.deepEqual(st.game.parts[0].item.options, options0);
+  }
+  const ans0: Answer = { kind: "multipleChoice", option: options0[0] ?? "" };
+  const ans1: Answer = { kind: "multipleChoice", option: options1[0] ?? "" };
+  await pageOf(p).evaluate(
+    async (a) => {
+      await Promise.all([
+        window.prepair.answerGamePart(a.id, 0, a.ans0),
+        window.prepair.answerGamePart(a.id, 1, a.ans1),
+      ]);
+    },
+    { id: gameId, ans0, ans1 },
+  );
+  const afterConcurrent = await pageOf(p).evaluate(() => window.prepair.getGame());
+  assert.deepEqual(afterConcurrent?.parts[0]?.answer, ans0);
+  assert.deepEqual(afterConcurrent?.parts[1]?.answer, ans1);
+  assert.ok(afterConcurrent?.parts[0]?.item.kind === "multipleChoice");
+  assert.deepEqual(afterConcurrent.parts[0].item.options, options0);
+
+  // Relaunching keeps both saved answers and the exact same option order.
+  await quit(p);
+  await start(p, T + 2 * MINUTE);
+  const resumed = await pageOf(p).evaluate(() => window.prepair.getGame());
+  assert.deepEqual(resumed?.parts[0]?.answer, ans0);
+  assert.deepEqual(resumed?.parts[1]?.answer, ans1);
+  assert.ok(resumed?.parts[0]?.item.kind === "multipleChoice");
+  assert.deepEqual(resumed.parts[0].item.options, options0);
+
+  // Finishing clears openId immediately so a drill submits right away.
+  loadAnswers(["dsa.arrays.hash-tracking"]);
+  const drill = Object.entries(played["dsa.arrays.hash-tracking"] ?? {}).find(
+    ([ref, a]) => ref.startsWith("drills/") && a.kind === "predict",
+  );
+  assert.ok(drill);
+  const [section, itemId] = drill[0].split("/");
+  const drillOk = await pageOf(p).evaluate(
+    async (a) => {
+      await window.prepair.finishGame(a.gameId);
+      const res = await window.prepair.submitDrillAttempt({
+        subconceptId: "dsa.arrays.hash-tracking",
+        ref: { section: a.section, id: a.itemId },
+        answer: a.answer,
+        durationMs: 500,
+      });
+      return res.correct;
+    },
+    {
+      gameId,
+      section: section as "drills",
+      itemId: itemId ?? "",
+      answer: drill[1].right,
+    },
+  );
+  assert.equal(drillOk, true);
+  await quit(p);
+  passed(
+    "option order, concurrent answers and immediate drill",
+    "multiple-choice options stayed fixed across reads, concurrent answers and relaunch; both concurrent answers saved; a drill submitted immediately after finishGame",
   );
 });
 
@@ -930,8 +1049,23 @@ test("the partner sees games and drops", async () => {
   assert.ok(after?.state === "ranked");
   assert.deepEqual(after.rank, { tier: "bronze", subtier: 3, rr: 50 });
   assert.equal(rankText(await ladderOf(M2)), "bronze 3 50");
+
+  // Signing out clears the previous account's game results so solo play never sees them.
+  const prevResult = (await ranked(M2)).lastResult;
+  assert.ok(prevResult, "M2 still holds Gus's last game result while signed in");
+  await pageOf(M2).evaluate(() => window.prepair.signOut());
+  await untilCondition(
+    async () => (await ladderOf(M2)).account === null,
+    "M2 to finish signing out",
+  );
+  assert.equal((await ranked(M2)).lastResult, null);
+  await assert.rejects(
+    pageOf(M2).evaluate((id) => window.prepair.getGameResult(id), prevResult.gameId),
+    /No result/,
+  );
+
   passed(
     "the partner sees games and drops",
-    "Hal saw Gus's placement result live, and with both clocks eight days on, Gus at Bronze 3 with a weekly drop line on both computers",
+    "Hal saw Gus's placement result live, both computers showed Gus at Bronze 3 eight days on, and signing out cleared Gus's last game result",
   );
 });
