@@ -3,15 +3,17 @@
 // Also reachable from Settings. Finishing saves the name and character (the account's when signed
 // in, this computer's otherwise, so a later first sign-in starts from them) and marks setup done.
 import { useState } from "react";
-import type { CharacterId } from "../../../shared/view-models";
+import { GAMES, PLACEMENT_TIERS, START_RANK } from "../../../shared/ladder";
+import type { CharacterId, Tier, Track } from "../../../shared/view-models";
 import { appIcon } from "../art";
 import { recheckClaude, useClaudeStatus } from "../claude";
 import { CharacterPicker } from "../components/CharacterPicker";
 import { ClaudeChecks, ClaudeGuidance } from "../components/Claude";
 import { Emblem } from "../components/Rank";
-import { saveIdentity, useAccountState, usePlacement } from "../data";
+import { saveIdentity, startRankedGame, useAccountState, useRanked } from "../data";
+import { errorMessage } from "../drill";
 import { saveProfile } from "../profile";
-import { tierLabel, trackLabel } from "../rank";
+import { rankLabel, tierLabel, trackLabel } from "../rank";
 import { useAppShell } from "../shell";
 
 const STEPS = ["Claude Code", "Character", "Pair", "Placement"] as const;
@@ -21,8 +23,11 @@ export function Setup() {
   const { account, local } = useAccountState();
   const saved = account ?? local;
   const claude = useClaudeStatus();
-  const placement = usePlacement();
+  const ranked = useRanked();
   const [step, setStep] = useState(0);
+  const [track, setTrack] = useState<Track>("dsa");
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState(saved?.name ?? "");
   const [character, setCharacter] = useState<CharacterId>(saved?.character ?? "crab");
 
@@ -34,12 +39,36 @@ export function Setup() {
     go({ screen: "today" });
   }
 
+  /** Starts the track's first placement probe; setup is done once it has started. */
+  async function place() {
+    if (starting) return;
+    setStarting(true);
+    setError(null);
+    try {
+      await startRankedGame(track, "placement");
+      finish();
+    } catch (e) {
+      setError(errorMessage(e));
+      setStarting(false);
+    }
+  }
+
   const next = (
     <button type="button" className="btn primary big" onClick={() => setStep(step + 1)}>
       Next
     </button>
   );
-  const first = placement.tiers[0];
+  // Placement per track while main offers it; a track it is not offered in starts where it is.
+  const offered = (["dsa", "system-design"] as const).filter((t) => ranked?.tracks[t].placement);
+  const shownTrack = offered.includes(track) ? track : (offered[0] ?? "dsa");
+  const placement = ranked?.tracks[shownTrack].placement ?? null;
+  const parts = GAMES.placement;
+  const partCount = parts.trace + parts.trigger + parts.coding;
+  /** Where passing a probe leads: the next probe's tier, or the probe's own at the top. */
+  const passTo = (tier: Tier) => {
+    const order = PLACEMENT_TIERS[shownTrack];
+    return order[order.indexOf(tier) + 1] ?? tier;
+  };
 
   return (
     <section className="screen full">
@@ -119,27 +148,65 @@ export function Setup() {
           <div className="step">
             <h1>Placement</h1>
             <p>
-              Short probes, one per tier, starting at {first ? tierLabel(first) : ""}. About{" "}
-              {placement.minutesEach} minutes each: two traces, three triggers, one easy. Pass one
-              and the next follows.
+              Each probe takes about {placement?.minutes ?? parts.minutes} minutes. Pass one and the
+              next one follows.
             </p>
-            <div className="placement">
-              {placement.tiers.map((tier, i) => (
-                <Emblem
-                  key={tier}
-                  rank={{ tier, subtier: 1 }}
-                  className={i === 0 ? "rk" : i === 1 ? "rk dim" : "rk dimmer"}
-                />
-              ))}
-            </div>
+            {offered.length > 1 && (
+              <div className="row">
+                {offered.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    className={t === shownTrack ? "btn sm primary" : "btn sm"}
+                    aria-pressed={t === shownTrack}
+                    onClick={() => setTrack(t)}
+                  >
+                    {trackLabel(t)}
+                  </button>
+                ))}
+              </div>
+            )}
+            {placement ? (
+              <div className="panel probes" data-testid="placement-probes">
+                {placement.probes.slice(0, 3).map((tier, i) => (
+                  <div key={tier} className={i === 0 ? "r" : "r later"}>
+                    <Emblem rank={{ tier, subtier: 1 }} />
+                    <div>
+                      <b>{tierLabel(tier)} probe</b>
+                      <div className="sub">
+                        {i === 0
+                          ? `${partCount} parts, ${placement.minutes} min`
+                          : `After a ${tierLabel(placement.probes[i - 1] ?? tier)} pass`}
+                      </div>
+                    </div>
+                    <span className="sub">
+                      Pass: {rankLabel({ tier: passTo(tier), subtier: 1 })}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="muted">Placement is over: you have played already.</p>
+            )}
+            {error && (
+              <p className="minus" role="alert">
+                {error}
+              </p>
+            )}
             <div className="row">
-              {/* Placement games arrive with milestone 4. */}
-              <button type="button" className="btn primary big" disabled title="Not built yet">
-                Start {trackLabel(placement.track)} placement
-              </button>
               <button type="button" className="btn big" onClick={finish}>
-                Skip for now
+                {placement ? `Skip, start at ${rankLabel(START_RANK[shownTrack])}` : "Done"}
               </button>
+              {placement && (
+                <button
+                  type="button"
+                  className="btn primary big"
+                  disabled={starting}
+                  onClick={() => void place()}
+                >
+                  Start {trackLabel(shownTrack)} placement
+                </button>
+              )}
             </div>
           </div>
         )}

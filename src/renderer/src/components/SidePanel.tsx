@@ -227,8 +227,8 @@ export function SidePanel({
   locked,
 }: {
   route: Route;
-  /** During a recall match: a locked strip, every tab hidden. */
-  locked: boolean;
+  /** Why it is locked (a recall match, a ranked game, due work): a locked strip, tabs hidden. */
+  locked: string | null;
 }) {
   const sidebar = useSidebar();
   const context = useAssistantContext(route);
@@ -237,7 +237,7 @@ export function SidePanel({
   const phase = assistantPhase(context);
   const title = pageTitle(context);
   const [menu, setMenu] = useState(false);
-  const shown = sidebar.open && !locked;
+  const shown = sidebar.open && locked === null;
   const pair = useAccountState().pair;
   const partner = pair ? { name: pair.partner.name, character: pair.partner.character } : null;
   const paired = pair !== null;
@@ -303,7 +303,7 @@ export function SidePanel({
               type="button"
               className="ibtn"
               aria-label="Open sidebar"
-              title="Locked during the recall match"
+              title={locked}
               disabled
             >
               <Icon name="lock" />

@@ -172,7 +172,6 @@ export interface LadderView {
   track: Track;
   /** Lowest tier first. */
   tiers: LadderTier[];
-  promotion: { minutes: number; passPercent: number };
 }
 
 /** One frame of the primer's array-and-set visualisation. */
@@ -308,13 +307,6 @@ export interface PairView {
   /** Both players' activity, newest first. */
   activity: ActivityItem[];
   partnerNotes: { subconcept: string; body: string } | null;
-}
-
-export interface PlacementView {
-  track: Track;
-  /** Tiers probed in order, from the first. */
-  tiers: Tier[];
-  minutesEach: number;
 }
 
 /** What a finished recall match did to the player's rank. */

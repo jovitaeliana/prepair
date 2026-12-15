@@ -10,12 +10,15 @@
 // their completion from the synced ladder log (getDrillCompletion, completionsChanged). Content
 // files never reach the renderer. Ranked play (placement, promotion and defence games, due
 // reimplementations and reviews, weekly drops) comes from main's ranked status (getRanked,
-// rankedChanged); the game and due screens call window.prepair directly.
+// rankedChanged); starting and finishing a game also patch it at once (startRankedGame,
+// finishRankedGame), and the game and due screens call window.prepair for the rest. The update
+// waiting to install comes from main's updater (getUpdateStatus, updateStatusChanged).
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { CURRICULUM_MAP } from "../../../content/map";
 import type {
   AttemptRequest,
   AttemptResult,
+  GameKind,
   LadderData,
   NotesSyncStatus,
   PartnerLatestNote,
@@ -24,12 +27,13 @@ import type {
   SubconceptCompletion,
   SubconceptDrills,
   SyncStatus,
+  UpdateStatus,
 } from "../../../shared/ipc";
-import { GAMES, PLACEMENT_TIERS, playerStanding, START_RANK } from "../../../shared/ladder";
+import { playerStanding, START_RANK } from "../../../shared/ladder";
 import type {
+  ActivityItem,
   LadderView,
   PairView,
-  PlacementView,
   PlayerIdentity,
   RecallOutcome,
   ShellView,
@@ -62,6 +66,8 @@ interface Store extends sample.Pages {
   session: SessionStatus | null;
   /** Ranked games on offer, the game in progress and due work. Null until main first answers. */
   ranked: RankedStatus | null;
+  /** The update waiting to install, or null. */
+  update: UpdateStatus;
 }
 
 let store: Store = {
@@ -75,6 +81,7 @@ let store: Store = {
   partnerLatest: null,
   session: null,
   ranked: null,
+  update: null,
 };
 const listeners = new Set<() => void>();
 
@@ -157,6 +164,13 @@ void window.prepair.getRanked().then(
     if (store.ranked === null) set({ ...store, ranked });
   },
   (e: unknown) => console.error(`Ranked play did not load: ${message(e)}`),
+);
+window.prepair.on("updateStatusChanged", (update) => set({ ...store, update }));
+void window.prepair.getUpdateStatus().then(
+  (update) => {
+    if (store.update === null) set({ ...store, update });
+  },
+  (e: unknown) => console.error(`The update status did not load: ${message(e)}`),
 );
 window.prepair.on("completionsChanged", ({ subconceptIds }) => {
   void refreshLoadedCompletions(subconceptIds);
@@ -377,6 +391,55 @@ export function useRanked(): RankedStatus | null {
   return useSelect((s) => s.ranked);
 }
 
+/** Applies a change to the ranked status at once, ahead of main's rankedChanged. */
+function patchRanked(change: Partial<RankedStatus>): void {
+  if (store.ranked) set({ ...store, ranked: { ...store.ranked, ...change } });
+}
+
+/** Starts a game; its screen covers the app as soon as main answers. Throws what main throws. */
+export async function startRankedGame(track: Track, kind: GameKind): Promise<void> {
+  const game = await window.prepair.startGame(track, kind);
+  patchRanked({ game });
+}
+
+/** Ends the game; its result takes the window. Throws what main throws. */
+export async function finishRankedGame(gameId: string): Promise<void> {
+  const result = await window.prepair.finishGame(gameId);
+  patchRanked({ game: null, lastResult: result });
+}
+
+/** The player has seen a game's result: the app comes back. */
+export async function dismissResult(gameId: string): Promise<void> {
+  await window.prepair.markResultSeen(gameId);
+  if (store.ranked?.lastResult?.gameId === gameId) patchRanked({ lastResult: null });
+}
+
+/** The player has seen the weekly drops listed: the notice goes. */
+export async function dismissDrops(): Promise<void> {
+  await window.prepair.markDropsSeen();
+  const tracks = store.ranked?.tracks;
+  if (tracks) {
+    patchRanked({
+      tracks: {
+        dsa: { ...tracks.dsa, drops: [] },
+        "system-design": { ...tracks["system-design"], drops: [] },
+      },
+    });
+  }
+}
+
+/** The update waiting to install, or null. */
+export function useUpdateStatus(): UpdateStatus {
+  return useSelect((s) => s.update);
+}
+
+/** The local player's activity, newest first. */
+export function useMyActivity(): ActivityItem[] {
+  return useSelect((s) => s.ladder?.myActivity ?? NO_ACTIVITY);
+}
+
+const NO_ACTIVITY: ActivityItem[] = [];
+
 export function useShell(): ShellView {
   const { me, partner } = usePlayers();
   const dueCount = useSelect((s) => s.ranked?.due.length ?? 0);
@@ -516,27 +579,6 @@ export function usePair(): PairView {
         ? { subconcept: partnerLatest.title, body: partnerLatest.body }
         : null,
   };
-}
-
-/**
- * The placement main offers: DSA's while it is offered, else system design's, else the probes a
- * new player would take in DSA.
- */
-export function usePlacement(): PlacementView {
-  const ranked = useSelect((s) => s.ranked);
-  return useMemo(() => {
-    const offered =
-      ranked?.tracks.dsa.placement ?? ranked?.tracks["system-design"].placement ?? null;
-    const track: Track =
-      ranked?.tracks.dsa.placement || !ranked?.tracks["system-design"].placement
-        ? "dsa"
-        : "system-design";
-    return {
-      track,
-      tiers: offered?.probes ?? [...PLACEMENT_TIERS.dsa],
-      minutesEach: GAMES.placement.minutes,
-    };
-  }, [ranked]);
 }
 
 function setSample(next: sample.SampleState): void {

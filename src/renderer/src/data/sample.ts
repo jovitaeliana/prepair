@@ -7,9 +7,7 @@ import { CURRICULUM_MAP } from "../../../content/map";
 import type { ItemRef, SubconceptCompletion } from "../../../shared/ipc";
 import {
   DRILL_RR,
-  GAMES,
   MASTERY_RR,
-  PASS_PERCENT,
   PRACTICE_RR,
   RECALL_RR,
   REIMPLEMENT_RR,
@@ -300,11 +298,7 @@ export function ladder(
           : [],
     };
   });
-  return {
-    track,
-    tiers,
-    promotion: { minutes: GAMES.promotion.minutes, passPercent: PASS_PERCENT },
-  };
+  return { track, tiers };
 }
 
 /** Sample subskill levels by subskill id. Unlisted subskills are at 4 once mastered, else 0. */

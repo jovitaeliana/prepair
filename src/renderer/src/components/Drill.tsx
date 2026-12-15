@@ -15,6 +15,7 @@ import type {
   PartResult,
   PlayerError,
   Program,
+  RankedItemView,
   RunOutput,
   TestResult,
 } from "../../../shared/ipc";
@@ -39,8 +40,10 @@ import { useAppShell } from "../shell";
 import { claudeStatusText } from "./Claude";
 import { Prose } from "./Prose";
 
-type View<K extends ItemView["kind"]> = Extract<ItemView, { kind: K }>;
+type View<K extends ItemView["kind"]> = Extract<RankedItemView, { kind: K }>;
 type Draft<K extends Answer["kind"]> = Extract<Answer, { kind: K }>;
+/** What an item shows once marked: a drill's AttemptResult, or due work's marks. */
+export type Marks = Pick<AttemptResult, "parts" | "code" | "followUpRuns" | "reveal">;
 
 /** What each kind of item shows and takes, with the result once there is one. */
 interface KindProps<K extends ItemView["kind"] & Answer["kind"]> {
@@ -49,7 +52,7 @@ interface KindProps<K extends ItemView["kind"] & Answer["kind"]> {
   set: (draft: Draft<K>) => void;
   /** True while marking and while a result shows: the answer is what was marked. */
   locked: boolean;
-  result: AttemptResult | null;
+  result: Marks | null;
 }
 
 const MARK_LABEL: Record<Mark, string> = {
@@ -59,7 +62,7 @@ const MARK_LABEL: Record<Mark, string> = {
   unmarked: "Not marked",
 };
 
-function partOf(result: AttemptResult | null, id: string): PartResult | undefined {
+function partOf(result: Marks | null, id: string): PartResult | undefined {
   return result?.parts.find((p) => p.id === id);
 }
 
@@ -671,7 +674,8 @@ function RunResult({ out }: { out: RunOutput & { cancelled?: boolean } }) {
   );
 }
 
-function ScratchRun({ run: state }: { run: RunState }) {
+/** The last Run of a code item: running, its output, or why it failed. */
+export function ScratchRun({ run: state }: { run: RunState }) {
   return (
     <div className="runout" data-testid="run-output">
       <span className="muted">
@@ -698,7 +702,7 @@ const TEST_LABEL: Record<TestResult["outcome"], string> = {
 };
 
 /** Each hidden test's outcome; code that does not compile shows its error once instead. */
-function Tests({ result }: { result: AttemptResult }) {
+function Tests({ result }: { result: Marks }) {
   const code = result.code;
   if (!code) return null;
   if (code.syntaxError) {
@@ -1035,7 +1039,7 @@ function MultipleChoice({ view, draft, set, locked, result }: KindProps<"multipl
 }
 
 /** What the judge looked for, and the design question's link, after submission. */
-function JudgeReveal({ result }: { result: AttemptResult | null }) {
+function JudgeReveal({ result }: { result: Marks | null }) {
   const reveal = result?.reveal;
   if (reveal?.kind !== "form" && reveal?.kind !== "written") return null;
   return (
@@ -1106,8 +1110,11 @@ function Written({ draft, set, locked, result }: KindProps<"written">) {
 // ---------------------------------------------------------------------------------------------
 // The pane
 
-/** The item's inputs, by kind. The draft always has the view's kind: both come from one view. */
-function Body({
+/**
+ * The item's inputs, by kind, with each part's mark once there is a result. The draft always has
+ * the view's kind: both come from one view. Ranked games and due work show their items with it.
+ */
+export function ItemBody({
   view,
   draft,
   set,
@@ -1116,11 +1123,11 @@ function Body({
   open,
   onOpen,
 }: {
-  view: ItemView;
+  view: RankedItemView;
   draft: Answer;
   set: (draft: Answer) => void;
   locked: boolean;
-  result: AttemptResult | null;
+  result: Marks | null;
   /** A code item's open file. */
   open: string;
   onOpen: (path: string) => void;
@@ -1185,7 +1192,7 @@ function Play({ subconceptId, view }: { subconceptId: string; view: ItemView }) 
           <Prose text={paragraph} />
         </p>
       ))}
-      <Body
+      <ItemBody
         view={view}
         draft={session.draft}
         set={(draft) => setDraft(key, draft)}

@@ -30,6 +30,8 @@ const paths = {
   ),
   left: <path d="M14.5 6 8.5 12l6 6" />,
   right: <path d="M9.5 6l6 6-6 6" />,
+  arrow: <path d="M4.5 12h15M13.5 6l6 6-6 6" />,
+  update: <path d="M12 4.5v10M7.5 10l4.5 4.5 4.5-4.5M5 19.5h14" />,
   review: (
     <>
       <path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5" />

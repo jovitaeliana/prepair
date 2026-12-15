@@ -1,10 +1,18 @@
+import { useState } from "react";
 import { assistantPhase } from "../../../ai-host/phase";
 import type { PlayerStanding } from "../../../shared/view-models";
 import { openAccountSheet, type SyncLine, syncLine } from "../account";
 import { appIcon, characterArt } from "../art";
 import { useAssistantContext } from "../assistant";
 import { useClaudeStatus } from "../claude";
-import { useAccountState, useNotesSyncStatus, useShell, useSyncStatus } from "../data";
+import {
+  useAccountState,
+  useNotesSyncStatus,
+  useShell,
+  useSyncStatus,
+  useUpdateStatus,
+} from "../data";
+import { errorMessage } from "../drill";
 import { rankLabel } from "../rank";
 import type { Navigate, Route, SidebarScreen } from "../routes";
 import { openSettings } from "../settings";
@@ -111,8 +119,56 @@ function AddPartner({
 }
 
 /**
+ * The update waiting to install, under Settings: its version and what the click does, restart
+ * into it or open the download page (main's installUpdate, the update dialog's own action).
+ * Nothing shows when there is no update. In the rail it is the icon alone.
+ */
+function UpdateRow({ collapsed, locked }: { collapsed: boolean; locked: string | null }) {
+  const update = useUpdateStatus();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!update) return null;
+  const ready = update.state === "ready";
+  const label = ready
+    ? `Restart to update to ${update.version}`
+    : `Download prepair ${update.version}`;
+  function install() {
+    setBusy(true);
+    setError(null);
+    window.prepair.installUpdate().then(
+      // A ready update quits the app; the download page leaves it running.
+      () => setBusy(false),
+      (e: unknown) => {
+        setError(errorMessage(e));
+        setBusy(false);
+      },
+    );
+  }
+  return (
+    <button
+      type="button"
+      className="nav-item update-entry"
+      aria-label={label}
+      title={locked ?? error ?? (collapsed ? label : undefined)}
+      disabled={locked !== null || busy}
+      data-testid="update-row"
+      data-state={update.state}
+      onClick={install}
+    >
+      <Icon name="update" />
+      {!collapsed && (
+        <>
+          <span>{update.version}</span>
+          <span className="end">{error ? "Failed" : ready ? "Restart" : "Download"}</span>
+        </>
+      )}
+    </button>
+  );
+}
+
+/**
  * The left sidebar. Collapsed, it is an icon rail; the toggle switches between the two.
- * Locked during a recall match: nothing in it can be used.
+ * Locked during a recall match, a ranked game or due work: nothing in it can be used.
  */
 export function Sidebar({
   route,
@@ -127,7 +183,8 @@ export function Sidebar({
   current: SidebarScreen;
   go: Navigate;
   collapsed: boolean;
-  locked: boolean;
+  /** Why everything in it is locked (a recall match, a ranked game, due work), or null. */
+  locked: string | null;
   onToggle: () => void;
 }) {
   const { me, partner, dueCount } = useShell();
@@ -149,7 +206,7 @@ export function Sidebar({
           aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           aria-expanded={!collapsed}
           title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          disabled={locked}
+          disabled={locked !== null}
           onClick={onToggle}
         >
           <Icon name="panelLeft" />
@@ -162,8 +219,8 @@ export function Sidebar({
           className="nav-item"
           aria-current={screen === current ? "page" : undefined}
           aria-label={collapsed ? label : undefined}
-          title={locked ? "Locked during the recall match" : collapsed ? label : undefined}
-          disabled={locked}
+          title={locked ?? (collapsed ? label : undefined)}
+          disabled={locked !== null}
           onClick={() => go({ screen })}
         >
           <Icon name={screen} />
@@ -182,7 +239,7 @@ export function Sidebar({
           collapsed={collapsed}
           line={line}
           label={account ? "Account" : "Sign in"}
-          disabled={locked}
+          disabled={locked !== null}
           onClick={() => openAccountSheet("account")}
         />
         {partner ? (
@@ -191,13 +248,13 @@ export function Sidebar({
             collapsed={collapsed}
             line={null}
             label={`${partner.name}'s notes`}
-            disabled={locked}
+            disabled={locked !== null}
             onClick={() => openPartnerNotes(pageKey(route), assistantPhase(context))}
           />
         ) : (
           <AddPartner
             collapsed={collapsed}
-            disabled={locked}
+            disabled={locked !== null}
             onClick={() => openAccountSheet("invite")}
           />
         )}
@@ -205,16 +262,8 @@ export function Sidebar({
           type="button"
           className="nav-item settings-entry"
           aria-label={collapsed ? "Settings" : undefined}
-          title={
-            locked
-              ? "Locked during the recall match"
-              : problem
-                ? status
-                : collapsed
-                  ? "Settings"
-                  : undefined
-          }
-          disabled={locked}
+          title={locked ? locked : problem ? status : collapsed ? "Settings" : undefined}
+          disabled={locked !== null}
           onClick={() => openSettings(problem ? "claude" : "profile")}
         >
           <Icon name="settings" />
@@ -225,6 +274,7 @@ export function Sidebar({
             </span>
           )}
         </button>
+        <UpdateRow collapsed={collapsed} locked={locked} />
       </div>
     </nav>
   );

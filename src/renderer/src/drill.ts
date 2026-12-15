@@ -8,6 +8,7 @@ import type {
   ItemRef,
   ItemView,
   Program,
+  RankedItemView,
   ScratchRunResult,
 } from "../../shared/ipc";
 import { submitDrillAttempt } from "./data";
@@ -43,13 +44,16 @@ export function programFiles(program: Program, single = "main.py"): ProgramFiles
  * A multi-file code item without a main.py gets an empty one in the editor, so Run has
  * something to start from. It is the player's scratch file and never submitted.
  */
-function needsScratchMain(view: Extract<ItemView, { kind: "code" }>): boolean {
+function needsScratchMain(view: Extract<RankedItemView, { kind: "code" }>): boolean {
   return typeof view.starter !== "string" && !view.starter.some((f) => f.path === "main.py");
 }
 
-/** An unanswered draft of the item's answer shape. Edit lines start at 0, meaning unset; the
- * predict outcome starts unanswered like its follow-ups, so no choice is made for the player. */
-function emptyDraft(view: ItemView): Answer {
+/**
+ * An unanswered draft of the item's answer shape. Edit lines start at 0, meaning unset; the
+ * predict outcome starts unanswered like its follow-ups, so no choice is made for the player.
+ * Ranked games and due work start their drafts here too.
+ */
+export function emptyDraft(view: RankedItemView): Answer {
   switch (view.kind) {
     case "trace":
       return { kind: "trace", checkpoints: view.checkpoints.map(() => "") };
@@ -90,7 +94,7 @@ function emptyDraft(view: ItemView): Answer {
 }
 
 /** The draft as the engine takes it: unset edits are unanswered, the scratch main.py stays. */
-function toAnswer(view: ItemView, draft: Answer): Answer {
+export function toAnswer(view: RankedItemView, draft: Answer): Answer {
   if (draft.kind === "predict") {
     return {
       ...draft,
@@ -119,7 +123,8 @@ function update(key: string, change: Partial<DrillSession>): void {
   for (const listener of listeners) listener();
 }
 
-function message(e: unknown): string {
+/** An error from main as the player reads it. */
+export function errorMessage(e: unknown): string {
   // Errors from main arrive as "Error invoking remote method 'x': Error: why".
   const text = e instanceof Error ? e.message : String(e);
   return text.replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, "");
@@ -194,7 +199,7 @@ export async function submit(key: string, subconceptId: string, view: ItemView):
     });
     update(key, { marking: false, result });
   } catch (e) {
-    update(key, { marking: false, error: message(e) });
+    update(key, { marking: false, error: errorMessage(e) });
   }
 }
 
@@ -227,7 +232,7 @@ export async function run(key: string, subconceptId: string, view: ItemView): Pr
     });
     update(key, { run: { state: "done", out } });
   } catch (e) {
-    update(key, { run: { state: "failed", error: message(e) } });
+    update(key, { run: { state: "failed", error: errorMessage(e) } });
   }
 }
 

@@ -1,6 +1,7 @@
 // The app shell: first-run setup gate, the left sidebar (full or rail), the main pane with page
-// history, and the right sidebar of notes and assistant threads. A running recall match covers
-// the main pane and locks both sidebars and history until it ends.
+// history, and the right sidebar of notes and assistant threads. A running recall match, a ranked
+// game or open due work covers the main pane and locks both sidebars, Settings and history until
+// it ends. A game's result takes the whole window until the player continues.
 import {
   lazy,
   Suspense,
@@ -19,7 +20,8 @@ import { SessionCover } from "./components/SessionCover";
 import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { SidePanel } from "./components/SidePanel";
-import { recallOutcome, sessionBlocked, sessionBlocks, useSessionStatus } from "./data";
+import { recallOutcome, sessionBlocked, sessionBlocks, useRanked, useSessionStatus } from "./data";
+import { useDueSession } from "./due";
 import { shortcutKey } from "./platform";
 import { useProfile } from "./profile";
 import { type Route, sameRoute, sidebarEntry } from "./routes";
@@ -34,6 +36,11 @@ const Ladder = lazy(() => import("./screens/Ladder").then((m) => ({ default: m.L
 const MatchView = lazy(() => import("./screens/Match").then((m) => ({ default: m.MatchView })));
 const MatchResult = lazy(() => import("./screens/Match").then((m) => ({ default: m.MatchResult })));
 const Pair = lazy(() => import("./screens/Pair").then((m) => ({ default: m.Pair })));
+const GameScreen = lazy(() => import("./screens/Game").then((m) => ({ default: m.GameScreen })));
+const GameResultScreen = lazy(() =>
+  import("./screens/Game").then((m) => ({ default: m.GameResultScreen })),
+);
+const DueScreen = lazy(() => import("./screens/Due").then((m) => ({ default: m.DueScreen })));
 const Subconcept = lazy(() =>
   import("./screens/Subconcept").then((m) => ({ default: m.Subconcept })),
 );
@@ -73,6 +80,18 @@ export function App() {
   const matches = useRef(0);
   const mainRef = useRef<HTMLElement>(null);
   const route = history.entries[history.index]?.route ?? { screen: "today" };
+  const ranked = useRanked();
+  const game = ranked?.game ?? null;
+  const gameResult = game ? null : (ranked?.lastResult ?? null);
+  const due = useDueSession();
+  // What covers the pane and why the sidebars are locked, if anything.
+  const lockedBy = running
+    ? "Locked during the recall match"
+    : game
+      ? "Locked during the ranked game"
+      : due
+        ? "Locked during due work"
+        : null;
 
   useEffect(recheckClaude, []);
 
@@ -121,8 +140,8 @@ export function App() {
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      // History is locked during a match and under the session cover.
-      if (!shortcutKey(event) || running || sessionBlocked()) return;
+      // History is locked during a match, a game or due work, and under the session cover.
+      if (!shortcutKey(event) || lockedBy || gameResult || sessionBlocked()) return;
       if (event.key === "[") back();
       else if (event.key === "]") forward();
       else return;
@@ -130,7 +149,7 @@ export function App() {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [back, forward, running]);
+  }, [back, forward, lockedBy, gameResult]);
 
   const startMatch = useCallback(
     (subconceptId: string) => {
@@ -180,10 +199,13 @@ export function App() {
   );
 
   // Setup shows on first launch, and again when the player asks for it from Settings.
-  const shown: Route = profile?.setupComplete ? route : { screen: "setup" };
-  const entry = sidebarEntry(shown);
-  const layout = !entry ? "app focus" : ["app", railed && "rail"].filter(Boolean).join(" ");
-  const right = sidePanel.open && !running ? `${sidePanel.width}px` : "var(--side-strip)";
+  // A game or its result comes first: main refuses the rest while a game runs.
+  const shown: Route = profile?.setupComplete || game ? route : { screen: "setup" };
+  const focus = gameResult !== null || game?.kind === "placement";
+  const entry = focus ? null : sidebarEntry(shown);
+  const rail = railed || game !== null || due !== null;
+  const layout = !entry ? "app focus" : ["app", rail && "rail"].filter(Boolean).join(" ");
+  const right = sidePanel.open && !lockedBy ? `${sidePanel.width}px` : "var(--side-strip)";
   // Under the session cover the app stays mounted, so work in progress keeps its state, but
   // takes no focus, clicks or keys.
   const covered = sessionBlocks(useSessionStatus());
@@ -196,28 +218,34 @@ export function App() {
             route={shown}
             current={entry}
             go={go}
-            collapsed={railed}
-            locked={running !== null}
+            collapsed={rail}
+            locked={lockedBy}
             onToggle={() => setRailed(!railed)}
           />
         )}
         <main ref={mainRef}>
           <Suspense fallback={null}>
-            {running ? (
+            {gameResult ? (
+              <GameResultScreen key={gameResult.gameId} result={gameResult} />
+            ) : game ? (
+              <GameScreen key={game.id} view={game} />
+            ) : running ? (
               <MatchView
                 key={running.key}
                 subconceptId={running.subconceptId}
                 onGraded={onGraded}
                 onClose={endMatch}
               />
+            ) : due ? (
+              <DueScreen session={due} />
             ) : (
               <Screen route={shown} result={result} />
             )}
           </Suspense>
         </main>
-        {entry && <SidePanel route={shown} locked={running !== null} />}
+        {entry && <SidePanel route={shown} locked={lockedBy} />}
       </div>
-      {entry && !running && (
+      {entry && !lockedBy && (
         <div inert={covered}>
           <AccountSheet route={shown} />
           <Settings />

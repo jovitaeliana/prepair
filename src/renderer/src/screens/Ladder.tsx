@@ -1,15 +1,14 @@
 import {
   type LadderSubconcept,
   type LadderTier,
-  type LadderView,
   LOOP_STEPS,
   type Rank,
   type Track,
 } from "../../../shared/view-models";
 import { characterArt } from "../art";
 import { History } from "../components/History";
-import { Icon } from "../components/Icon";
 import { Emblem } from "../components/Rank";
+import { TrackAction, type TrackOffer, useTrackOffer } from "../components/TrackAction";
 import { useLadder } from "../data";
 import { rankLabel, tierLabel, trackLabel } from "../rank";
 import { useAppShell } from "../shell";
@@ -51,26 +50,19 @@ function SubconceptChip({ subconcept }: { subconcept: LadderSubconcept }) {
 function TierBlock({
   tier,
   track,
-  promotion,
+  offer,
+  target,
 }: {
   tier: LadderTier;
   track: Track;
-  /** Set on the current tier: the promotion game shows above it. */
-  promotion: LadderView["promotion"] | null;
+  /** Set on the current tier: the ranked game the track offers. */
+  offer: TrackOffer | null;
+  /** The tier a promotion game on offer leads to. */
+  target: boolean;
 }) {
   return (
     <>
-      {promotion && (
-        <div className="gate">
-          <Icon name="lock" />
-          <b>Promotion game</b>
-          <span>
-            Opens at {tierLabel(tier.tier)} 3, 100 RR. {promotion.minutes} min, unlabelled.
-          </span>
-          <span className="num">pass &gt; {promotion.passPercent}%</span>
-        </div>
-      )}
-      <TierRow tier={tier} track={track} />
+      <TierRow tier={tier} track={track} offer={offer} target={target} />
       {tier.patterns.length > 0 && (
         <div className="matrix">
           {tier.patterns.map((pattern) => (
@@ -94,24 +86,44 @@ function tierEmblem(tier: LadderTier): Rank {
   return { tier: tier.tier, subtier: tier.state === "locked" ? 1 : 3 };
 }
 
-function TierRow({ tier, track }: { tier: LadderTier; track: Track }) {
-  const right =
-    tier.players.length > 0 ? (
-      <span className="who">
-        {tier.players.map((player) => (
-          <span key={player.name} className="who">
-            <img className="av" src={characterArt[player.character]} alt="" />
-            {player.name}, {rankLabel(player.rank)}
-          </span>
-        ))}
-      </span>
-    ) : tier.state === "locked" ? (
-      <span className="num muted">{tier.subconceptCount} subconcepts</span>
-    ) : (
-      <span className="num muted">{tier.state === "placed" ? "placed above" : "cleared"}</span>
-    );
-  const className =
-    tier.state === "locked" ? "tier lock" : tier.state === "current" ? "tier cur" : "tier";
+function TierRow({
+  tier,
+  track,
+  offer,
+  target,
+}: {
+  tier: LadderTier;
+  track: Track;
+  offer: TrackOffer | null;
+  target: boolean;
+}) {
+  const right = offer ? (
+    <TrackAction track={track} offer={offer} className="tact" />
+  ) : target ? (
+    <span className="num next">next tier</span>
+  ) : tier.players.length > 0 ? (
+    <span className="who">
+      {tier.players.map((player) => (
+        <span key={player.name} className="who">
+          <img className="av" src={characterArt[player.character]} alt="" />
+          {player.name}, {rankLabel(player.rank)}
+        </span>
+      ))}
+    </span>
+  ) : tier.state === "locked" ? (
+    <span className="num muted">{tier.subconceptCount} subconcepts</span>
+  ) : (
+    <span className="num muted">{tier.state === "placed" ? "placed above" : "cleared"}</span>
+  );
+  const className = target
+    ? "tier target"
+    : tier.state === "locked"
+      ? "tier lock"
+      : tier.state === "current"
+        ? offer?.tone === "due"
+          ? "tier cur due"
+          : "tier cur"
+        : "tier";
   return (
     <div className={className} data-track={track}>
       <Emblem rank={tierEmblem(tier)} />
@@ -127,7 +139,11 @@ export function Ladder({ track }: { track: Track }) {
   // The track lives in the history entry, so back restores it.
   const setTrack = (t: Track) => replace({ screen: "ladder", track: t });
   const ladder = useLadder(track);
+  const offer = useTrackOffer(track);
   const top = [...ladder.tiers].reverse();
+  const current = ladder.tiers.findIndex((t) => t.state === "current");
+  const targetTier =
+    offer?.start?.kind === "promotion" ? ladder.tiers[current + 1]?.tier : undefined;
 
   return (
     <section className="screen">
@@ -154,7 +170,8 @@ export function Ladder({ track }: { track: Track }) {
             key={tier.tier}
             tier={tier}
             track={track}
-            promotion={tier.state === "current" ? ladder.promotion : null}
+            offer={tier.state === "current" ? offer : null}
+            target={tier.tier === targetTier}
           />
         ))}
       </div>

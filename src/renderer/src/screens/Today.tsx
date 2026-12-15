@@ -4,26 +4,31 @@ import type {
   NextStep,
   OverallStanding,
   PlayerStanding,
+  Track,
   TrackStanding,
 } from "../../../shared/view-models";
 import { characterArt } from "../art";
 import { History } from "../components/History";
 import { Icon } from "../components/Icon";
 import { Emblem, RrSegments } from "../components/Rank";
-import { useToday } from "../data";
+import { TrackAction, useTrackOffer } from "../components/TrackAction";
+import { dismissDrops, useRanked, useToday } from "../data";
+import { openDue } from "../due";
 import { activityRr, activityText, ago, shortDate, stepLabel, stepNumber } from "../format";
 import { nextGoal, rankLabel, tierLabel, trackLabel } from "../rank";
 import { useAppShell } from "../shell";
 
 function TrackCard({
-  label,
+  track,
   standing,
   large,
 }: {
-  label: string;
+  track: Track;
   standing: TrackStanding;
   large: boolean;
 }) {
+  const offer = useTrackOffer(track);
+  const label = trackLabel(track);
   if (standing.state === "locked") {
     return (
       <div className="panel rcard s">
@@ -34,9 +39,10 @@ function TrackCard({
       </div>
     );
   }
-  const { rank, rrToday, defenceInDays } = standing;
+  const { rank, rrToday } = standing;
+  const tone = offer?.tone === "go" ? " go" : offer?.tone === "due" ? " due" : "";
   return (
-    <div className={large ? "panel rcard" : "panel rcard s"}>
+    <div className={`panel rcard${large ? "" : " s"}${tone}`} data-testid={`rank-${track}`}>
       <Emblem rank={rank} />
       <span className="lab">{label}</span>
       <span className="nm">{rankLabel(rank)}</span>
@@ -50,15 +56,42 @@ function TrackCard({
         )}
       </span>
       <RrSegments rank={rank} />
-      {defenceInDays !== null ? (
-        <span className="sub warn">
-          Rank defence in {defenceInDays} {defenceInDays === 1 ? "day" : "days"}
-        </span>
+      {offer ? (
+        <TrackAction track={track} offer={offer} className="act" />
       ) : (
         <span className="sub">
           {100 - rank.rr} RR to {nextGoal(rank)}
         </span>
       )}
+    </div>
+  );
+}
+
+/** Weekly drops that happened while the player was away, until dismissed. */
+function DropsNotice() {
+  const tracks = useRanked()?.tracks;
+  if (!tracks) return null;
+  const lines = (Object.keys(tracks) as Track[]).flatMap((track) => {
+    const drops = tracks[track].drops;
+    const last = drops[drops.length - 1];
+    if (!last) return [];
+    const away = drops.length === 1 ? "a week" : `${drops.length} weeks`;
+    return [`${trackLabel(track)}: dropped to ${rankLabel(last.rank)} after ${away} away.`];
+  });
+  if (lines.length === 0) return null;
+  return (
+    <div className="dropnote" data-testid="drops-notice" role="status">
+      <Icon name="alert" />
+      <span>{lines.join(" ")}</span>
+      <button
+        type="button"
+        className="btn sm"
+        onClick={() =>
+          void dismissDrops().catch((e: unknown) => console.error("Drops not dismissed:", e))
+        }
+      >
+        Dismiss
+      </button>
     </div>
   );
 }
@@ -150,9 +183,11 @@ export function Today() {
         <span className="crumb">{shortDate(Date.now())}</span>
       </header>
 
+      <DropsNotice />
+
       <div className="ranks">
-        <TrackCard label="DSA" standing={me.tracks.dsa} large />
-        <TrackCard label="System design" standing={me.tracks["system-design"]} large={false} />
+        <TrackCard track="dsa" standing={me.tracks.dsa} large />
+        <TrackCard track="system-design" standing={me.tracks["system-design"]} large={false} />
         <OverallCard overall={me.overall} />
       </div>
 
@@ -165,8 +200,7 @@ export function Today() {
               <div className="t">{dueTitle(featured)}</div>
               <span className="muted">{dueDetail(featured)}</span>
               <div className="row">
-                {/* Reimplementations and reviews arrive with milestone 3. */}
-                <button type="button" className="btn primary big" disabled title="Not built yet">
+                <button type="button" className="btn primary big" onClick={() => openDue(due, 0)}>
                   Start
                 </button>
                 <span className="num muted">{dueRr(featured)} RR</span>
@@ -189,16 +223,18 @@ export function Today() {
           )}
           {(rest.length > 0 || (featured && next)) && (
             <ul className="list">
-              {rest.map((item) => (
-                <li key={item.id}>
-                  <div>
-                    <b>{dueTitle(item)}</b>
-                    <div className="sub">{dueDetail(item)}</div>
-                  </div>
-                  <span className={item.kind === "review" ? "num minus" : "num muted"}>
-                    {dueRr(item)}
-                  </span>
-                  <Icon name="review" className="ic muted" />
+              {rest.map((item, i) => (
+                <li key={item.id} className="link">
+                  <button type="button" className="rowlink" onClick={() => openDue(due, i + 1)}>
+                    <div>
+                      <b>{dueTitle(item)}</b>
+                      <div className="sub">{dueDetail(item)}</div>
+                    </div>
+                    <span className={item.kind === "review" ? "num minus" : "num muted"}>
+                      {dueRr(item)}
+                    </span>
+                    <Icon name="review" className="ic muted" />
+                  </button>
                 </li>
               ))}
               {featured && next && openNext && (

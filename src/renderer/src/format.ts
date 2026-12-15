@@ -26,6 +26,19 @@ export function shortDate(at: number): string {
   }).format(at);
 }
 
+/** "Thu 17 Dec, 09:40". */
+export function dateTime(at: number): string {
+  const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" }).format(at);
+  return `${shortDate(at)}, ${time}`;
+}
+
+/** "07:40": minutes and seconds, rounded up so a clock reads 00:00 only at the end. */
+export function minutesSeconds(ms: number): string {
+  const seconds = Math.max(0, Math.ceil(ms / 1000));
+  const mm = String(Math.floor(seconds / 60)).padStart(2, "0");
+  return `${mm}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 /** "2 Dec". */
 export function dayMonth(at: number): string {
   return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(at);
