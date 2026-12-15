@@ -308,7 +308,7 @@ test("first-run setup", async () => {
 
   await heading("Placement");
   await capture("setup-placement");
-  await page.getByRole("button", { name: "Skip for now" }).click();
+  await page.getByRole("button", { name: /^Skip, start at / }).click();
 
   await heading("Today");
   const sidebar = page.getByRole("navigation", { name: "Main" });

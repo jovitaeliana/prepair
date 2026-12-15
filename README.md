@@ -41,7 +41,7 @@ Recall matches need [Claude Code](https://code.claude.com) installed and signed 
 
 The Settings entry at the foot of the left sidebar opens Settings over the app (`components/Settings.tsx`), closed with Esc or its close button.
 It carries a dot while Claude Code is not ready, and then opens on Claude Code.
-It is locked, like the rest of the sidebar, during a recall match.
+It is locked, like the rest of the sidebar, during a recall match, a ranked game or due work.
 It has three sections:
 
 - Profile: name and character (the one editor, see Sync), the account and partner, a way back into setup, and the app and content versions.
@@ -69,6 +69,9 @@ The pair test checks sync through main's typed IPC and writes screenshots of bot
 The account test drives the same through the screens only, clicking and typing, and writes a screenshot of every account and active-computer state to `artifacts/e2e-account/<timestamp>/`.
 The games test drives ranked play through main's typed IPC: solo players on a clock moved into January 2027 (`PREPAIR_CLOCK_OFFSET_MS`, set in main as it goes) and two signed-in computers and a partner against the same backend.
 It answers from the content files (`e2e/answers.ts`), has Claude Code write the oral defences a prepared player would (`e2e/defend.ts`), and writes `result.json` to `artifacts/e2e-games/<timestamp>/`.
+Solo players also play through the screens by clicking: Setup's placement offer, the probes, promotion and defence games and their results, Today's and the Ladder's offers, the weekly drop notice and the due queue.
+Answers too long to type are saved through IPC and the screen is reloaded, then each part is locked in by clicking.
+It writes a numbered screenshot of each state, named after the mock state it matches (`design/mocks/games/screenshots/b-*.png`), to the same folder.
 
 ## Drill engine
 
@@ -173,6 +176,7 @@ The rules are in `src/shared/ladder.ts`, with every number a named constant at t
 - Starting, answering and finishing games and submitting due work are writes, refused on an inactive computer.
   While a game runs, main refuses drills, recall matches, the assistant and due work.
 - `src/main/clock.ts` is ranked play's clock; `PREPAIR_CLOCK_OFFSET_MS` shifts it, read on every call.
+- The last game finished on this computer is kept in `game-result.json` beside the active log until the player has seen it (`markResultSeen`), so a restart cannot lose it.
 
 The renderer calls (all types in `src/shared/ipc.ts`):
 
@@ -184,10 +188,25 @@ The renderer calls (all types in `src/shared/ipc.ts`):
 | `answerGamePart(gameId, part, answer)` | Saves an answer; it can change until the end. |
 | `runGameCode(gameId, part, program, entry?)` | An ungraded run of a coding part. |
 | `finishGame(gameId)`, `getGameResult(gameId)` | Score, pass, rank before and after, RR change, cooldown, the next probe, and per-part credit (feedback for the oral defence only). |
+| `markResultSeen(gameId)` | The result has been shown: it leaves `lastResult`. |
 | `startDue(dueId)`, `runDueCode(...)`, `submitDue(dueId, answer)` | A due reimplementation or review, unlabelled, and its marks, RR change and rank. |
 | `markDropsSeen()` | Clears the drops `getRanked` lists as not yet shown. |
 
 The standing's `defenceInDays` is the days until the next weekly drop, once three or fewer.
+
+The screens (direction B of `design/mocks/games`):
+
+- A game in progress (`screens/Game.tsx`, its state in `game.ts`) covers the pane, with the left sidebar folded to its rail and locked, the right sidebar and Settings locked, and history keys off; a placement probe takes the whole window instead.
+  Its rail (`components/RankedRail.tsx`) has the clock, counting down once a second from main's `timeLeftMs` rather than the page's clock, every part in order, and what each outcome does.
+  Parts are answered in order: Lock in moves to the next part and never back, though the engine would take a changed answer until the end.
+  The part on screen is kept in localStorage per game, and a draft is saved with `answerGamePart` once typing pauses and again as time runs out, so a game reopened after a restart shows the same part and what was typed, and a game ended by the timer is scored on it.
+  End game finishes it at once; parts not locked in that were never typed score nothing.
+  The coding part runs the player's code with `runGameCode`; the oral defence is a written answer.
+- The result (`GameResultScreen`) takes the window until Continue: the rank before and after, the score, each part's credit with the judge's feedback on the oral defence, and the outcome, or for placement the probes played, the rank so far and the next probe to start.
+- Today's rank cards and the Ladder's current tier show what the track offers (`components/TrackAction.tsx`): placement, the promotion game, the rank defence while the drop is two days off, a promotion game cooling down with its time, or a drop that is near and when the defence opens.
+  Today lists weekly drops that happened while the player was away until dismissed (`markDropsSeen`).
+  Setup's last step offers placement per track.
+- Due work (`screens/Due.tsx`, its state in `due.ts`) opens from Today as a queue in the same rail layout, with the sidebars locked while it is open; each item shows its marks, RR change and rank inline once submitted, and nothing is recorded before that, so leaving costs nothing.
 
 ### Sign-in
 
@@ -328,11 +347,16 @@ A failure leaves the installed app as it was.
 The one unguarded moment is between the installer's two renames, a few microseconds: if the installer is killed exactly then, prepair is missing from Applications and `.prepair-old.app` next to it is the old app.
 Tests build with `MAIN_VITE_UPDATE_FEED` to point the app at a local server.
 
+A downloaded update also shows as a row under Settings at the foot of the sidebar (`getUpdateStatus`, `updateStatusChanged`): the version and Restart, or Download when the app cannot replace itself.
+Its click is the dialog's own action (`installUpdate`), so it stays after Later until the app restarts; it is locked with the rest of the sidebar, and main refuses it, while a recall match or a ranked game runs.
+A staged update removed before the click is dropped and downloaded again by a later check.
+Nothing shows while there is no update, while checking or downloading, or in a build that does not update.
+
 `bun run test:packaged` opens `release/mac-arm64/prepair.app` through Launch Services, as Finder does, with launchd's environment and no shell PATH; it checks the window, a code drill marked by Pyodide, Claude Code detection, the notes folder and the Pyodide cache, and writes screenshots and `result.json` to `artifacts/packaged/<timestamp>/`.
 In macOS CI, where Claude Code is installed but not signed in, `PREPAIR_CHECK_CLAUDE=installed` accepts a signed-out Claude Code.
 `bun run test:packaged:win` runs the same check on `release/win-unpacked/prepair.exe`; in Windows CI Claude Code is not installed and `PREPAIR_CHECK_CLAUDE=missing` expects detection to say so cleanly.
 The Windows build, check and updater are written but have not yet run on a Windows machine.
-`bun run test:update` installs 1.0.0 in a temporary Applications folder, serves 1.0.1 locally, and checks each failure mode (same or older version, bad checksum, cut-off download, unwritable folder, read-only DMG, app killed after staging, failed swap, installer killed mid-install) leaves 1.0.0 working before the update itself, with each `update.log`, screenshots and `result.json` in `artifacts/update/<timestamp>/`.
+`bun run test:update` installs 1.0.0 in a temporary Applications folder, serves 1.0.1 locally, and checks each failure mode (same or older version, bad checksum, cut-off download, unwritable folder, read-only DMG, app killed after staging, staged update removed before the update row's click, failed swap, installer killed mid-install) leaves 1.0.0 working before the update itself, made from the update row after Later, with each `update.log`, screenshots and `result.json` in `artifacts/update/<timestamp>/`.
 
 ### Landing page
 

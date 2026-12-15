@@ -17,8 +17,15 @@
 // - The old bundle cannot be moved aside at install time: the update is dropped and A relaunches.
 // - The installer is killed mid-install, while copying the update next to the app (user data on
 //   another volume makes that a slow copy): A stays, and the next launch removes the leftovers.
-// Then the happy path: "Restart" replaces A with B in place and relaunches it as B, with no
-// quarantine flag, and B opens again through Launch Services as Finder would open it.
+// - The sidebar's update row: it shows once an update is staged and stays after Later; in the
+//   unwritable and read-only cases it leads to the download page; a staged update removed before
+//   the click is dropped and the row goes, leaving A running; a double click installs once. A build
+//   without an update feed shows no row (e2e/games.e2e.mts). A click during a recall match or a
+//   ranked game cannot happen: the row is locked with the rest of the sidebar, and main refuses
+//   it (installUpdate's guard); neither is driven here, as a packaged game needs Claude Code.
+// Then the happy path: Later, then the update row's Restart replaces A with B in place and
+// relaunches it as B, with no quarantine flag, and B opens again through Launch Services as Finder
+// would open it.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -50,6 +57,7 @@ declare global {
   // Set in the app's main process by stubDialogs.
   var shownDialogs: Shown[] | undefined;
   var answerDialog: ((response: number) => void) | undefined;
+  var openedUrls: string[] | undefined;
 }
 
 interface Shown {
@@ -245,6 +253,14 @@ async function launch(app: string, userData: string): Promise<ElectronApplicatio
       });
     dialog.showMessageBox = stub as typeof dialog.showMessageBox;
   });
+  // The download page is recorded, not opened.
+  await electron.evaluate(({ shell }) => {
+    const opened: string[] = [];
+    globalThis.openedUrls = opened;
+    shell.openExternal = async (url: string) => {
+      opened.push(url);
+    };
+  });
   await (await electron.firstWindow()).waitForSelector("h1");
   return electron;
 }
@@ -265,6 +281,24 @@ async function untilDialog(electron: ElectronApplication, message: RegExp): Prom
 
 function answer(electron: ElectronApplication, response: number): Promise<void> {
   return electron.evaluate((_, n) => globalThis.answerDialog?.(n), response);
+}
+
+/**
+ * The sidebar's update row, once it shows in the given state. A new profile opens on Setup,
+ * which has no sidebar, so setup is marked done first.
+ */
+async function updateRow(electron: ElectronApplication, state: "ready" | "download") {
+  const page = await electron.firstWindow();
+  if ((await page.getByRole("navigation", { name: "Main" }).count()) === 0) {
+    await page.evaluate(() =>
+      localStorage.setItem("prepair.profile.v1", JSON.stringify({ setupComplete: true })),
+    );
+    await page.reload();
+    await page.getByRole("navigation", { name: "Main" }).waitFor();
+  }
+  const row = page.locator(`[data-testid="update-row"][data-state="${state}"]`);
+  await row.waitFor({ timeout: 90_000 });
+  return row;
 }
 
 /** Attaches to an app the test did not start, through the DevTools port in its profile. */
@@ -289,7 +323,7 @@ async function attach(userData: string, shot: string): Promise<string> {
 /** Runs A in a scenario where the update must not install, and checks A afterwards. */
 async function expectNoInstall(
   scenario: string,
-  setup: { app?: string; pattern: RegExp; dialog?: RegExp },
+  setup: { app?: string; pattern: RegExp; dialog?: RegExp; row?: boolean },
 ): Promise<void> {
   const userData = profile(scenario);
   const app = setup.app ?? bundle;
@@ -299,6 +333,27 @@ async function expectNoInstall(
     const shown = setup.dialog ? await untilDialog(electron, setup.dialog) : null;
     if (shown) await answer(electron, 1);
     if (!shown) assert.deepEqual(await dialogs(electron), []);
+    if (setup.row) {
+      // After Later, the row stays and leads to the download page.
+      const row = await updateRow(electron, "download");
+      assert.match((await row.textContent()) ?? "", /^1\.0\.1Download$/);
+      await (await electron.firstWindow()).screenshot({
+        path: join(artifactDir, `${scenario}-update-row.png`),
+      });
+      await row.click();
+      let opened: string[] = [];
+      for (const end = Date.now() + 10_000; opened.length === 0 && Date.now() < end; ) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        opened = await electron.evaluate(() => globalThis.openedUrls ?? []);
+      }
+      assert.equal(opened.length, 1, "the row opened the download page");
+      assert.match(opened[0] ?? "", /\/releases\/latest$/);
+    } else {
+      assert.equal(
+        await (await electron.firstWindow()).locator('[data-testid="update-row"]').count(),
+        0,
+      );
+    }
     // A keeps working.
     assert.equal(await electron.evaluate(({ app }) => app.getVersion()), "1.0.0");
     await electron.close();
@@ -407,6 +462,7 @@ test("without write access to the app's folder, the download page is offered", a
     await expectNoInstall("no-write-permission", {
       pattern: /1\.0\.1 available, but .* cannot be replaced/,
       dialog: /prepair 1\.0\.1 is available/,
+      row: true,
     });
   } finally {
     chmodSync(apps, 0o755);
@@ -435,6 +491,7 @@ test("running from the read-only DMG, the download page is offered", async () =>
       app: join(mount, "prepair.app"),
       pattern: /1\.0\.1 available, but .*\/ro\/prepair\.app cannot be replaced/,
       dialog: /prepair 1\.0\.1 is available/,
+      row: true,
     });
   } finally {
     run("hdiutil", ["detach", "-quiet", mount]);
@@ -458,6 +515,30 @@ test("if the app is killed once the update is staged, nothing is installed", asy
   await untilLog(userData, /started 1\.0\.0[^\n]*\n[\s\S]*started 1\.0\.0/);
   assert.equal(existsSync(join(userData, "updates")), false);
   await again.close();
+  assertAIntact();
+});
+
+test("a staged update removed before the row is clicked is dropped, and A keeps running", async () => {
+  installA();
+  manifest = real;
+  const userData = profile("staged-removed");
+  const electron = await launch(bundle, userData);
+  try {
+    await untilDialog(electron, /prepair 1\.0\.1 is ready/);
+    await answer(electron, 1);
+    const row = await updateRow(electron, "ready");
+    rmSync(join(userData, "updates"), { recursive: true, force: true });
+    await row.click();
+    await untilLog(userData, /the staged 1\.0\.1 has gone; dropped it/);
+    await (await electron.firstWindow())
+      .locator('[data-testid="update-row"]')
+      .waitFor({ state: "detached" });
+    assert.equal(await electron.evaluate(({ app }) => app.getVersion()), "1.0.0");
+    manifest = { ...real, version: "1.0.0" };
+  } finally {
+    await electron.close().catch(() => {});
+  }
+  assert.doesNotMatch(updateLog(userData), /install:/);
   assertAIntact();
 });
 
@@ -547,7 +628,7 @@ test("if the installer is killed while copying the update next to the app, A sta
   }
 });
 
-test("Restart replaces A with B in place and relaunches it as B", async () => {
+test("the update row's Restart replaces A with B in place and relaunches it as B", async () => {
   installA();
   manifest = real;
   const userData = profile("happy-path");
@@ -557,10 +638,24 @@ test("Restart replaces A with B in place and relaunches it as B", async () => {
   await (await electron.firstWindow()).screenshot({
     path: join(artifactDir, "happy-1-a-before.png"),
   });
+  // Later: the row stays at the foot of the sidebar, and restarts into the update.
+  await answer(electron, 1);
+  const row = await updateRow(electron, "ready");
+  assert.match((await row.textContent()) ?? "", /^1\.0\.1Restart$/);
+  assert.equal(await row.getAttribute("aria-label"), "Restart to update to 1.0.1");
+  await (await electron.firstWindow()).screenshot({
+    path: join(artifactDir, "happy-2-update-row.png"),
+  });
   rmSync(join(userData, "DevToolsActivePort"), { force: true });
-  await answer(electron, 0);
+  // A double click installs once.
+  await row.dblclick({ noWaitAfter: true }).catch(() => {});
   await untilLog(userData, /install: installed[^\n]*\n.*relaunching/);
-  assert.equal(await attach(userData, "happy-2-b-relaunched.png"), "1.0.1");
+  assert.equal(
+    updateLog(userData).match(/restarting into 1\.0\.1 from the sidebar/g)?.length,
+    1,
+    "a double click restarted once",
+  );
+  assert.equal(await attach(userData, "happy-3-b-relaunched.png"), "1.0.1");
   await untilLog(userData, /started 1\.0\.1/);
 
   assert.equal(version(bundle), "1.0.1");
@@ -585,7 +680,7 @@ test("Restart replaces A with B in place and relaunches it as B", async () => {
     `--user-data-dir=${userData}`,
     "--remote-debugging-port=0",
   ]);
-  assert.equal(await attach(userData, "happy-3-b-opened-by-launch-services.png"), "1.0.1");
+  assert.equal(await attach(userData, "happy-4-b-opened-by-launch-services.png"), "1.0.1");
   await stop(bundle);
   let spctl: string;
   try {
