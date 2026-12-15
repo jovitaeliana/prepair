@@ -525,35 +525,33 @@ function Predict(props: KindProps<"predict">) {
   const { view, draft, set, locked, result } = props;
   const reveal = result?.reveal.kind === "predict" ? result.reveal : null;
   return (
-    <>
-      <ol className="parts">
-        <li className="part" data-part="outcome">
-          <p>What happens when it runs?</p>
-          <OutcomeIn
-            name="Outcome"
-            value={draft.outcome}
-            disabled={locked}
-            partial={false}
-            onChange={(outcome) => set({ ...draft, outcome })}
-          />
-          <PartMark part={partOf(result, "outcome")} expected={reveal?.expected} />
-          {reveal && reveal.explanation.length > 0 && (
-            <div className="why">
-              {reveal.explanation.map((p, i) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
-                <p key={i}>
-                  <Prose text={p} />
-                </p>
-              ))}
-            </div>
-          )}
-        </li>
-        {view.followUps.map((followUp, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
-          <FollowUp key={i} {...props} followUp={followUp} index={i} />
-        ))}
-      </ol>
-    </>
+    <ol className="parts">
+      <li className="part" data-part="outcome">
+        <p>What happens when it runs?</p>
+        <OutcomeIn
+          name="Outcome"
+          value={draft.outcome}
+          disabled={locked}
+          partial={false}
+          onChange={(outcome) => set({ ...draft, outcome })}
+        />
+        <PartMark part={partOf(result, "outcome")} expected={reveal?.expected} />
+        {reveal && reveal.explanation.length > 0 && (
+          <div className="why">
+            {reveal.explanation.map((p, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
+              <p key={i}>
+                <Prose text={p} />
+              </p>
+            ))}
+          </div>
+        )}
+      </li>
+      {view.followUps.map((followUp, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
+        <FollowUp key={i} {...props} followUp={followUp} index={i} />
+      ))}
+    </ol>
   );
 }
 

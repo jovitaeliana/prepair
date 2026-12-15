@@ -44,7 +44,7 @@ It carries a dot while Claude Code is not ready, and then opens on Claude Code.
 It is locked, like the rest of the sidebar, during a recall match, a ranked game or due work.
 It has three sections:
 
-- Profile: name and character (the one editor, see Sync), the account and partner, a way back into setup, and the app and content versions.
+- Profile: name and character (the one editor, see Sync), the account and partner, a way back into setup, What's new again, and the app and content versions.
 - LeetCode: the player's LeetCode username, saved where name and character are: the account's (`players.leetcode`, live through `players.watchHead` and cached in `account.json`) when signed in, else this computer's own (`leetcode.json`).
   A username saved during sign-in, before `players.ensure` has made the account row, is applied once it has; this computer's own seeds a brand-new account.
   On save, main (`src/main/leetcode.ts`) asks LeetCode's public GraphQL endpoint whether the user exists and the page shows one line: their solved counts, no such user, or that LeetCode could not be reached within 8 s.
@@ -99,6 +99,10 @@ All types come from `src/shared/ipc.ts`, which re-exports `src/drill-host/types.
 4. `getDrillCompletion(subconceptId)` (or `getDrillCompletions(subconceptIds)` for a batch) gives attempts, best score and completion per item, from the attempt log.
 
 The drill pane (`src/renderer/src/components/Drill.tsx`, with the attempt in progress in `src/renderer/src/drill.ts`) is this client.
+An item with a stem shared by several questions (trace, predict, trigger, table and form) shows the stem, its instruction and program, fixed above the questions, which scroll on their own; the questions keep at least half of the pane, so a tall stem scrolls inside itself.
+Keyboard focus and the jump after submit to the first part not marked right scroll the questions, never the page.
+The game and due screens show items through the same `ItemBody`.
+Read first folds to one line with its count; it starts folded once every row in it is read, and the player's toggle is kept for the item until the app closes.
 A drill, exercise or question row is complete once some attempt at it scored every part right (`completed`); an attempt with an unmarked part never completes it.
 Section percentages, the header total, "Continue", the recall match unlock and the notes nudge follow from that; the row shows the best score.
 
@@ -167,7 +171,11 @@ The rules are in `src/shared/ladder.ts`, with every number a named constant at t
 - Answers wait in `game.json` beside the active log and are all marked when the game ends, with one judge request for every judged part (`src/drill-host/batch.ts`).
   A game is timed from its start; quitting keeps it, reopening resumes it while time remains, and one whose time ran out is scored on what was answered as soon as the app (or another computer of the account) opens.
   An expired game that never got its end is scored as nothing when the next attempt arrives, so leaving cannot dodge a result.
-- Placement is offered per track until the player plays anything else there; probes start at the lowest tier with content, and a passed probe offers the next.
+- Placement is offered per track until the player has finished it (a probe failed, or the top one passed) or declined it, also to a player who has played there; probes start at the lowest tier with content, and a passed probe offers the next.
+  A probe's result replaces the rank held (tier, subtier and RR 0); solved items and mastered subconcepts stay, and paid items still pay nothing.
+  Declining is a `placement-choice` attempt in the log, so it follows the account to every computer; skipping placement in setup declines it in every track that offers it.
+  A probe the old rule would refuse (any other attempt in the track cleared `placementNext`, which logs from before 0.2.1 still fold by) is preceded by a "play" choice, so those logs fold to exactly the ranks they did.
+  While placement is on offer in a track, its promotion game and rank defence wait; the weekly drop does not.
 - Each track has a weekly clock from its last ranked work (RR earned, or a ranked game ended).
   A week without ranked work drops one subtier, worked out from timestamps when the state is read and recorded by the fold with the next attempt, so nothing is written at the moment of the drop.
   The rank defence opens two days before a drop: a pass restarts the week, a fail drops a subtier at once.
@@ -191,6 +199,7 @@ The renderer calls (all types in `src/shared/ipc.ts`):
 | `markResultSeen(gameId)` | The result has been shown: it leaves `lastResult`. |
 | `startDue(dueId)`, `runDueCode(...)`, `submitDue(dueId, answer)` | A due reimplementation or review, unlabelled, and its marks, RR change and rank. |
 | `markDropsSeen()` | Clears the drops `getRanked` lists as not yet shown. |
+| `declinePlacement(track)` | Declines placement in the track for good, keeping the rank held. |
 
 The standing's `defenceInDays` is the days until the next weekly drop, once three or fewer.
 
@@ -205,7 +214,8 @@ The screens (direction B of `design/mocks/games`):
 - The result (`GameResultScreen`) takes the window until Continue: the rank before and after, the score, each part's credit with the judge's feedback on the oral defence, and the outcome, or for placement the probes played, the rank so far and the next probe to start.
 - Today's rank cards and the Ladder's current tier show what the track offers (`components/TrackAction.tsx`): placement, the promotion game, the rank defence while the drop is two days off, a promotion game cooling down with its time, or a drop that is near and when the defence opens.
   Today lists weekly drops that happened while the player was away until dismissed (`markDropsSeen`).
-  Setup's last step offers placement per track.
+  Placement also offers "Keep <rank>", which declines it.
+  Setup's last step offers placement per track; Skip placement declines it.
 - Due work (`screens/Due.tsx`, its state in `due.ts`) opens from Today as a queue in the same rail layout, with the sidebars locked while it is open; each item shows its marks, RR change and rank inline once submitted, and nothing is recorded before that, so leaving costs nothing.
 
 ### Sign-in
@@ -281,6 +291,7 @@ Convex (`convex/`): `players` (the WorkOS identity's `tokenIdentifier`, name, ch
 Public functions: `players.ensure`, `players.update`, `players.setLeetcode`, `players.watchHead`, `sessions.watch`, `sessions.enter`, `sessions.ackProbe`, `sessions.claimAfterProbe`, `sessions.requestTakeover`, `sessions.releaseHandoff`, `sessions.completeTakeover`, `sessions.release`, `pairs.createInvite`, `pairs.join`, `pairs.view`, `attempts.submit`, `attempts.mine`, `notes.upsertBatch`, `notes.changes`, `notes.getBodies`, `notes.partnerLatest`, `notes.partnerList`, `notes.partnerRead`; `attempts.recompute` (with its scheduled `recomputeStep`) is internal and replays a player's log in bounded batches.
 `pairs.view` takes no time cutoff, reads only the partner's standing and recent feed, and does not re-run on the caller's own devices or on attempts that change nothing visible.
 Functions learn who is calling only from the WorkOS token: `requirePlayer` in `convex/model.ts` looks the caller up by `tokenIdentifier` (`getPlayer` when signed out is allowed).
+`playerState.games` rows written before 0.2.1 have no `placementOffer`; `attempts.submit` rebuilds the games of such a player from their log once, as it does for a player from before games.
 `convex/auth.config.ts` accepts tokens whose issuer is `WORKOS_API_URL/user_management/WORKOS_CLIENT_ID`, both deployment env values declared in `convex/convex.config.ts`.
 Grades come from the player's machine and are not re-graded on the server, which is accepted for two friends; the server checks shape, ownership and idempotency.
 
@@ -300,7 +311,8 @@ On Windows it ships as an unsigned x64 NSIS installer, `prepair-setup.exe`, that
 `bun run package` writes `release/prepair.dmg`, `release/prepair-<version>-mac.zip` and `release/latest.json`, which `scripts/release/manifest.ts` writes with the zip's size and SHA-512.
 `bun run package:win`, on Windows, writes `release/prepair-setup.exe` and electron-updater's `release/latest.yml`.
 
-To cut a release, on a clean `main`:
+To cut a release, on a clean `main`, first add the version's entry to `src/shared/whats-new.ts`; the workflow refuses a tag without one (`scripts/release/notes.ts`).
+Then:
 
 ```sh
 bun pm version patch      # or minor; commits the version and tags it v<version>
@@ -357,6 +369,15 @@ In macOS CI, where Claude Code is installed but not signed in, `PREPAIR_CHECK_CL
 `bun run test:packaged:win` runs the same check on `release/win-unpacked/prepair.exe`; in Windows CI Claude Code is not installed and `PREPAIR_CHECK_CLAUDE=missing` expects detection to say so cleanly.
 The Windows build, check and updater are written but have not yet run on a Windows machine.
 `bun run test:update` installs 1.0.0 in a temporary Applications folder, serves 1.0.1 locally, and checks each failure mode (same or older version, bad checksum, cut-off download, unwritable folder, read-only DMG, app killed after staging, staged update removed before the update row's click, failed swap, installer killed mid-install) leaves 1.0.0 working before the update itself, made from the update row after Later, with each `update.log`, screenshots and `result.json` in `artifacts/update/<timestamp>/`.
+
+### What's new
+
+`src/shared/whats-new.ts` holds one entry per version: steps of a short title, one or two sentences and at most one action (start placement, open Settings on a section, or open Today or the Ladder).
+On the first launch of a new version the renderer (`src/renderer/src/whats-new.ts`, `components/WhatsNew.tsx`) shows every version's steps after the one last seen on this computer (`prepair.whatsNew.v1` in localStorage), oldest first, with Back and Next; Done, Esc, the close button or the backdrop close it and mark this version seen.
+A profile with setup not done is a fresh install and is marked as having seen its first version, so it sees none; one with setup done and no record came from 0.2.0 or earlier and sees every version's notes.
+It waits while setup, a recall match, a ranked game or its result, due work or the session cover is up, and until ranked status and the session are known.
+A placement action shows only while a track offers placement.
+Settings opens every version's notes again, on the newest version's first step.
 
 ### Landing page
 

@@ -511,6 +511,14 @@ test("the active computer: cover, takeover, switch back, and the account's name 
   );
   // Under the cover the laptop kept its open note and the text in it.
   assert.equal(await source.inputValue(), typed);
+  // Skipping placement in the laptop's setup declined it for the account: the desk offers none.
+  await untilCondition(async () => {
+    const ranked = await desk.evaluate(() => window.prepair.getRanked());
+    return (
+      ranked.tracks.dsa.placement === null && ranked.tracks["system-design"].placement === null
+    );
+  }, "the laptop's decline on the desk");
+  assert.equal(await desk.getByRole("button", { name: /^Keep / }).count(), 0);
 
   // The desk's Settings edit the account: the laptop and Quin see the rename live.
   await openSettingsOn(P2, "Profile");
@@ -560,11 +568,19 @@ test("the active computer: cover, takeover, switch back, and the account's name 
 test("a launch while the active computer is gone checks, then takes over; sign-out restores the local name", async () => {
   // The laptop dies while active; the desk starts again and probes it for longer than a second.
   await crashApp(P);
+  // The desk's profile is made one from 0.2.0, with What's new to show at its next launch.
+  await pageOf(P2).evaluate(() => localStorage.removeItem("prepair.whatsNew.v1"));
   await quit(P2);
   await launch(P2, { PREPAIR_SESSION_PROBE_MS: "4000" });
   assert.equal(await coverIn(P2, "checking"), "Checking for prepair on Laptop");
+  assert.equal(await pageOf(P2).getByTestId("whats-new").count(), 0, "not under the cover");
   await capture(P2, "checking");
   await cover(P2).waitFor({ state: "detached", timeout: 30_000 });
+  // Once the cover has gone, What's new shows; Esc closes it.
+  await pageOf(P2).getByTestId("whats-new").waitFor();
+  await capture(P2, "whats-new-after-cover");
+  await pageOf(P2).keyboard.press("Escape");
+  await pageOf(P2).getByTestId("whats-new").waitFor({ state: "detached" });
   await untilText(ownName(P2), "Pia Lee");
 
   // Signing out brings back this computer's own name.

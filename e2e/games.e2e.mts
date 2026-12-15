@@ -654,10 +654,27 @@ test("placement after play", async () => {
     /in progress/,
   );
   assert.equal(logOf(q).filter((a) => a.kind === "placement-choice").length, 0);
+  // What's new from 0.2.0 (no last seen version) waits for the game and its result, then shows.
+  const qPage = pageOf(q);
+  await qPage.evaluate(() => localStorage.removeItem("prepair.whatsNew.v1"));
+  await reload(q);
+  await qPage.getByTestId("game").waitFor();
+  await qPage.waitForTimeout(1000);
+  assert.equal(await qPage.getByTestId("whats-new").count(), 0, "not over the game");
+  await endGameNow(q);
+  await qPage.waitForTimeout(1000);
+  assert.equal(await qPage.getByTestId("whats-new").count(), 0, "not over the result");
+  await qPage.getByRole("button", { name: "Continue" }).click();
+  await qPage.getByTestId("whats-new").waitFor();
+  // Placement is still on offer, so the ranked games step can start it.
+  await qPage.getByTestId("whats-new").getByRole("button", { name: "Play placement" }).waitFor();
+  await shot(q, "whats-new-after-game");
+  await qPage.keyboard.press("Escape");
+  await qPage.getByTestId("whats-new").waitFor({ state: "detached" });
   await quit(q);
   passed(
     "placement after play",
-    "a 0.2.0 player at Gold 3 100 was offered placement, dropped to Gold 2 50 a week on while it was offered, could not defend first; a double-clicked Start recorded one play choice and one probe, whose result replaced Gold 2 50 with Bronze 1 0; a drill solved before paid nothing; with a promotion game open, neither placement nor a decline started",
+    "a 0.2.0 player at Gold 3 100 was offered placement, dropped to Gold 2 50 a week on while it was offered, could not defend first; a double-clicked Start recorded one play choice and one probe, whose result replaced Gold 2 50 with Bronze 1 0; a drill solved before paid nothing; with a promotion game open, neither placement nor a decline started, and What's new waited for the game and its result",
   );
 });
 

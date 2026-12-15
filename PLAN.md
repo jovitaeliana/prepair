@@ -161,7 +161,9 @@ Each step unlocks the next.
   The pass mark is above 80 percent.
   A score from 40 to 80 percent costs RR and starts a cooldown.
   A score below 40 percent demotes the player one subtier.
-- New players do placement matches per track instead of starting at Bronze.
+- Placement matches per track place a player instead of starting them at a fixed rank.
+  They are offered until the player finishes or declines them, also to players who played before placement existed; the result replaces the rank held, and declining keeps it for good.
+  While placement is on offer in a track, its promotion game and rank defence wait.
 - Overall rank is capped at one tier above the weakest active track, so a Platinum DSA and Gold system design player is Gold or Platinum overall, never higher.
   System design counts only once DSA reaches Gold.
 
