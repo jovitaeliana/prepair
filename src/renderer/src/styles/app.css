@@ -1730,6 +1730,7 @@ button.cl {
   border-radius: 50%;
   border: 1px solid var(--line-2);
   background: transparent;
+  padding: 0;
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -3759,12 +3760,24 @@ p.err {
 .side.rail .side-foot .settings-entry {
   flex: none;
 }
+/* A waiting update is filled, so it reads as the one thing in the row asking for a click. */
 .side-foot .update-entry {
   flex: none;
   width: 24px;
   height: 24px;
-  color: var(--primary);
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--on-accent);
+}
+.side-foot .update-entry:hover {
+  border-color: var(--primary-hover);
+  background: var(--primary-hover);
+}
+.side-foot .update-entry:disabled:hover {
+  border-color: var(--primary);
+  background: var(--primary);
 }
 .side-foot .update-entry.failed {
-  color: var(--warn);
+  border-color: var(--warn);
+  background: var(--warn);
 }
