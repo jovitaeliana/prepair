@@ -1,0 +1,774 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ranked games mocks</title>
+<meta name="claude:search" content="Static design mocks for the ranked games and review screens of a desktop interview practice app. A toolbar switches between three layout directions, A, B and C, and between screens such as placement, a timed game in progress, results, and due review work. Light theme, dense app layout with a sidebar.">
+<style>
+/*APP_CSS*/
+</style>
+<style>
+/* Mock frame. The app's fonts are bundled with the app, so the mock falls back to system faces. */
+:root{--sans:ui-sans-serif,system-ui,-apple-system,"Helvetica Neue",sans-serif;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+#bar{position:fixed;inset:0 0 auto 0;height:44px;display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--ink);color:#fff;font-size:13px;z-index:10;white-space:nowrap}
+#bar button,#bar select{height:28px;border-radius:6px;border:1px solid rgba(255,255,255,.25);background:transparent;color:#fff;padding:0 10px;font:inherit;cursor:pointer}
+#bar select{background:var(--ink);max-width:340px}
+#bar button[aria-pressed=true]{background:#fff;color:var(--ink);font-weight:600}
+#bar .note{opacity:.75;overflow:hidden;text-overflow:ellipsis;min-width:0}
+#stage{position:fixed;inset:44px 0 0 0;background:var(--ground)}
+body.bare #bar{display:none}
+body.bare #stage{inset:0}
+
+/* Shared item content */
+.ws{display:grid;gap:var(--s16);align-content:start}
+.ws .stmt{font-size:var(--t15);line-height:1.55;max-width:70ch}
+.ws .stmt code,.ws p code{font-family:var(--mono);font-size:var(--t13);background:var(--panel-2);padding:1px 5px;border-radius:4px}
+.ws .lab{font-size:var(--t13);color:var(--muted);font-weight:500}
+.ws .fld{display:grid;gap:var(--s6)}
+.drill .editor textarea{overflow:hidden}
+.hidden-tests{display:flex;gap:var(--s10);align-items:center;font-size:var(--t13);color:var(--muted)}
+.chat.in{max-width:none;padding:0;margin:0}
+.tlist{list-style:none;margin:0;padding:0;font-size:var(--t13)}
+.tlist li{display:grid;grid-template-columns:72px 1fr auto;gap:var(--s10);padding:var(--s8) 0;border-top:1px solid var(--line)}
+.tlist .v{font-weight:600}
+.reveal{display:flex;gap:var(--s8);align-items:baseline;font-size:var(--t14)}
+.btn.ghost{border-color:transparent}
+.sub.warn{color:var(--warn)}
+.gres .gr{grid-template-columns:150px 1fr 96px}
+input[type=radio]{accent-color:var(--primary)}
+.ic.sm{width:16px;height:16px}
+
+/* A: match bar over the content pane, one item a page, result as a page */
+.ga-parts{display:flex;gap:var(--s18);align-items:center}
+.ga-pg{display:flex;gap:var(--s8);align-items:center;color:var(--muted);font-size:var(--t13)}
+.ga-pg.cur{color:var(--ink);font-weight:600}
+.qd.ans{background:var(--ink)}
+.ga-body{max-width:820px;width:100%;margin:0 auto;padding:var(--s24) var(--s24) var(--s40);display:grid;gap:var(--s18)}
+.ga-ih{display:flex;align-items:baseline;gap:var(--s10)}
+.ga-ih h2{font-size:var(--t20);letter-spacing:-.015em}
+.ga-foot{display:flex;gap:var(--s12);align-items:center;padding-top:var(--s14);border-top:1px solid var(--line)}
+.ga-foot .btn.primary{margin-left:auto}
+.ga-up-game{border-color:var(--primary)}
+.gate.go{border:1px solid var(--primary);background:var(--panel);color:var(--ink)}
+.gate.go .num{margin-left:auto}
+.gate.cool{border-style:solid;background:var(--panel)}
+.gate.due{border:1px solid var(--warn);background:var(--panel);color:var(--ink)}
+.gate.due b{color:var(--warn)}
+.gate .ic{color:var(--muted)}
+.placetab{display:grid}
+.placetab .r{display:grid;grid-template-columns:120px 1fr auto auto;gap:var(--s14);align-items:center;padding:var(--s12) var(--s18);border-top:1px solid var(--line)}
+.placetab .r:first-child{border-top:0}
+.placetab .ems{display:flex;gap:var(--s6);align-items:center}
+.placetab .ems .rk{width:28px;height:28px}
+.wiz .rk.big{width:140px;height:140px}
+
+/* B: in-pane item rail with a large timer, sequential items, full-window result */
+.gb{height:100%;display:grid;grid-template-columns:272px minmax(0,1fr)}
+.gb-rail{border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0;overflow:auto}
+.gb-head{padding:var(--s18) var(--s18) 0;display:grid;gap:2px}
+.gb-head b{font-size:var(--t16)}
+.gb-clock{padding:var(--s12) var(--s18) var(--s6);display:flex;align-items:baseline;gap:var(--s10)}
+.gb-clock .num{font:500 46px/1 var(--mono);letter-spacing:-.03em}
+.gb-clock.up .num{font-size:34px}
+.gb-bar{margin:0 var(--s18) var(--s14);height:6px;border-radius:var(--pill);background:var(--raise);position:relative;overflow:hidden}
+.gb-bar i{position:absolute;inset:0 auto 0 0;background:var(--primary)}
+.gb-items{list-style:none;margin:0;padding:0 var(--s10);display:grid}
+.gb-items .h{font-size:var(--t12);color:var(--muted);font-weight:600;padding:var(--s10) var(--s8) var(--s4);display:flex;justify-content:space-between}
+.gb-items .i{display:grid;grid-template-columns:22px 1fr auto;gap:var(--s8);align-items:center;padding:var(--s6) var(--s8);border-radius:var(--r8);font-size:var(--t14)}
+.gb-items .i .n{font:500 var(--t12)/1 var(--mono);color:var(--muted);text-align:right}
+.gb-items .i .s{font-size:var(--t12);color:var(--muted)}
+.gb-items .i.done{color:var(--muted)}
+.gb-items .i.done .s{color:var(--ink)}
+.gb-items .i.now{background:var(--primary-tint);box-shadow:inset 3px 0 0 var(--primary);color:var(--ink);font-weight:600}
+.gb-items .i.later{color:var(--muted);opacity:.7}
+.gb-items .i .plus,.gb-items .i .minus{font-family:var(--mono)}
+.gb-stakes{margin-top:auto;padding:var(--s14) var(--s18);border-top:1px solid var(--line);display:grid;gap:var(--s4);font-size:var(--t13)}
+.gb-stakes div{display:flex;justify-content:space-between;gap:var(--s10)}
+.gb-stakes span:first-child{color:var(--muted)}
+.gb-stakes .btn{margin-top:var(--s8);justify-self:start}
+.gb-work{display:flex;flex-direction:column;min-width:0;min-height:0}
+.gb-wh{height:60px;flex:none;display:flex;align-items:center;gap:var(--s10);padding:0 var(--s24);border-bottom:1px solid var(--line)}
+.gb-wh b{font-size:var(--t16)}
+.gb-wh .end{margin-left:auto;display:flex;gap:var(--s8);align-items:center}
+.gb-wb{padding:var(--s24);overflow:auto;min-height:0}
+.gb-wb>.ws{max-width:860px}
+.gb-split{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.2fr);gap:var(--s24);align-items:start}
+.gb-band{display:flex;align-items:center;gap:var(--s14);padding:var(--s14) var(--s18);border-radius:var(--r12);background:var(--panel);border:1px solid var(--line)}
+.gb-band .big{font:500 var(--t28)/1 var(--mono)}
+.gb-band.pass{border-color:var(--good)}
+.gb-band.fail{border-color:var(--bad)}
+.gb-band .end{margin-left:auto;display:flex;gap:var(--s8)}
+.gb-cer{max-width:760px;margin:0 auto;padding:var(--s40) var(--s24);display:grid;gap:var(--s18);justify-items:center;text-align:center}
+.gb-trans{display:flex;align-items:center;gap:var(--s20)}
+.gb-trans .from{width:84px;height:84px;opacity:.55}
+.gb-trans .to{width:150px;height:150px}
+.gb-trans .ic{width:28px;height:28px;color:var(--muted)}
+.gb-cer h1{font-size:var(--t30);font-weight:600;letter-spacing:-.025em}
+.gb-cer .lede{font-size:var(--t15);color:var(--muted)}
+.gb-score{display:flex;gap:var(--s28);align-items:baseline;justify-content:center}
+.gb-score .big{font:500 var(--t56)/1 var(--mono);letter-spacing:-.03em}
+.gb-score .rr{font:500 var(--t28)/1 var(--mono)}
+.gb-table{width:100%;text-align:left}
+.gb-table .r{display:grid;grid-template-columns:28px 120px 1fr 90px 56px;gap:var(--s12);padding:var(--s8) var(--s18);border-top:1px solid var(--line);font-size:var(--t14);align-items:center}
+.gb-table .r:first-child{border-top:0}
+.gb-table .r.hd{font-size:var(--t12);color:var(--muted);font-weight:500}
+.gb-table .num{text-align:right}
+.rcard .act{grid-column:1/-1;display:flex;align-items:center;gap:var(--s10);margin-top:var(--s12);padding-top:var(--s12);border-top:1px solid var(--line)}
+.rcard .act .sub{margin-right:auto}
+.rcard.go{border-color:var(--primary)}
+.rcard.due{border-color:var(--warn)}
+.tier .tact{display:flex;align-items:center;gap:var(--s10);font-size:var(--t13)}
+.tier.target{border-style:dashed;border-color:var(--primary);opacity:1}
+.tier.due{border-color:var(--warn)}
+.probes{display:grid;width:100%}
+.probes .r{display:grid;grid-template-columns:56px 1fr auto;gap:var(--s14);align-items:center;padding:var(--s10) var(--s18);border-top:1px solid var(--line);text-align:left}
+.probes .r:first-child{border-top:0}
+.probes .rk{width:48px;height:48px}
+.probes .r.later{opacity:.55}
+.gb-pl{display:flex;gap:var(--s28);align-items:end}
+.gb-pl figure{margin:0;display:grid;gap:var(--s6);justify-items:center;font-size:var(--t13)}
+.gb-pl .rk{width:76px;height:76px}
+.gb-pl .placed .rk{width:120px;height:120px}
+.gb-pl .later{opacity:.5}
+
+/* C: one scrolling paper, timer and parts in a bottom bar, results back on Today */
+.gc{height:100%;display:grid;grid-template-rows:minmax(0,1fr) auto}
+.gc-scroll{overflow:auto}
+.gc-paper{max-width:900px}
+.gc-part{display:grid;gap:var(--s4)}
+.gc-part>h2 .sub{font-weight:400}
+.gc-part>h2{font-size:var(--t18);display:flex;gap:var(--s10);align-items:baseline;padding-bottom:var(--s8)}
+.gc-q{display:grid;grid-template-columns:28px minmax(0,1fr);gap:var(--s12);padding:var(--s16) 0;border-top:1px solid var(--line)}
+.gc-q>.n{font:600 var(--t14)/1.55 var(--mono);color:var(--muted)}
+.gc-q.cur>.n{color:var(--primary)}
+.gc-faded{opacity:.5}
+.gc-bar{display:flex;align-items:center;gap:var(--s16);height:56px;padding:0 var(--s24);border-top:1px solid var(--line);background:var(--panel)}
+.gc-bar .clock{font-size:var(--t18)}
+.gc-mini{width:90px;height:4px;border-radius:var(--pill);background:var(--raise);position:relative;overflow:hidden}
+.gc-mini i{position:absolute;inset:0 auto 0 0;background:var(--primary)}
+.gc-jump{display:flex;gap:var(--s4);margin:0 auto}
+.gc-jump button{border:0;background:none;padding:var(--s6) var(--s10);border-radius:var(--r8);font-size:var(--t13);color:var(--muted);cursor:pointer}
+.gc-jump button .num{margin-left:var(--s4)}
+.gc-jump button[aria-current]{background:var(--panel-2);color:var(--ink);font-weight:600}
+.gc-jump .ok{color:var(--good)}
+.rtab{display:grid}
+.rtab .r{display:grid;grid-template-columns:130px 140px 150px 1fr auto;gap:var(--s14);align-items:center;padding:var(--s10) var(--s20);border-top:1px solid var(--line)}
+.rtab .r:first-child{border-top:0}
+.rtab .r.hd{font-size:var(--t12);color:var(--muted);font-weight:500;padding-top:var(--s12);padding-bottom:var(--s8)}
+.rtab .rkc{display:flex;gap:var(--s8);align-items:center;font-weight:500}
+.rtab .rkc .rk{width:24px;height:24px}
+.rtab .rr{display:grid;grid-template-columns:30px 1fr;gap:var(--s8);align-items:center;font-family:var(--mono);font-size:var(--t13)}
+.rtab .rr .segs{margin:0}
+.rtab .st{font-size:var(--t14)}
+.rtab .st.go{color:var(--primary);font-weight:500}
+.rtab .st.due{color:var(--warn);font-weight:500}
+.gc-res{padding:var(--s18) var(--s20);display:grid;gap:var(--s14)}
+.gc-res.pass{border-color:var(--good)}
+.gc-res.mid{border-color:var(--warn)}
+.gc-res.fail{border-color:var(--bad)}
+.gc-rh{display:flex;align-items:center;gap:var(--s14)}
+.gc-rh .rk{width:56px;height:56px}
+.gc-rh .rk.from{width:40px;height:40px;opacity:.55}
+.gc-rh .ic.arr{color:var(--muted)}
+.gc-rh .t{display:grid}
+.gc-rh .t b{font-size:var(--t20);font-weight:600;letter-spacing:-.015em}
+.gc-rh .big{margin-left:auto;font:500 var(--t30)/1 var(--mono)}
+.gc-rh .rrd{font:500 var(--t18)/1 var(--mono)}
+.gc-rp{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--s16)}
+.gc-rp div{display:grid;gap:var(--s6);font-size:var(--t13)}
+.gc-rp .num{font-size:var(--t14)}
+.gc-rf{display:flex;gap:var(--s12);align-items:center;font-size:var(--t13);color:var(--muted)}
+.gc-rf .end{margin-left:auto;display:flex;gap:var(--s8)}
+.list li.res{background:transparent}
+.list li .ok{color:var(--good);font-weight:500}
+.list li .bad{color:var(--bad);font-weight:500}
+.ctrack{padding:var(--s10) var(--s18);display:flex;align-items:center;gap:var(--s12);border-radius:var(--r12);background:var(--panel);border:1px solid var(--primary)}
+.ctrack.cool{border-color:var(--line)}
+.ctrack.due{border-color:var(--warn)}
+.ctrack .rk{width:32px;height:32px}
+.ctrack .end{margin-left:auto;display:flex;gap:var(--s10);align-items:center}
+.mtower{display:grid;gap:var(--s6);width:100%}
+.mtower .tier{text-align:left;grid-template-columns:48px 110px 1fr auto}
+.mtower .tier .rk{width:40px;height:40px}
+.gc-plan{width:100%;text-align:left}
+.gc-plan .r{display:grid;grid-template-columns:120px 1fr 100px;gap:var(--s14);align-items:center;padding:var(--s12) var(--s18);border-top:1px solid var(--line)}
+.gc-plan .r:first-child{border-top:0}
+.gc-plan .r.hd{font-size:var(--t12);color:var(--muted);font-weight:500;padding:var(--s10) var(--s18) var(--s6)}
+</style>
+</head>
+<body>
+<div id="bar">
+  <b>Ranked games</b>
+  <button data-dir="A">A</button><button data-dir="B">B</button><button data-dir="C">C</button>
+  <button id="prev" aria-label="Previous state">&larr;</button>
+  <select id="state" aria-label="Screen and state"></select>
+  <button id="next" aria-label="Next state">&rarr;</button>
+  <span class="note" id="note"></span>
+</div>
+<div id="stage"></div>
+<script>
+// The hash is "<direction>-<state>", such as #B-game-coding.
+function parts() { const h = location.hash.slice(1); const i = h.indexOf("-"); return i < 0 ? [h, ""] : [h.slice(0, i), h.slice(i + 1)]; }
+
+/*ASSETS*/
+{
+// ---------------------------------------------------------------------------------------------
+// Primitives
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+const rl = (r) => { const [t, s] = r.split("-"); return `${cap(t)} ${s}`; };
+const em = (r, cls = "rk", small = false) => `<img class="${cls}" src="${ART[(small ? "s/" : "") + r]}" alt="${rl(r)}">`;
+const IC = {
+  today: '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  ladder: '<path d="M7 2.5v19M17 2.5v19M7 6.5h10M7 11.5h10M7 16.5h10"/>',
+  pair: '<circle cx="8.5" cy="8.5" r="3.5"/><circle cx="16.5" cy="9.5" r="3"/><path d="M2.5 20c.8-3.4 3.2-5.5 6-5.5s5.2 2.1 6 5.5M14.5 15c2.8-.6 6 .8 7 5"/>',
+  profile: '<circle cx="12" cy="8" r="4"/><path d="M4 20.5c1.4-3.8 4.4-5.5 8-5.5s6.6 1.7 8 5.5"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  lock: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/>',
+  right: '<path d="M9.5 6l6 6-6 6"/>',
+  arrow: '<path d="M4.5 12h15M13.5 6l6 6-6 6"/>',
+  review: '<path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"/><path d="M4.5 3.5v4h4M12 8v4.5l3 2"/>',
+  panelLeft: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/>',
+  panelRight: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15"/>',
+  close: '<path d="M7 7l10 10M17 7 7 17"/>',
+  clock: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
+};
+const ic = (n, cls = "ic") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const segs = (sub, rr) => `<div class="segs">${[1, 2, 3].map((s) => s < sub ? '<span class="done"></span>' : s === sub ? `<span><i style="width:${rr}%"></i></span>` : "<span></span>").join("")}</div>`;
+const TODAY = "Tue 15 Dec";
+const COOL = "Thu 17 Dec, 09:40";
+
+// ---------------------------------------------------------------------------------------------
+// Shell: sidebar, right strip, app frame
+const NAV = ["today", "ladder", "pair", "profile"];
+function side({ current = "today", locked = false, rail = false, me = { r: "gold-3", rr: 100 }, line = null, due = 3 } = {}) {
+  const t = locked ? ' disabled title="Locked during the game"' : "";
+  const pr = (name, art, r, rr, ln) => rail
+    ? `<div class="pr rail-pr"><img class="av" src="${ART[art]}" alt="${name}"></div>`
+    : `<div class="pr"><img class="av" src="${ART[art]}" alt=""><div><b>${name}</b><small>${em(r, "rk", true)}${rl(r)}</small>${ln ? `<span class="line ${ln[0]}">${ln[1]}</span>` : ""}</div><span class="num">${rr}</span></div>`;
+  return `<nav class="side${rail ? " rail" : ""}"><div class="brand"><img src="${ART.icon}" alt="">${rail ? "" : "prepair"}<button class="ibtn sm toggle"${t}>${ic("panelLeft")}</button></div>
+    ${NAV.map((n) => `<button class="nav-item"${n === current ? ' aria-current="page"' : ""}${t}>${ic(n)}${rail ? "" : cap(n)}${n === "today" && due ? `<span class="count">${due}</span>` : ""}</button>`).join("")}
+    <div class="standings">${pr("Ada", "crab", me.r, me.rr, line)}${pr("Jun", "turtle", "gold-2", 64)}
+    <div class="status"><span class="dot ready"></span>${rail ? "" : "Claude Code ready"}</div></div></nav>`;
+}
+const strip = (locked) => `<aside class="mpanel"><div class="mstrip"><button class="ibtn"${locked ? ' disabled title="Locked during the game"' : ""}>${ic(locked ? "lock" : "panelRight")}</button></div></aside>`;
+function app(main, { sideOpts = {}, locked = false, rail = false, focus = false } = {}) {
+  if (focus) return `<div class="app focus"><main>${main}</main></div>`;
+  return `<div class="app${rail ? " rail" : ""}" style="--right:var(--side-strip)">${side({ ...sideOpts, locked, rail })}<main>${main}</main>${strip(locked)}</div>`;
+}
+const head = (title, crumb = "", end = "") => `<header class="page"><h1>${title}</h1>${crumb ? `<span class="crumb">${crumb}</span>` : ""}${end ? `<div class="end">${end}</div>` : ""}</header>`;
+
+// ---------------------------------------------------------------------------------------------
+// Item content, shared by every direction. Nothing names the pattern.
+const listing = (code) => `<pre class="listing num">${code.split("\n").map((l, i) => `<div><span class="ln">${i + 1}</span>${esc(l) || " "}</div>`).join("")}</pre>`;
+const editor = (code, min = 9) => {
+  const n = Math.max(code.split("\n").length, min);
+  return `<div class="editor num"><pre class="gutter">${Array.from({ length: n }, (_, i) => i + 1).join("\n")}</pre><textarea rows="${n}" wrap="off" spellcheck="false">${esc(code)}</textarea></div>`;
+};
+const TRACES = [
+  { code: `def first_repeat(orders):\n    seen = set()\n    for i, x in enumerate(orders):\n        if x in seen:\n            return i\n        seen.add(x)\n    return -1\n\nprint(first_repeat([31, 58, 77, 58, 31]))`, ans: "3" },
+  { code: `def compact(vals):\n    w = 0\n    for r in range(len(vals)):\n        if vals[r] != 0:\n            vals[w] = vals[r]\n            w += 1\n    return vals[:w], w\n\nprint(compact([0, 4, 0, 0, 7, 2]))`, ans: "([4, 7, 2], 3)" },
+];
+const TRIG_OPTS = ["Set of values seen so far", "Dictionary from value to position", "Two pointers from both ends", "Read and write pointers", "Stack of unmatched openers", "Fast and slow pointers", "Binary search on a sorted range"];
+const TRIGGERS = [
+  { s: "Song lengths in seconds, unsorted, and a gap of 214 seconds. Find two songs that fill the gap exactly and return their positions.", pick: 1, why: "two songs, add up to, positions" },
+  { s: "A string of brackets. Say whether every opener is closed, in the right order.", pick: 4, why: "" },
+  { s: "A singly linked list may loop back on itself. Report whether it does, using O(1) extra space.", pick: -1, why: "" },
+];
+function traceItem(i, answered = false) {
+  const t = TRACES[i];
+  return `<div class="drill ws"><p class="stmt">What does this print?</p>${listing(t.code)}
+    <div class="fld"><span class="lab">Output, as Python prints it</span><input class="tin num" value="${answered ? esc(t.ans) : ""}" placeholder="Output"></div></div>`;
+}
+function triggerItem(i, filled) {
+  const t = TRIGGERS[i];
+  const pick = filled ? t.pick : -1;
+  return `<div class="drill ws"><p class="stmt">${t.s}</p>
+    <div class="fld"><span class="lab">The trigger</span><div class="pickrow"><select><option>Pick one</option>${TRIG_OPTS.map((o, k) => `<option${k === pick ? " selected" : ""}>${o}</option>`).join("")}</select></div></div>
+    <div class="fld"><span class="lab">The words that told you</span><input class="tin" value="${filled ? t.why : ""}"></div></div>`;
+}
+const CODE_STMT = `<p class="stmt">Write <code>pair_for_gap(lengths, gap)</code>. Return the positions <code>(i, j)</code>, <code>i &lt; j</code>, of two songs whose lengths add up to <code>gap</code>, or <code>None</code>. One pass over the list.</p>
+  <p class="sub">Example: <code>pair_for_gap([180, 34, 107, 107], 214)</code> returns <code>(2, 3)</code>.</p>`;
+const CODE = `def pair_for_gap(lengths, gap):\n    where = {}\n    for j, x in enumerate(lengths):\n        i = where.get(gap - x)\n        if i is not None:\n            return i, j\n        where[x] = j\n    return None`;
+const runOut = `<div class="runout"><span class="muted">Run <span class="num">38 ms</span></span><pre class="out num">(2, 3)</pre></div>`;
+const hidden = (n = 9) => `<div class="hidden-tests">${ic("lock", "ic sm")}${n} hidden tests run when the game is submitted.</div>`;
+function codingItem({ split = false } = {}) {
+  const tools = `<div class="row"><button class="btn sm">Run example</button><span class="sub">Run as often as you like.</span></div>`;
+  if (split) return `<div class="gb-split"><div class="ws">${CODE_STMT}${hidden()}</div><div class="drill ws">${editor(CODE, 10)}${tools}${runOut}</div></div>`;
+  return `<div class="drill ws">${CODE_STMT}${editor(CODE, 9)}${tools}${runOut}${hidden()}</div>`;
+}
+const exa = (t) => `<div class="msg"><img class="exa" src="${ART.icon}" alt="Judge"><div class="body">${t}</div></div>`;
+const mine = (t) => `<div class="msg me"><div class="body">${t}</div><img class="av" src="${ART.crab}" alt="You"></div>`;
+function defenceItem() {
+  return `<div class="chat in">
+    ${exa("You keep a dictionary from length to position. Why look up the partner before you store the current song?")}
+    ${mine("So a song cannot pair with itself. With a gap of 214 and a 107, storing first would find its own position.")}
+    ${exa("What does your function return for <code>[107, 50, 107]</code> and 214? Then give its time and space.")}
+    <form class="composer"><textarea>It returns (0, 2): at the second 107 the dictionary holds {107: 0, 50: 1}. One pass with an O(1) average lookup, so O(n) time and O(n)</textarea>
+    <div class="foot"><span class="sub">Answer 2 of 3. Graded by a separate judge.</span><button class="btn primary" type="button">Send answer</button></div></form></div>`;
+}
+const PARTS = [["Tracing", 2], ["Triggers", 3], ["Coding", 1], ["Defence", 1]];
+const ITEMS = [["Tracing", "Trace 1"], ["Tracing", "Trace 2"], ["Triggers", "Trigger 1"], ["Triggers", "Trigger 2"], ["Triggers", "Trigger 3"], ["Coding", "Coding problem"], ["Defence", "Oral defence"]];
+const GAME = {
+  trace: { at: 0, clock: "41:20", body: () => traceItem(0) },
+  trigger: { at: 3, clock: "33:05", body: () => triggerItem(1, false) },
+  coding: { at: 5, clock: "24:48", body: (o) => codingItem(o) },
+  defence: { at: 6, clock: "09:12", body: () => defenceItem() },
+};
+const REIMPL_STMT = `<p class="stmt">Yesterday you solved <b>Search Insert Position</b>. Write it again from memory: return the index of <code>target</code> in the sorted list <code>nums</code>, or the index where it would be inserted, in O(log n).</p>`;
+const REIMPL_CODE = `def search_insert(nums, target):\n    lo, hi = 0, len(nums)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if nums[mid] < target:\n            lo = mid + 1\n        else:\n            `;
+const REVIEW_STMT = `<p class="stmt">Card numbers arrive in a list. For each card, return the position of the most recent earlier copy of the same number, or <code>-1</code>.</p><p class="sub">Example: <code>[31, 58, 31, 77, 31]</code> gives <code>[-1, -1, 0, -1, 2]</code>.</p>`;
+const REVIEW_CODE = `def last_copy(cards):\n    last = {}\n    out = []\n    for i, x in enumerate(cards):\n        out.append(last.get(x, -1))\n        last[x] = i\n    return out`;
+const trigPick = (pick) => `<div class="fld"><span class="lab">The trigger</span><div class="pickrow"><select><option>Pick one</option>${TRIG_OPTS.map((o, k) => `<option${k === pick ? " selected" : ""}>${o}</option>`).join("")}</select></div></div>`;
+const dueTools = `<div class="row"><button class="btn sm">Run example</button><span class="sub">Hidden tests run on submit.</span></div>`;
+const reimplItem = () => `<div class="drill ws">${REIMPL_STMT}${editor(REIMPL_CODE, 9)}${dueTools}</div>`;
+const reviewItem = () => `<div class="drill ws">${REVIEW_STMT}${trigPick(1)}${editor(REVIEW_CODE, 8)}${dueTools}</div>`;
+const testsPass = `<ol class="tlist"><li><span class="v plus">9 passed</span><span>empty list, start, end, past the end, duplicates, one element, negative values, 10<sup>5</sup> items, absent middle</span><span class="num muted">41 ms</span></li></ol>`;
+const testsFail = `<ol class="tlist"><li><span class="v minus">Failed</span><span>target above every element: expected <code>4</code>, got <code>3</code></span><span class="num muted">2 ms</span></li><li><span class="v minus">Failed</span><span>empty list: IndexError on line 5</span><span class="num muted">1 ms</span></li><li><span class="v minus">Failed</span><span>duplicates of the target: expected <code>1</code>, got <code>2</code></span><span class="num muted">2 ms</span></li><li><span class="v plus">6 passed</span><span class="muted">start, end, one element, negative values, 10<sup>5</sup> items, absent middle</span><span class="num muted">38 ms</span></li></ol>`;
+
+// Sample standings and results.
+const RESULT = {
+  promoted: { kind: "Promotion game", track: "DSA", from: "gold-3", to: "platinum-1", pct: 86, rr: 0, before: 100, delta: "Promoted", tone: "plus",
+    parts: [["Tracing", "2/2", 100], ["Triggers", "3/3", 100], ["Coding", "8/9 tests", 89], ["Defence", "4/5", 80]],
+    judge: "Clean one-pass solution. Missed that an empty list returns None without entering the loop.",
+    foot: ["unlocked", "Platinum opens: Recursion, trees, harder easies"], next: "Open the Ladder" },
+  mid: { kind: "Promotion game", track: "DSA", from: "gold-3", to: "gold-3", pct: 64, rr: 75, before: 100, delta: "-25 RR", tone: "minus",
+    parts: [["Tracing", "2/2", 100], ["Triggers", "2/3", 67], ["Coding", "5/9 tests", 56], ["Defence", "2/5", 40]],
+    judge: "Stored before looking up, so a song paired with itself. Could not give the space cost.",
+    foot: ["warn", `Cooling down until ${COOL}. Earn back to 100 RR to play again.`], next: "Back to Today" },
+  demoted: { kind: "Promotion game", track: "DSA", from: "gold-3", to: "gold-2", pct: 32, rr: 50, before: 100, delta: "Demoted", tone: "minus",
+    parts: [["Tracing", "1/2", 50], ["Triggers", "1/3", 33], ["Coding", "2/9 tests", 22], ["Defence", "1/5", 20]],
+    judge: "Nested loop for the coding problem and no account of why. Two traces off by one.",
+    foot: ["minus", "Back to Gold 2. Reach Gold 3, 100 RR, to play again."], next: "Back to Today" },
+  dpass: { kind: "Rank defence", track: "System design", from: "gold-1", to: "gold-1", pct: 84, rr: 22, before: 22, delta: "Held", tone: "plus",
+    parts: [["Multiple choice", "5/6", 83], ["Triggers", "3/3", 100], ["Structured", "4/5", 80], ["Defence", "3/5", 60]],
+    judge: "Sound on idempotency keys and status codes. Vague on when a write needs a transaction.",
+    foot: ["unlocked", "RR open again in System design. Next defence after 7 days without a ranked match."], next: "Back to Today" },
+  dfail: { kind: "Rank defence", track: "System design", from: "gold-1", to: "silver-3", pct: 36, rr: 50, before: 22, delta: "Demoted", tone: "minus",
+    parts: [["Multiple choice", "3/6", 50], ["Triggers", "1/3", 33], ["Structured", "1/5", 20], ["Defence", "1/5", 20]],
+    judge: "Mixed up PUT and POST semantics, and named a lock where a transaction was needed.",
+    foot: ["minus", "Demoted to Silver 3 in System design. RR is open again."], next: "Back to Today" },
+};
+
+// Today and Ladder pieces.
+const PARTNER = `<div class="panel partner-card"><div class="head"><img class="av" src="${ART.turtle}" alt=""><div><b>Jun</b><span class="sub">Gold 2, 64 RR. 36 RR from Gold 3.</span></div>${em("gold-2")}</div>
+  <ul class="list"><li><div>Passed a spaced review</div><span class="num muted">0</span><span class="num muted">2h</span></li>
+  <li><div>Recall match on Converging Pointers: 78%</div><span class="num plus">+21</span><span class="num muted">5h</span></li>
+  <li><div>Review streak: 6 days</div><span></span><span class="num muted">1d</span></li></ul></div>`;
+const GOLD_PATTERNS = [
+  ["Arrays", [["Hash Tracking", 7], ["Complement and Index Lookup", 7], ["Frequency Counting", 7]]],
+  ["Two Pointers", [["Converging Pointers", 7], ["Read and Write Pointers", 7]]],
+  ["Linked Lists", [["Fast and Slow Pointers", 7], ["Traversal and Rewiring", 7]]],
+  ["Stacks", [["Stack Matching and Evaluation", 7]]],
+  ["Searching and Sorting", [["Binary Search Basics", 7], ["Elementary Sorting", 7]]],
+  ["Program Structure", [["Modules and Imports", 7]]],
+];
+const SD_PATTERNS = [
+  ["Networking Fundamentals", [["HTTP Semantics", 7], ["Request Lifecycle and Transport", 4]]],
+  ["Processes and Threads", [["Processes versus Threads", 7], ["Race Conditions and Mutual Exclusion", 2]]],
+  ["Relational Data", [["Relational Modelling and SQL", 0], ["Transactions and ACID", 0]]],
+];
+const st7 = (n) => `<span class="st7">${Array.from({ length: 7 }, (_, i) => `<i class="${i < n ? "on" : i === n ? "now" : ""}"></i>`).join("")}</span>`;
+const matrix = (pats) => `<div class="matrix">${pats.map(([p, subs]) => `<div class="pat"><h3>${p}</h3>${subs.map(([s, n]) => `<button class="cl${n === 0 ? " new" : n < 7 ? " cur" : ""}"><span>${s}</span>${n ? st7(n) : ""}</button>`).join("")}</div>`).join("")}</div>`;
+const LOCKED = { dsa: [["challenger", "Hards, and anything at speed", 9], ["master", "Most mediums", 11], ["diamond", "Simple mediums", 8], ["platinum", "Recursion, trees, harder easies", 10]],
+  sd: [["challenger", "Senior-level design", 6], ["master", "Full standard design questions", 8], ["diamond", "Building blocks combined into small designs", 7], ["platinum", "Concurrency, multithreading, load balancing", 9]] };
+const lockRow = ([t, blurb, n], cls = "tier lock", right = `<span class="num muted">${n} subconcepts</span>`) => `<div class="${cls}">${em(`${t}-${cls.includes("lock") ? 1 : 1}`)}<b>${cap(t)}</b><span class="muted">${blurb}</span>${right}</div>`;
+const curRow = (track, r, rr, right = null, cls = "tier cur") => `<div class="${cls}">${em(r)}<b>Gold</b><span class="muted">${track === "dsa" ? "Beginner algorithms, linked lists, tracing across files" : "REST APIs, threads vs processes"}</span>${right ?? `<span class="who"><span class="who"><img class="av" src="${ART.crab}" alt="">Ada, ${rl(r)}</span>${track === "dsa" ? `<span class="who"><img class="av" src="${ART.turtle}" alt="">Jun, Gold 2</span>` : ""}</span>`}</div>`;
+const silverRow = (track) => track === "dsa"
+  ? `<div class="tier">${em("silver-3")}<b>Silver</b><span class="muted">OOP, tracing across classes</span><span class="num muted">placed above</span></div>` : "";
+const ladderHead = (track) => head("Ladder", "", `<button class="btn sm${track === "dsa" ? " primary" : ""}">DSA</button><button class="btn sm${track === "sd" ? " primary" : ""}">System design</button>`);
+
+// Track cards on Today, as the app draws them, with an optional state line or action.
+function rcard({ label, r, rr, today = "", sub, large = false, cls = "", act = "" }) {
+  return `<div class="panel rcard${large ? "" : " s"}${cls ? ` ${cls}` : ""}">${em(r)}<span class="lab">${label}</span><span class="nm">${rl(r)}</span>
+    <span class="rrl"><b>${rr}</b>/ 100 RR${today}</span>${segs(+r.split("-")[1], rr)}${act || sub}</div>`;
+}
+const overall = (r = "gold-3") => `<div class="panel rcard s">${em(r)}<span class="lab">Overall</span><span class="nm">${rl(r)}</span><span class="sub">From both tracks</span></div>`;
+const dueRow = (b, sub, rr, cls = "num muted", icon = "review") => `<li><div><b>${b}</b><div class="sub">${sub}</div></div><span class="${cls}">${rr}</span>${ic(icon, "ic muted")}</li>`;
+const REIMPL_ROW = (rr = "up to +12") => dueRow("Reimplement Search Insert Position", "You solved it yesterday. Rewrite it from memory in the editor.", rr);
+const REVIEW_ROW = () => dueRow("Spaced review", "Unlabelled, from a mastered Gold subconcept", "-8 on fail", "num minus");
+const REVIEW_ROW2 = () => dueRow("Spaced review", "Unlabelled, from a mastered Silver subconcept", "-6 on fail", "num minus");
+
+// ---------------------------------------------------------------------------------------------
+// Direction A: match bar over the content pane, one item a page, the result as a page.
+const A = {};
+function aParts(at) {
+  let k = 0;
+  return `<div class="ga-parts">${PARTS.map(([name, n]) => {
+    const start = k; k += n;
+    const cur = at >= start && at < k;
+    return `<span class="ga-pg${cur ? " cur" : ""}">${name}<span class="dots6">${Array.from({ length: n }, (_, i) => `<i class="qd${start + i < at ? " ans" : start + i === at ? " now" : ""}"></i>`).join("")}</span></span>`;
+  }).join("")}</div>`;
+}
+function aFrame({ title, crumb, mid, clock, clockNote = "left", body, foot = "" }) {
+  return `<section class="screen full"><div class="mbar"><b>${title}</b><span class="muted">${crumb}</span><div class="mid">${mid}</div>
+    <div class="row"><span class="clock">${clock}</span><span class="muted">${clockNote}</span><button class="btn sm">Abort</button></div></div>
+    <div class="ga-body">${body}${foot}</div></section>`;
+}
+function aGame(key, { probe = false } = {}) {
+  const g = GAME[key];
+  const [part, name] = ITEMS[g.at];
+  const items = probe ? 6 : 7;
+  const last = g.at === 6;
+  const body = `<div class="ga-ih"><h2>${name}</h2><span class="sub">Item ${g.at + 1} of ${items}, ${part.toLowerCase()}</span></div>${g.body()}`;
+  const foot = `<div class="ga-foot"><button class="btn"${g.at === 0 ? " disabled" : ""}>Back</button><span class="sub">Answers save as you go. Change any of them until you submit.</span><button class="btn primary">${last ? "Submit game" : "Next"}</button></div>`;
+  const frame = aFrame({
+    title: probe ? "Placement probe" : "Promotion game",
+    crumb: probe ? "DSA, Gold probe, 1 of 3" : "DSA, Gold to Platinum",
+    mid: probe ? aParts(g.at).replace(/<span class="ga-pg[^"]*">Defence.*?<\/span><\/span>/, "") : aParts(g.at),
+    clock: probe ? "07:40" : g.clock, body, foot });
+  return probe ? app(frame, { focus: true }) : app(frame, { locked: true, sideOpts: { line: ["action", "In a game"] } });
+}
+A["game-trace"] = () => aGame("trace");
+A["game-trigger"] = () => aGame("trigger");
+A["game-coding"] = () => aGame("coding");
+A["game-defence"] = () => aGame("defence");
+
+function aResult(key) {
+  const r = RESULT[key];
+  const up = r.to !== r.from;
+  const rrLine = r.tone === "plus" && up ? `, up from ${rl(r.from)}` : up ? `, down from ${rl(r.from)}` : r.rr !== r.before ? `, down from ${r.before}` : ", held";
+  const sub = +r.to.split("-")[1];
+  return app(`<section class="screen">${head(`${r.kind} result`, `${r.track}, ${r.kind === "Rank defence" ? "Gold" : "Gold to Platinum"}`, '<span class="muted">Graded by a separate judge</span>')}
+    <div class="panel hero">${em(r.to)}<div class="mid"><span class="sub">${r.track}</span><span class="nm">${rl(r.to)}</span>
+      <span class="rrl"><b>${r.rr}</b>/ 100 RR${rrLine}</span>${segs(sub, r.rr)}</div>
+      <div class="score"><span class="big">${r.pct}%</span><span class="gain ${r.tone}">${r.delta}</span></div></div>
+    <div class="panel gres">${r.parts.map(([n, v, p]) => `<div class="gr"><span>${n}</span><div class="gbar"><i style="width:${p}%"></i></div><span class="num" style="white-space:nowrap">${v}</span></div>`).join("")}
+      <div class="gr top"><span class="muted">Judge</span><span class="sub" style="grid-column:2/4">${r.judge}</span></div></div>
+    <div class="res-foot"><span class="${r.foot[0]}">${r.foot[1]}</span><span class="end"><button class="btn">Review answers</button><button class="btn primary">${r.next}</button></span></div></section>`,
+    { sideOpts: { me: r.track === "DSA" ? { r: r.to, rr: r.rr } : { r: "gold-3", rr: 100 } } });
+}
+for (const k of Object.keys(RESULT)) A[`res-${k}`] = () => aResult(k);
+
+// Placement: Setup's last step, a probe in the match frame, and the placement as a Setup step.
+const wizDots = (at) => `<div class="dots">${[0, 1, 2, 3].map((i) => `<button class="${i < at ? "done" : ""}"${i === at ? ' aria-current="step"' : ""}></button>`).join("")}</div>`;
+A["place-offer"] = () => app(`<section class="screen full"><div class="wiz"><img src="${ART.icon}" alt="">${wizDots(3)}<div class="step">
+  <h1>Placement</h1><p>Short probes per track, one per tier from Gold. About 10 minutes each: two traces, three triggers, one easy. Pass one and the next follows.</p>
+  <div class="panel placetab">
+    <div class="r"><b>DSA</b><span class="ems">${em("gold-1")}${em("platinum-1")}${em("diamond-1")}<span class="sub">3 probes, up to 30 min</span></span><span></span><button class="btn primary">Start</button></div>
+    <div class="r"><b>System design</b><span class="ems">${em("gold-1")}${em("platinum-1")}${em("diamond-1")}<span class="sub">3 probes, up to 30 min</span></span><span class="sub">Counts once DSA is Gold</span><button class="btn">Start</button></div>
+  </div><div class="row"><button class="btn big">Skip, start at Gold 1</button></div></div></div></section>`, { focus: true });
+A["place-probe"] = () => aGame("trace", { probe: true });
+A["place-result"] = () => app(`<section class="screen full"><div class="wiz"><img src="${ART.icon}" alt="">${wizDots(3)}<div class="step">
+  ${em("platinum-1", "rk big")}<h1>Placed at Platinum 1</h1><p>DSA. You passed the Gold probe and missed the Platinum one, so Gold counts as cleared.</p>
+  <div class="panel placetab">
+    <div class="r"><b>Gold probe</b><span class="sub">2/2 traces, 3/3 triggers, easy passed</span><span class="num plus">83%</span><span class="num plus">passed</span></div>
+    <div class="r"><b>Platinum probe</b><span class="sub">1/2 traces, 2/3 triggers, easy failed 3 of 7 tests</span><span class="num">50%</span><span class="num muted">missed</span></div>
+    <div class="r"><b>Diamond probe</b><span class="sub">Not reached</span><span></span><span></span></div>
+  </div><div class="row"><button class="btn big">System design placement</button><button class="btn primary big">Go to Today</button></div></div></div></section>`, { focus: true });
+
+// Entry points: the featured due panel on Today and the gate on the Ladder.
+function aToday(cool) {
+  const dsa = cool
+    ? rcard({ label: "DSA", r: "gold-3", rr: 75, large: true, today: '<span class="today minus">-25 today</span>', sub: `<span class="sub">Next game Thu 09:40</span>` })
+    : rcard({ label: "DSA", r: "gold-3", rr: 100, large: true, today: '<span class="today">+12 today</span>', sub: '<span class="sub" style="color:var(--soft-ink);font-weight:500">Promotion game ready</span>' });
+  const sd = rcard({ label: "System design", r: "gold-1", rr: 22, sub: '<span class="sub warn">Rank defence due</span>' });
+  const featured = cool
+    ? `<span class="sub">Due now, 1 of 4</span><div class="t">Rank defence: System design</div><span class="muted">7 days without a ranked match. 20 min, unlabelled. No RR in this track until you play it.</span><div class="row"><button class="btn primary big">Start</button><span class="num muted">holds Gold 1</span></div>`
+    : `<span class="sub">Due now, 1 of 5</span><div class="t">Promotion game: Gold to Platinum</div><span class="muted">DSA. 45 min, 7 items, unlabelled, Gold and every tier below. Pass above 80%.</span><div class="row"><button class="btn primary big">Start</button><span class="num muted">Platinum 1 on a pass</span></div>`;
+  const rows = cool
+    ? `${REIMPL_ROW()}${REVIEW_ROW()}${REVIEW_ROW2()}<li><div><b class="muted">Promotion game</b><div class="sub">Cooling down until ${COOL}</div></div><span class="num muted">64% last</span>${ic("lock", "ic muted")}</li>`
+    : `<li><div><b>Rank defence: System design</b><div class="sub">7 days without a ranked match. 20 min.</div></div><span class="num warn">RR paused</span>${ic("review", "ic muted")}</li>${REIMPL_ROW()}${REVIEW_ROW()}${REVIEW_ROW2()}`;
+  return app(`<section class="screen">${head("Today", TODAY)}<div class="ranks">${dsa}${sd}${overall()}</div>
+    <div class="two"><div class="panel up${cool ? "" : " ga-up-game"}">${featured}<ul class="list">${rows}</ul></div>${PARTNER}</div></section>`,
+    { sideOpts: { me: { r: "gold-3", rr: cool ? 75 : 100 }, due: cool ? 4 : 5 } });
+}
+A["today-ready"] = () => aToday(false);
+A["today-cool"] = () => aToday(true);
+function ladder(track, { gate = "", cur = null, sideOpts = {}, curCls, locked } = {}) {
+  const lk = LOCKED[track];
+  return app(`<section class="screen">${ladderHead(track)}<div class="tower">
+    ${(locked ?? lk.map((t) => lockRow(t))).join("")}${gate}${cur ?? curRow(track, track === "dsa" ? "gold-3" : "gold-1", 0, null, curCls)}
+    ${matrix(track === "dsa" ? GOLD_PATTERNS : SD_PATTERNS)}${silverRow(track)}</div></section>`, { sideOpts: { current: "ladder", ...sideOpts } });
+}
+A["ladder-ready"] = () => ladder("dsa", { gate: `<div class="gate go">${ic("clock")}<b>Promotion game ready</b><span>45 min, unlabelled, Gold and below. Platinum 1 on a pass.</span><span class="num">pass &gt; 80%</span><button class="btn sm primary">Start</button></div>` });
+A["ladder-cool"] = () => ladder("dsa", { sideOpts: { me: { r: "gold-3", rr: 75 } }, gate: `<div class="gate cool">${ic("lock")}<b>Promotion game</b><span>Cooling down until ${COOL}. Last try 64%. Needs 100 RR again.</span><span class="num">25 RR to go</span></div>` });
+A["ladder-defence"] = () => ladder("sd", { gate: `<div class="gate due">${ic("review")}<b>Rank defence due</b><span>7 days without a ranked match. No RR in System design until you play it. 20 min.</span><button class="btn sm primary" style="margin-left:auto">Start</button></div>` });
+
+// Due work in the same match frame; the outcome as a short result page.
+A["due-reimpl"] = () => app(aFrame({ title: "Reimplementation", crumb: "Search Insert Position", mid: '<span class="muted">From memory. No notes, no assistant.</span>', clock: "06:48", clockNote: "", body: reimplItem(),
+  foot: `<div class="ga-foot"><span class="sub">9 hidden tests. Pass all for up to +12 RR.</span><button class="btn primary">Submit</button></div>` }), { locked: true, sideOpts: { me: { r: "gold-3", rr: 75 }, due: 4 } });
+A["due-review"] = () => app(aFrame({ title: "Spaced review", crumb: "Unlabelled, from a mastered Gold subconcept", mid: "", clock: "03:10", clockNote: "", body: reviewItem(),
+  foot: `<div class="ga-foot"><span class="sub">Name the trigger, then solve it. A fail costs 8 RR.</span><button class="btn primary">Submit</button></div>` }), { locked: true, sideOpts: { me: { r: "gold-3", rr: 75 }, due: 3 } });
+function aDueResult({ title, crumb, r, rr, before, score, delta, tone, tests, foot, extra = "" }) {
+  return app(`<section class="screen">${head(title, crumb)}
+    <div class="panel hero">${em(r)}<div class="mid"><span class="sub">DSA</span><span class="nm">${rl(r)}</span><span class="rrl"><b>${rr}</b>/ 100 RR, ${rr > before ? "up" : "down"} from ${before}</span>${segs(3, rr)}</div>
+    <div class="score"><span class="big">${score}</span><span class="gain ${tone}">${delta}</span></div></div>
+    <div class="panel" style="padding:var(--s8) var(--s20)">${extra}${tests}</div>
+    <div class="res-foot">${foot}</div></section>`, { sideOpts: { me: { r, rr }, due: 2 } });
+}
+A["due-reimpl-pass"] = () => aDueResult({ title: "Reimplementation result", crumb: "Search Insert Position", r: "gold-3", rr: 87, before: 75, score: "9/9", delta: "+12 RR", tone: "plus", tests: testsPass,
+  foot: `<span class="unlocked">Passed in 07:02</span><span class="end"><button class="btn">Back to Today</button><button class="btn primary">Next: spaced review</button></span>` });
+A["due-reimpl-fail"] = () => aDueResult({ title: "Reimplementation result", crumb: "Search Insert Position", r: "gold-3", rr: 69, before: 75, score: "6/9", delta: "-6 RR", tone: "minus", tests: testsFail,
+  foot: `<span class="muted">It comes back tomorrow.</span><span class="end"><button class="btn">Show yesterday's solution</button><button class="btn primary">Next: spaced review</button></span>` });
+A["due-review-pass"] = () => aDueResult({ title: "Spaced review result", crumb: "Hash Tracking", r: "gold-3", rr: 75, before: 75, score: "Pass", delta: "0 RR", tone: "plus",
+  extra: `<div class="reveal" style="padding:var(--s8) 0">It was <b>Hash Tracking</b><span class="sub">Arrays, Gold. Trigger named right.</span></div>`, tests: testsPass.replace("9 passed", "8 passed").replace("empty list, start, end, past the end, duplicates, one element, negative values, 10<sup>5</sup> items, absent middle", "empty list, no repeats, all repeats, one card, negative numbers, 10<sup>5</sup> cards, two values alternating, long gaps"),
+  foot: `<span class="muted">Next review in 16 days.</span><span class="end"><button class="btn primary">Back to Today</button></span>` }).replace("up from 75", "held");
+A["due-review-fail"] = () => aDueResult({ title: "Spaced review result", crumb: "Hash Tracking", r: "gold-3", rr: 67, before: 75, score: "Fail", delta: "-8 RR", tone: "minus",
+  extra: `<div class="reveal" style="padding:var(--s8) 0">It was <b>Hash Tracking</b><span class="sub">Arrays, Gold. You named Set of values seen so far.</span></div>`,
+  tests: `<ol class="tlist"><li><span class="v minus">Failed</span><span>repeat of a repeat: expected <code>[-1, 0, 1]</code>, got <code>[-1, 0, 0]</code></span><span class="num muted">1 ms</span></li><li><span class="v plus">7 passed</span><span class="muted">empty list, no repeats, one card, negative numbers, 10<sup>5</sup> cards, alternating, long gaps</span><span class="num muted">35 ms</span></li></ol>`,
+  foot: `<span class="muted">Back in 2 days.</span><span class="end"><button class="btn">Show the answer</button><button class="btn primary">Back to Today</button></span>` });
+
+// ---------------------------------------------------------------------------------------------
+// Direction B: an item rail with a large timer, items locked in one by one, a full-window result.
+const B = {};
+function bRail({ title, crumb, clock, of, pct, at, items, stakes, up = false }) {
+  let group = null;
+  const rows = items.map(([g, name, s], i) => {
+    const h = g !== group ? `<li class="h"><span>${g}</span></li>` : "";
+    group = g;
+    const cls = i < at ? "done" : i === at ? "now" : "later";
+    const st = s ?? (i < at ? ic("check", "ic sm") : "");
+    return `${h}<li class="i ${cls}"><span class="n">${s === "" ? "" : i + 1}</span><span>${name}</span><span class="s">${st}</span></li>`;
+  }).join("");
+  return `<aside class="gb-rail"><div class="gb-head"><b>${title}</b><span class="sub">${crumb}</span></div>
+    <div class="gb-clock${up ? " up" : ""}"><span class="num">${clock}</span><span class="sub">${of}</span></div><div class="gb-bar"><i style="width:${pct}%"></i></div>
+    <ol class="gb-items">${rows}</ol><div class="gb-stakes">${stakes}<button class="btn sm">Abort</button></div></aside>`;
+}
+const B_STAKES = `<div><span>Above 80%</span><b>Platinum 1</b></div><div><span>40 to 80%</span><span>-25 RR, 2 day wait</span></div><div><span>Below 40%</span><span>Gold 2</span></div>`;
+function bWork({ name, note, btn = "Lock in, next", body, extra = "" }) {
+  return `<div class="gb-work"><header class="gb-wh"><b>${name}</b><span class="sub">${note}</span><div class="end">${extra}<button class="btn primary">${btn}</button></div></header><div class="gb-wb">${body}</div></div>`;
+}
+function bGame(key, { probe = false } = {}) {
+  const g = GAME[key];
+  const [part, name] = ITEMS[g.at];
+  const items = probe
+    ? [...ITEMS.slice(0, 6), ["Platinum probe", "If you pass", ""], ["Diamond probe", "If you pass both", ""]]
+    : ITEMS;
+  const rail = bRail({ title: probe ? "Placement" : "Promotion game", crumb: probe ? "DSA, Gold probe" : "DSA, Gold to Platinum",
+    clock: probe ? "07:40" : g.clock, of: probe ? "left of 10:00" : "left of 45:00", pct: probe ? 77 : Math.round(parseInt(g.clock) / 45 * 100), at: g.at,
+    items: probe ? items.map((it, i) => i < 6 ? ["Gold probe", it[1]] : it) : items,
+    stakes: probe ? `<div><span>Pass the Gold probe</span><span>Platinum probe</span></div><div><span>Miss it</span><b>Gold 1</b></div>` : B_STAKES });
+  const counts = { Tracing: 2, Triggers: 3, Coding: 1, Defence: 1 };
+  const work = bWork({ name, note: `${part}. Locked in answers cannot be reopened.`, btn: g.at === 6 ? "Finish game" : "Lock in, next", body: g.body({ split: true }) });
+  const html = `<div class="gb">${rail}${work}</div>`;
+  return probe ? app(html, { focus: true }) : app(html, { locked: true, rail: true });
+}
+B["game-trace"] = () => bGame("trace");
+B["game-trigger"] = () => bGame("trigger");
+B["game-coding"] = () => bGame("coding");
+B["game-defence"] = () => bGame("defence");
+
+function bResult(key) {
+  const r = RESULT[key];
+  const moved = r.to !== r.from;
+  const trans = moved ? `<div class="gb-trans">${em(r.from, "rk from")}${ic("arrow")}${em(r.to, "rk to")}</div>` : `<div class="gb-trans">${em(r.to, "rk to")}</div>`;
+  const h1 = r.delta === "Promoted" ? `Promoted to ${rl(r.to)}` : r.delta === "Demoted" ? `Demoted to ${rl(r.to)}` : r.delta === "Held" ? `${rl(r.to)} held` : `${rl(r.to)}, ${r.rr} RR`;
+  const lede = { promoted: "DSA. Platinum subconcepts are open.", mid: `DSA. Not passed, and not far off. Next try after ${COOL}.`, demoted: "DSA. Below 40%. Earn your way back to Gold 3.", dpass: "System design. RR is open again in this track.", dfail: "System design. Below the pass mark, so one subtier down." }[key];
+  const pass = r.kind === "Rank defence" ? "pass above 80" : "pass above 80";
+  const rows = r.parts.map(([n, v, p], i) => `<div class="r"><span class="num muted">${i + 1}</span><span>${n}</span><div class="gbar"><i style="width:${p}%"></i></div><span class="num">${v}</span><span class="num ${p >= 80 ? "plus" : p >= 40 ? "warn" : "minus"}">${p}%</span></div>`).join("");
+  return app(`<div class="gb-cer">${trans}<h1>${h1}</h1><p class="lede">${lede}</p>
+    <div class="gb-score"><span class="big">${r.pct}%</span><span class="rr ${r.tone}">${r.delta === "Promoted" || r.delta === "Demoted" || r.delta === "Held" ? (r.delta === "Held" ? "+0 RR" : r.delta === "Promoted" ? "+1 tier" : "-1 subtier") : r.delta}</span><span class="sub">${pass}</span></div>
+    <div class="panel gb-table"><div class="r hd"><span></span><span>Part</span><span></span><span class="num">Mark</span><span class="num">Score</span></div>${rows}
+    <div class="r" style="grid-template-columns:28px 1fr"><span></span><span class="sub">${r.judge}</span></div></div>
+    <div class="row"><button class="btn big">Review answers</button><button class="btn primary big">Continue</button></div></div>`, { focus: true });
+}
+for (const k of Object.keys(RESULT)) B[`res-${k}`] = () => bResult(k);
+
+B["place-offer"] = () => app(`<section class="screen full"><div class="wiz"><img src="${ART.icon}" alt="">${wizDots(3)}<div class="step">
+  <h1>Placement</h1><p>Each probe takes about 10 minutes. Pass one and the next one starts. You start one tier above the last probe you pass.</p>
+  <div class="row"><button class="btn sm primary">DSA</button><button class="btn sm">System design</button></div>
+  <div class="panel probes">
+    <div class="r">${em("gold-1")}<div><b>Gold probe</b><div class="sub">2 traces, 3 triggers, 1 easy</div></div><span class="sub">Pass: Platinum 1</span></div>
+    <div class="r later">${em("platinum-1")}<div><b>Platinum probe</b><div class="sub">Follows a Gold pass</div></div><span class="sub">Pass: Diamond 1</span></div>
+    <div class="r later">${em("diamond-1")}<div><b>Diamond probe</b><div class="sub">Follows a Platinum pass</div></div><span class="sub">Pass: Master 1</span></div>
+  </div><div class="row"><button class="btn big">Skip, start at Gold 1</button><button class="btn primary big">Start DSA placement</button></div></div></div></section>`, { focus: true });
+B["place-probe"] = () => bGame("trace", { probe: true });
+B["place-result"] = () => app(`<div class="gb-cer"><div class="gb-pl">
+  <figure>${em("gold-1")}<span>Gold probe</span><span class="num plus">83%</span></figure>
+  <figure class="placed">${em("platinum-1")}<b>Platinum 1</b><span class="sub">placed</span></figure>
+  <figure>${em("platinum-1")}<span>Platinum probe</span><span class="num">50%</span></figure>
+  <figure class="later">${em("diamond-1")}<span>Diamond probe</span><span class="sub">not reached</span></figure></div>
+  <h1>Placed at Platinum 1</h1><p class="lede">DSA. Gold counts as cleared. System design placement can wait until you like.</p>
+  <div class="row"><button class="btn big">System design placement</button><button class="btn primary big">Go to Today</button></div></div>`, { focus: true });
+
+function bToday(cool) {
+  const dsa = cool
+    ? rcard({ label: "DSA", r: "gold-3", rr: 75, large: true, today: '<span class="today minus">-25 today</span>', act: `<div class="act">${ic("lock", "ic muted")}<span class="sub">Promotion game from ${COOL}</span></div>` })
+    : rcard({ label: "DSA", r: "gold-3", rr: 100, large: true, cls: "go", today: '<span class="today">+12 today</span>', act: `<div class="act"><span class="sub">Promotion game, 45 min</span><button class="btn sm primary">Play</button></div>` });
+  const sd = rcard({ label: "System design", r: "gold-1", rr: 22, cls: "due", act: `<div class="act"><span class="sub warn">Defence due, RR paused</span><button class="btn sm">Play</button></div>` });
+  return app(`<section class="screen">${head("Today", TODAY)}<div class="ranks">${dsa}${sd}${overall()}</div>
+    <div class="two"><div class="panel up"><span class="sub">Due now, 1 of 3</span><div class="t">Reimplement Search Insert Position</div><span class="muted">You solved it yesterday. Rewrite it from memory in the editor.</span>
+    <div class="row"><button class="btn primary big">Start</button><span class="num muted">up to +12 RR</span></div><ul class="list">${REVIEW_ROW()}${REVIEW_ROW2()}</ul></div>${PARTNER}</div></section>`,
+    { sideOpts: { me: { r: "gold-3", rr: cool ? 75 : 100 } } });
+}
+B["today-ready"] = () => bToday(false);
+B["today-cool"] = () => bToday(true);
+const bTarget = (t, blurb, right) => `<div class="tier target">${em(`${t}-1`)}<b>${cap(t)}</b><span class="muted">${blurb}</span>${right}</div>`;
+B["ladder-ready"] = () => ladder("dsa", {
+  locked: [...LOCKED.dsa.slice(0, 3).map((t) => lockRow(t)), bTarget("platinum", "Recursion, trees, harder easies", '<span class="num" style="color:var(--soft-ink)">next tier</span>')],
+  cur: curRow("dsa", "gold-3", 100, `<span class="tact"><span>Promotion game, 45 min</span><button class="btn sm primary">Play</button></span>`) });
+B["ladder-cool"] = () => ladder("dsa", { sideOpts: { me: { r: "gold-3", rr: 75 } },
+  cur: curRow("dsa", "gold-3", 75, `<span class="tact">${ic("lock", "ic muted")}<span class="muted">Next game Thu 09:40</span></span>`) });
+B["ladder-defence"] = () => ladder("sd", {
+  cur: curRow("sd", "gold-1", 22, `<span class="tact"><span class="warn">Rank defence due, RR paused</span><button class="btn sm primary">Play</button></span>`, "tier cur due") });
+
+const DUE_Q = (at, s = []) => [["Due today", "Reimplementation", s[0]], ["Due today", "Spaced review, Gold", s[1]], ["Due today", "Spaced review, Silver", s[2]]];
+const bDue = ({ at, s, clock, name, note, body, btn = "Submit", rr = 75 }) => app(`<div class="gb">${bRail({ title: "Due work", crumb: "3 items, about 30 min", clock, of: "elapsed", pct: 0, at, items: DUE_Q(at, s), up: true,
+  stakes: `<div><span>Reimplementation</span><span class="plus">up to +12</span></div><div><span>Each review</span><span class="minus">-8 or -6 on fail</span></div>` }).replace('<div class="gb-bar"><i style="width:0%"></i></div>', "")}${bWork({ name, note, btn, body })}</div>`, { locked: true, rail: true });
+B["due-reimpl"] = () => bDue({ at: 0, clock: "06:48", name: "Reimplement Search Insert Position", note: "From memory. 9 hidden tests.", body: `<div class="gb-split"><div class="ws">${REIMPL_STMT}</div><div class="drill ws">${editor(REIMPL_CODE, 12)}${dueTools}</div></div>` });
+const bBand = (cls, big, text, end) => `<div class="gb-band ${cls}"><span class="big ${cls === "pass" ? "plus" : "minus"}">${big}</span><div>${text}</div><div class="end">${end}</div></div>`;
+B["due-reimpl-pass"] = () => bDue({ at: 0, s: ['<span class="plus">+12</span>'], clock: "07:02", name: "Reimplement Search Insert Position", note: "Done", btn: "Next: spaced review",
+  body: `<div class="ws">${bBand("pass", "+12 RR", "<b>9 of 9 hidden tests passed.</b><div class=\"sub\">Gold 3, 87 RR.</div>", "")}<div class="drill ws">${testsPass}</div><div class="drill ws">${editor(REIMPL_CODE.replace(/else:\n {12}$/, "else:\n            hi = mid\n    return lo"), 10)}</div></div>` }).replace('class="i now"', 'class="i now"');
+B["due-reimpl-fail"] = () => bDue({ at: 0, s: ['<span class="minus">-6</span>'], clock: "09:31", name: "Reimplement Search Insert Position", note: "Done", btn: "Next: spaced review",
+  body: `<div class="ws">${bBand("fail", "-6 RR", "<b>6 of 9 hidden tests passed.</b><div class=\"sub\">Gold 3, 69 RR. It comes back tomorrow.</div>", '<button class="btn sm">Show yesterday\'s solution</button>')}<div class="drill ws">${testsFail}</div></div>` });
+B["due-review"] = () => bDue({ at: 1, s: ['<span class="plus">+12</span>'], clock: "10:15", name: "Spaced review", note: "Unlabelled, from a mastered Gold subconcept. -8 RR on a fail.", body: `<div class="gb-split"><div class="drill ws">${REVIEW_STMT}${trigPick(1)}</div><div class="drill ws">${editor(REVIEW_CODE, 10)}${dueTools}</div></div>`, rr: 87 });
+B["due-review-pass"] = () => bDue({ at: 1, s: ['<span class="plus">+12</span>', '<span class="num">0</span>'], clock: "13:40", name: "Spaced review", note: "Done", btn: "Next: spaced review",
+  body: `<div class="ws">${bBand("pass", "Pass", "<b>It was Hash Tracking.</b><div class=\"sub\">Arrays, Gold. Trigger right, 8 of 8 tests. Next review in 16 days.</div>", "")}</div>` });
+B["due-review-fail"] = () => bDue({ at: 1, s: ['<span class="plus">+12</span>', '<span class="minus">-8</span>'], clock: "14:05", name: "Spaced review", note: "Done", btn: "Next: spaced review",
+  body: `<div class="ws">${bBand("fail", "-8 RR", "<b>It was Hash Tracking.</b><div class=\"sub\">Arrays, Gold. You named Set of values seen so far. 7 of 8 tests. Back in 2 days.</div>", '<button class="btn sm">Show the answer</button>')}<div class="drill ws"><ol class="tlist"><li><span class="v minus">Failed</span><span>repeat of a repeat: expected <code>[-1, 0, 1]</code>, got <code>[-1, 0, 0]</code></span><span class="num muted">1 ms</span></li></ol></div></div>` });
+
+// ---------------------------------------------------------------------------------------------
+// Direction C: the whole game on one scrolling paper, a bottom bar with the timer and parts,
+// results back on Today.
+const C = {};
+function cBar({ clock, pct, parts, cur, btn = "Submit game", note = "left" }) {
+  return `<div class="gc-bar"><span class="clock">${clock}</span><span class="sub">${note}</span><span class="gc-mini"><i style="width:${pct}%"></i></span>
+    <nav class="gc-jump">${parts.map(([n, d, t]) => `<button${n === cur ? ' aria-current="true"' : ""}>${n}<span class="num ${d === t ? "ok" : "muted"}">${d}/${t}</span></button>`).join("")}</nav>
+    <button class="btn">Abort</button><button class="btn primary">${btn}</button></div>`;
+}
+const cQ = (n, body, cls = "") => `<div class="gc-q${cls}"><span class="n">${n}</span>${body}</div>`;
+function cPaper(key) {
+  const sections = {
+    trace: `<section class="gc-part"><h2>1. Tracing <span class="sub">2 items</span></h2>${cQ(1, traceItem(0), " cur")}${cQ(2, traceItem(1))}</section>`,
+    trigger: `<section class="gc-part"><h2>2. Triggers <span class="sub">3 items. Pick a trigger and say which words told you.</span></h2>${cQ(3, triggerItem(0, true))}${cQ(4, triggerItem(1, false), " cur")}${cQ(5, triggerItem(2, false))}</section>`,
+    coding: `<section class="gc-part"><h2>3. Coding <span class="sub">1 problem, hidden tests</span></h2>${cQ(6, codingItem(), " cur")}</section>`,
+    defence: `<section class="gc-part"><h2>4. Defence <span class="sub">The judge asks about your coding answer. Three answers.</span></h2>${cQ(7, defenceItem(), " cur")}</section>`,
+  };
+  const prev = { trigger: `<div class="gc-faded">${cQ(2, traceItem(1, true))}</div>`, coding: `<div class="gc-faded">${cQ(5, triggerItem(2, true))}</div>`, defence: "" }[key] ?? "";
+  return prev + sections[key];
+}
+function cGame(key, { probe = false } = {}) {
+  const g = GAME[key];
+  const done = { trace: [0, 0, 0, 0], trigger: [2, 1, 0, 0], coding: [2, 3, 0, 0], defence: [2, 3, 1, 0] }[key];
+  const cur = { trace: "Tracing", trigger: "Triggers", coding: "Coding", defence: "Defence" }[key];
+  const parts = PARTS.slice(0, probe ? 3 : 4).map(([n, t], i) => [n, done[i], t]);
+  const crumb = probe ? "DSA, Gold probe, 1 of 3. About 10 minutes." : "DSA, Gold to Platinum. Answer in any order, then submit once.";
+  const html = `<div class="gc"><div class="gc-scroll"><section class="screen gc-paper">${head(probe ? "Placement probe" : "Promotion game", crumb)}${cPaper(key)}</section></div>
+    ${cBar({ clock: probe ? "07:40" : g.clock, pct: probe ? 77 : Math.round(parseInt(g.clock) / 45 * 100), parts, cur, btn: probe ? "Submit probe" : "Submit game" })}</div>`;
+  return probe ? app(html, { focus: true }) : app(html, { locked: true, sideOpts: { line: ["action", "In a game"] } });
+}
+C["game-trace"] = () => cGame("trace");
+C["game-trigger"] = () => cGame("trigger");
+C["game-coding"] = () => cGame("coding");
+C["game-defence"] = () => cGame("defence");
+
+// Today in C: a ranked table instead of rank cards, holding each track's game state.
+function rtab(rows) {
+  return `<div class="panel rtab"><div class="r hd"><span>Track</span><span>Rank</span><span>RR</span><span>Ranked game</span><span></span></div>${rows.map(([t, r, rr, st, cls, act]) =>
+    `<div class="r"><span>${t}</span><span class="rkc">${em(r)}${rl(r)}</span><span class="rr"><span>${rr}</span>${segs(+r.split("-")[1], rr)}</span><span class="st ${cls}">${st}</span>${act}</div>`).join("")}</div>`;
+}
+const RT_DSA_READY = ["DSA", "gold-3", 100, "Promotion game ready. 45 min, pass above 80%.", "go", '<button class="btn sm primary">Start</button>'];
+const RT_DSA_COOL = ["DSA", "gold-3", 75, `Cooling down until ${COOL}`, "muted", '<span class="num muted">25 RR to go</span>'];
+const RT_SD_DUE = ["System design", "gold-1", 22, "Rank defence due. RR paused until played.", "due", '<button class="btn sm">Start</button>'];
+const RT_SD_OK = ["System design", "gold-1", 22, "Defence due in 6 days", "muted", ""];
+function cToday({ rows, top = "", due = null, me = { r: "gold-3", rr: 100 }, line = null }) {
+  const dueList = due ?? `${REIMPL_ROW()}${REVIEW_ROW()}${REVIEW_ROW2()}`;
+  return app(`<section class="screen">${head("Today", TODAY)}${top}${rtab(rows)}
+    <div class="two"><div class="panel up"><span class="sub">Due now</span><ul class="list">${dueList}</ul></div>${PARTNER}</div></section>`, { sideOpts: { me, line } });
+}
+C["today-ready"] = () => cToday({ rows: [RT_DSA_READY, RT_SD_DUE], line: ["action", "Promotion ready"] });
+C["today-cool"] = () => cToday({ rows: [RT_DSA_COOL, RT_SD_DUE], me: { r: "gold-3", rr: 75 }, line: ["", "Cooling down"] });
+const cTrack = (cls, r, text, end) => `<div class="ctrack ${cls}">${em(r)}<div>${text}</div><div class="end">${end}</div></div>`;
+C["ladder-ready"] = () => ladder("dsa", { gate: "", sideOpts: { line: ["action", "Promotion ready"] } }).replace('<div class="tower">', `${cTrack("", "gold-3", "<b>Gold 3, 100 RR.</b> <span class=\"muted\">Promotion game ready: 45 min, unlabelled, pass above 80%.</span>", '<button class="btn sm primary">Start</button>')}<div class="tower">`);
+C["ladder-cool"] = () => ladder("dsa", { sideOpts: { me: { r: "gold-3", rr: 75 }, line: ["", "Cooling down"] } }).replace('<div class="tower">', `${cTrack("cool", "gold-3", `<b>Gold 3, 75 RR.</b> <span class="muted">Promotion game cooling down until ${COOL}.</span>`, '<span class="num muted">25 RR to go</span>')}<div class="tower">`);
+C["ladder-defence"] = () => ladder("sd", { sideOpts: { line: ["warn", "Defence due"] } }).replace('<div class="tower">', `${cTrack("due", "gold-1", "<b class=\"warn\">Rank defence due.</b> <span class=\"muted\">7 days without a ranked System design match. No RR here until you play it. 20 min.</span>", '<button class="btn sm primary">Start</button>')}<div class="tower">`);
+
+function cResultPanel(key) {
+  const r = RESULT[key];
+  const moved = r.to !== r.from;
+  const cls = r.tone === "plus" ? "pass" : key === "mid" ? "mid" : "fail";
+  const title = r.delta === "Promoted" ? `Promoted to ${rl(r.to)}` : r.delta === "Demoted" ? `Demoted to ${rl(r.to)}` : r.delta === "Held" ? `${rl(r.to)} held` : `Not passed. ${r.delta}`;
+  return `<div class="panel gc-res ${cls}"><div class="gc-rh">${moved ? `${em(r.from, "rk from")}${ic("arrow", "ic arr")}` : ""}${em(r.to)}
+    <div class="t"><span class="sub">${r.kind}, ${r.track}, just now</span><b>${title}</b></div><span class="big">${r.pct}%</span><button class="ibtn sm" aria-label="Dismiss">${ic("close")}</button></div>
+    <div class="gc-rp">${r.parts.map(([n, v, p]) => `<div><span class="muted">${n}</span><span class="num">${v}</span><div class="gbar"><i style="width:${p}%"></i></div></div>`).join("")}</div>
+    <div class="gc-rf"><span>${r.judge}</span><span class="end"><button class="btn sm">Marked paper</button></span></div>
+    ${r.foot[0] === "warn" || r.foot[0] === "minus" ? `<div class="gc-rf"><span class="${r.foot[0]}">${r.foot[1]}</span></div>` : ""}</div>`;
+}
+C["res-promoted"] = () => cToday({ top: cResultPanel("promoted"), rows: [["DSA", "platinum-1", 0, "Next promotion game at Platinum 3", "muted", ""], RT_SD_DUE], me: { r: "platinum-1", rr: 0 } });
+C["res-mid"] = () => cToday({ top: cResultPanel("mid"), rows: [RT_DSA_COOL, RT_SD_DUE], me: { r: "gold-3", rr: 75 } });
+C["res-demoted"] = () => cToday({ top: cResultPanel("demoted"), rows: [["DSA", "gold-2", 50, "Promotion game at Gold 3, 100 RR", "muted", ""], RT_SD_DUE], me: { r: "gold-2", rr: 50 } });
+C["res-dpass"] = () => cToday({ top: cResultPanel("dpass"), rows: [RT_DSA_READY, ["System design", "gold-1", 22, "Held. RR open again.", "muted", ""]] });
+C["res-dfail"] = () => cToday({ top: cResultPanel("dfail"), rows: [RT_DSA_READY, ["System design", "silver-3", 50, "RR open again", "muted", ""]] });
+
+C["place-offer"] = () => app(`<section class="screen full"><div class="wiz"><img src="${ART.icon}" alt="">${wizDots(3)}<div class="step">
+  <h1>Placement</h1><p>Pick where each track starts. Placement probes one tier at a time from Gold, about 10 minutes each.</p>
+  <div class="panel gc-plan"><div class="r hd"><span>Track</span><span>Start</span><span>Time</span></div>
+    <div class="r"><b>DSA</b><span class="row" style="gap:var(--s14)"><label><input type="radio" name="d" checked> Placement probes</label><label><input type="radio" name="d"> Gold 1</label></span><span class="num muted">10-30 min</span></div>
+    <div class="r"><b>System design</b><span class="row" style="gap:var(--s14)"><label><input type="radio" name="s"> Placement probes</label><label><input type="radio" name="s" checked> Later</label></span><span class="num muted">0 min</span></div>
+  </div><div class="row"><button class="btn big">Skip for now</button><button class="btn primary big">Start DSA placement</button></div></div></div></section>`, { focus: true });
+C["place-probe"] = () => cGame("trace", { probe: true });
+C["place-result"] = () => app(`<section class="screen full"><div class="wiz"><img src="${ART.icon}" alt="">${wizDots(3)}<div class="step">
+  <h1>Placed at Platinum 1</h1><p>DSA. Each probe you pass clears its tier.</p>
+  <div class="mtower">
+    <div class="tier lock">${em("diamond-1")}<b>Diamond</b><span class="muted">Probe not reached</span><span></span></div>
+    <div class="tier cur">${em("platinum-1")}<b>Platinum</b><span class="muted">Probe 50%, missed. You start here.</span><span class="who"><img class="av" src="${ART.crab}" alt="">Ada, Platinum 1</span></div>
+    <div class="tier">${em("gold-3")}<b>Gold</b><span class="muted">Probe 83%</span><span class="num plus">cleared</span></div>
+  </div><div class="row"><button class="btn big">System design placement</button><button class="btn primary big">Go to Today</button></div></div></div></section>`, { focus: true });
+
+// Due work in C: the paper frame with its bottom bar; outcomes land back in Today's due list.
+const cDue = (title, crumb, body, clock, btn) => app(`<div class="gc"><div class="gc-scroll"><section class="screen gc-paper">${head(title, crumb)}${body}</section></div>
+  <div class="gc-bar"><span class="clock">${clock}</span><span class="sub">elapsed</span><nav class="gc-jump"></nav><button class="btn">Abort</button><button class="btn primary">${btn}</button></div></div>`, { locked: true, sideOpts: { me: { r: "gold-3", rr: 75 } } });
+C["due-reimpl"] = () => cDue("Reimplementation", "Search Insert Position. From memory, 9 hidden tests, up to +12 RR.", reimplItem(), "06:48", "Submit");
+C["due-review"] = () => cDue("Spaced review", "Unlabelled, from a mastered Gold subconcept. A fail costs 8 RR.", reviewItem(), "03:10", "Submit");
+const doneRow = (b, sub, val, cls, link) => `<li class="res"><div><b>${b}</b><div class="sub">${sub}</div></div><span class="num ${cls}">${val}</span>${link}</li>`;
+C["due-reimpl-pass"] = () => cToday({ rows: [["DSA", "gold-3", 87, "Promotion game at 100 RR", "muted", ""], RT_SD_OK], me: { r: "gold-3", rr: 87 },
+  due: doneRow("Reimplement Search Insert Position", '<span class="ok">Passed</span>, 9 of 9 tests in 07:02', "+12", "plus", '<button class="btn xs">Code</button>') + REVIEW_ROW() + REVIEW_ROW2() });
+C["due-reimpl-fail"] = () => cToday({ rows: [["DSA", "gold-3", 69, "Promotion game at 100 RR", "muted", ""], RT_SD_OK], me: { r: "gold-3", rr: 69 },
+  due: doneRow("Reimplement Search Insert Position", '<span class="bad">Failed</span>, 6 of 9 tests. Again tomorrow.', "-6", "minus", '<button class="btn xs">Solution</button>') + REVIEW_ROW() + REVIEW_ROW2() });
+C["due-review-pass"] = () => cToday({ rows: [["DSA", "gold-3", 75, "Promotion game at 100 RR", "muted", ""], RT_SD_OK], me: { r: "gold-3", rr: 75 },
+  due: doneRow("Spaced review: Hash Tracking", '<span class="ok">Passed</span>, trigger right. Next in 16 days.', "0", "muted", '<button class="btn xs">Answer</button>') + REIMPL_ROW() + REVIEW_ROW2() });
+C["due-review-fail"] = () => cToday({ rows: [["DSA", "gold-3", 67, "Promotion game at 100 RR", "muted", ""], RT_SD_OK], me: { r: "gold-3", rr: 67 },
+  due: doneRow("Spaced review: Hash Tracking", '<span class="bad">Failed</span>, 7 of 8 tests. Back in 2 days.', "-8", "minus", '<button class="btn xs">Answer</button>') + REIMPL_ROW() + REVIEW_ROW2() });
+
+// ---------------------------------------------------------------------------------------------
+// Switcher
+const DIRS = {
+  A: { r: A, note: "A. Match bar: the recall match's top bar grows part segments, one item a page with Back and Next, the result is a page. Entry points sit in Today's due panel and the Ladder gate." },
+  B: { r: B, note: "B. Item rail: a left rail with a large timer and every item, each locked in before the next, the result takes the whole window. Entry points sit on the rank cards and tier rows." },
+  C: { r: C, note: "C. One paper: every part on one scrolling page, timer and parts in a bottom bar, submit once, the result lands on Today. Entry points sit in a ranked table and the sidebar standing." },
+};
+const STATES = [
+  ["Placement", [["place-offer", "Offer during setup"], ["place-probe", "Probe in progress"], ["place-result", "Placed at Platinum 1"]]],
+  ["Ranked game", [["game-trace", "Tracing"], ["game-trigger", "Trigger naming"], ["game-coding", "Coding, hidden tests"], ["game-defence", "Oral defence"]]],
+  ["Results", [["res-promoted", "Promoted, 86%"], ["res-mid", "64%: RR lost, cooldown"], ["res-demoted", "32%: demoted"], ["res-dpass", "Defence passed"], ["res-dfail", "Defence failed"]]],
+  ["Entry points", [["today-ready", "Today: game ready, defence due"], ["today-cool", "Today: cooling down"], ["ladder-ready", "Ladder: game ready"], ["ladder-cool", "Ladder: cooling down"], ["ladder-defence", "Ladder: defence due"]]],
+  ["Due work", [["due-reimpl", "Reimplementation"], ["due-reimpl-pass", "Reimplementation passed"], ["due-reimpl-fail", "Reimplementation failed"], ["due-review", "Spaced review"], ["due-review-pass", "Spaced review passed"], ["due-review-fail", "Spaced review failed"]]],
+];
+const FLAT = STATES.flatMap(([, s]) => s.map(([id]) => id));
+const sel = document.getElementById("state");
+sel.innerHTML = STATES.map(([g, s]) => `<optgroup label="${g}">${s.map(([id, l]) => `<option value="${id}">${g}: ${l}</option>`).join("")}</optgroup>`).join("");
+function show() {
+  const [d0, s0] = parts();
+  const dir = DIRS[d0] ? d0 : "A";
+  const st = FLAT.includes(s0) ? s0 : FLAT[0];
+  document.getElementById("stage").innerHTML = DIRS[dir].r[st]();
+  const note = document.getElementById("note"); note.textContent = DIRS[dir].note; note.title = DIRS[dir].note;
+  const cq = document.querySelector(".gc-q.cur"), sc = document.querySelector(".gc-scroll");
+  if (cq && sc) sc.scrollTop = cq.getBoundingClientRect().top - sc.getBoundingClientRect().top - 140;
+  sel.value = st;
+  document.querySelectorAll("[data-dir]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.dir === dir)));
+  document.title = `Ranked games mocks, ${dir}, ${st}`;
+}
+const go = (dir, st) => { location.hash = `${dir}-${st}`; };
+const cur = () => { const [d, s] = parts(); return [DIRS[d] ? d : "A", FLAT.includes(s) ? s : FLAT[0]]; };
+document.querySelectorAll("[data-dir]").forEach((b) => b.addEventListener("click", () => go(b.dataset.dir, cur()[1])));
+sel.addEventListener("change", () => go(cur()[0], sel.value));
+const step = (n) => { const [d, s] = cur(); go(d, FLAT[(FLAT.indexOf(s) + n + FLAT.length) % FLAT.length]); };
+document.getElementById("prev").addEventListener("click", () => step(-1));
+document.getElementById("next").addEventListener("click", () => step(1));
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("textarea,input,select")) return;
+  if (e.key === "ArrowRight") step(1);
+  if (e.key === "ArrowLeft") step(-1);
+  if (["a", "b", "c"].includes(e.key)) go(e.key.toUpperCase(), cur()[1]);
+});
+if (new URLSearchParams(location.search).has("bare")) document.body.classList.add("bare");
+window.addEventListener("hashchange", show);
+window.MOCK = { DIRS, FLAT };
+show();
+}
+</script>
+</body>
+</html>
