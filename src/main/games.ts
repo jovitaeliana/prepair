@@ -55,7 +55,7 @@ import {
 } from "../shared/ladder";
 import type { DueItem, Tier, Track } from "../shared/view-models";
 import type { MainClaude } from "./ai";
-import { daysBetween, nextDay, now } from "./clock";
+import { daysBetween, nextDay, now, startOfDay } from "./clock";
 import type { DueState, Ladder } from "./ladder";
 
 type GameHandlers = Pick<
@@ -148,6 +148,13 @@ export function openGames(deps: GamesDeps): Games {
   /** The open game's id as last read, for the synchronous assertNoGame. */
   let openId: string | null = null;
   let timer: NodeJS.Timeout | null = null;
+  let dueRevision = 0;
+  let cachedDue: {
+    folder: string;
+    revision: number;
+    day: number;
+    promise: Promise<DueWork[]>;
+  } | null = null;
 
   /** Only the subconcepts a game draws from: the tier alone for placement, else up to it. */
   async function gameContent(track: Track, tier: Tier, cumulative: boolean): Promise<Subconcept[]> {
@@ -332,15 +339,32 @@ export function openGames(deps: GamesDeps): Games {
   }
 
   /** Next-day reimplementations and spaced reviews due at `at`, oldest first. */
-  async function dueWork(due: DueState, at: number): Promise<DueWork[]> {
-    const out: DueWork[] = [];
+  async function computeDueWork(due: DueState, at: number): Promise<DueWork[]> {
+    const reimpls: { key: string; subconceptId: string; itemId: string }[] = [];
     for (const [key, solvedAt] of due.solvedAt) {
       const days = daysBetween(solvedAt, at);
       if (days < 1 || days > REIMPLEMENT_DUE_DAYS) continue;
       const done = due.reimplemented.get(key);
       if (done?.passed || (done && daysBetween(done.lastAt, at) < 1)) continue;
       const [subconceptId = "", , itemId = ""] = key.split("/");
-      const subconcept = await subconceptContent(subconceptId);
+      reimpls.push({ key, subconceptId, itemId });
+    }
+    const reviews: { subconceptId: string; count: number }[] = [];
+    for (const [subconceptId, review] of due.reviews) {
+      const interval =
+        REVIEW_INTERVALS_DAYS[Math.min(review.step, REVIEW_INTERVALS_DAYS.length - 1)] ?? 1;
+      if (daysBetween(review.lastAt, at) < interval) continue;
+      reviews.push({ subconceptId, count: review.count });
+    }
+    const needed = [
+      ...new Set([...reimpls.map((r) => r.subconceptId), ...reviews.map((r) => r.subconceptId)]),
+    ];
+    const loaded = new Map(
+      await Promise.all(needed.map(async (id) => [id, await subconceptContent(id)] as const)),
+    );
+    const out: DueWork[] = [];
+    for (const { key, subconceptId, itemId } of reimpls) {
+      const subconcept = loaded.get(subconceptId);
       const item = subconcept && findItem(subconcept, { section: "exercises", id: itemId });
       if (!subconcept || item?.kind !== "code") continue;
       out.push({
@@ -355,18 +379,15 @@ export function openGames(deps: GamesDeps): Games {
         title: item.title,
       });
     }
-    for (const [subconceptId, review] of due.reviews) {
-      const interval =
-        REVIEW_INTERVALS_DAYS[Math.min(review.step, REVIEW_INTERVALS_DAYS.length - 1)] ?? 1;
-      if (daysBetween(review.lastAt, at) < interval) continue;
-      const subconcept = await subconceptContent(subconceptId);
+    for (const { subconceptId, count } of reviews) {
+      const subconcept = loaded.get(subconceptId);
       const pool = subconcept ? reviewPool(subconcept) : [];
-      const seed = `${subconceptId}:${review.count}`;
-      const item = pool[Number.parseInt(hash(seed).slice(0, 8), 16) % Math.max(1, pool.length)];
+      const seedHash = hash(`${subconceptId}:${count}`);
+      const item = pool[Number.parseInt(seedHash.slice(0, 8), 16) % Math.max(1, pool.length)];
       if (!subconcept || !item) continue;
       out.push({
         view: {
-          id: `review-${hash(seed)}`,
+          id: `review-${seedHash}`,
           kind: "review",
           fromTier: subconcept.tier,
           rrOnFail: REVIEW_FAIL_RR,
@@ -377,6 +398,28 @@ export function openGames(deps: GamesDeps): Games {
       });
     }
     return out;
+  }
+
+  /** Reuses the due list until the active log changes or the local calendar day rolls over. */
+  function dueWork(due: DueState, at: number): Promise<DueWork[]> {
+    const folder = ladder.folder();
+    const day = startOfDay(at);
+    const revision = dueRevision;
+    if (
+      cachedDue &&
+      cachedDue.folder === folder &&
+      cachedDue.revision === revision &&
+      cachedDue.day === day
+    ) {
+      return cachedDue.promise;
+    }
+    const promise = computeDueWork(due, at);
+    const entry = { folder, revision, day, promise };
+    cachedDue = entry;
+    void promise.catch(() => {
+      if (cachedDue === entry) cachedDue = null;
+    });
+    return promise;
   }
 
   async function findDue(id: string): Promise<DueWork> {
@@ -513,7 +556,10 @@ export function openGames(deps: GamesDeps): Games {
     });
   }
 
-  ladder.onChange(() => changed());
+  ladder.onChange(() => {
+    dueRevision += 1;
+    changed();
+  });
 
   async function current(gameId: string): Promise<{ track: Track; open: OpenGame }> {
     await settle();
