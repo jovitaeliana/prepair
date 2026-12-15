@@ -13,7 +13,7 @@ export type ClaudeStatus =
   | { state: "missing"; searched: string[] }
   | { state: "folder_missing"; configDir: string }
   | { state: "outdated"; path: string; version: string; minVersion: string }
-  | { state: "logged_out"; path: string; version: string }
+  | { state: "logged_out"; path: string; version: string; configDir: string | null }
   | { state: "error"; path: string; message: string }
   | {
       state: "ready";

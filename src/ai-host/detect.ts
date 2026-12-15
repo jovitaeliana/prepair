@@ -138,7 +138,7 @@ export async function detectClaude(configDir: string | null): Promise<ClaudeStat
       message: `Could not read the login state: ${(authOut.stderr || authOut.stdout).trim()}`,
     };
   }
-  if (!auth.loggedIn) return { state: "logged_out", path, version };
+  if (!auth.loggedIn) return { state: "logged_out", path, version, configDir };
   return {
     state: "ready",
     path,

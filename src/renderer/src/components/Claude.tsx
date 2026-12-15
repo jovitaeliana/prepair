@@ -101,7 +101,11 @@ export function ClaudeGuidance({ status }: { status: ClaudeStatus | null }) {
             Claude Code {status.version} at {status.path} is not signed in. Sign in with your Claude
             account, then check again:
           </p>
-          <pre className="cmd">claude auth login</pre>
+          <pre className="cmd">
+            {status.configDir
+              ? `CLAUDE_CONFIG_DIR="${status.configDir}" claude auth login`
+              : "claude auth login"}
+          </pre>
         </div>
       );
     case "outdated":
