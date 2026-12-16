@@ -964,6 +964,10 @@ button.cl {
   font-weight: 600;
   letter-spacing: -0.015em;
 }
+.subc .imeta.titled .ititle {
+  font-size: var(--t16);
+  letter-spacing: 0;
+}
 .subc .prose,
 .gb-wb .prose {
   font-size: var(--t15);
@@ -1114,7 +1118,9 @@ button.cl {
    two thirds of it, and scrolls inside itself past that; the questions keep the rest and scroll
    beneath it, so the whole program stays in view where it can. Below
    the minimum height the pane around it scrolls instead. In a game or due work the drill is
-   also a .ws, a grid, which would split the height evenly, so the column is set here. */
+   also a .ws, a grid, which would split the height evenly, so the column is set here.
+   A stepped item (isStepped) shows one question, straight under the stem: the question takes the
+   height it needs and the stem the rest, scrolling inside itself when the program is longer. */
 .drill.staged {
   display: flex;
   flex-direction: column;
@@ -1139,9 +1145,77 @@ button.cl {
 .drill.staged > .qs > .parts > .part:first-child {
   border-top: 0;
 }
+.drill.staged > .qs.stepped {
+  flex: none;
+  min-height: 0;
+  max-height: 60%;
+}
 .drill.staged > .dfoot,
+.drill.staged > .gb-act,
 .drill.staged > .runout {
   flex: none;
+}
+/* The question row: a number per question, the next one, how many are blank, the pane's actions. */
+.drill .qnav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s6);
+  padding: var(--s8) 0 0;
+}
+.drill .qnav > .sub {
+  margin-right: var(--s4);
+}
+.drill .qn {
+  position: relative;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 var(--s6);
+  border: 0;
+  border-radius: var(--r8);
+  background: none;
+  color: var(--muted);
+  font-size: var(--t13);
+  font-weight: 500;
+  cursor: pointer;
+}
+.drill .qn:hover {
+  color: var(--ink);
+  background: var(--panel-2);
+}
+.drill .qn[aria-current] {
+  color: var(--ink);
+  background: var(--primary-tint);
+  box-shadow: inset 0 -2px 0 var(--primary-hi);
+}
+.drill .qn[data-answered]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--good);
+}
+.drill .qn[data-mark]::after {
+  content: none;
+}
+.drill .qn[data-mark="right"] {
+  color: var(--good);
+}
+.drill .qn[data-mark="partial"],
+.drill .qn[data-mark="unmarked"] {
+  color: var(--warn);
+}
+.drill .qn[data-mark="wrong"] {
+  color: var(--bad);
+}
+.drill .qnav > .dfoot,
+.drill .qnav > .gb-act {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
 }
 /* Where a staged item shows, its pane stops growing with it and fits the window. */
 .subc:has(.drill.staged) {
@@ -1219,6 +1293,15 @@ button.cl {
   gap: var(--s8);
   min-width: 0;
 }
+/* A one-line answer sits on its question's row; the mark goes under both. */
+.drill .part.short {
+  grid-template-columns: minmax(0, 1fr) minmax(160px, 280px);
+  align-items: center;
+  column-gap: var(--s16);
+}
+.drill .part.short > .pmark {
+  grid-column: 1 / -1;
+}
 .drill .tin {
   width: 100%;
   border: 1px solid var(--line-2);
@@ -1229,7 +1312,14 @@ button.cl {
   resize: vertical;
 }
 .drill input.tin {
-  height: var(--h-input);
+  height: var(--h-btn-xs);
+}
+/* A box that starts one row high and grows with its text, wrapped lines included. */
+.drill textarea.tin.grow {
+  field-sizing: content;
+  min-height: var(--h-btn-xs);
+  max-height: 14lh;
+  resize: none;
 }
 .drill .tin.num,
 .drill .editor textarea {
@@ -1247,7 +1337,7 @@ button.cl {
   background: var(--panel-2);
 }
 .drill select {
-  height: var(--h-input);
+  height: var(--h-btn-xs);
   max-width: 100%;
   border: 1px solid var(--line-2);
   border-radius: var(--r8);
@@ -1353,8 +1443,10 @@ button.cl {
 .drill details.changed[open] summary {
   margin-bottom: var(--s6);
 }
+/* A trigger's pattern and its deciding words share a row where the pane has the width. */
 .drill .pickrow {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: var(--s8);
 }
 .drill .pickrow select {
@@ -3509,7 +3601,7 @@ p.err {
   text-overflow: ellipsis;
 }
 .gb-wb {
-  padding: var(--s24);
+  padding: var(--s16) var(--s24);
   overflow: auto;
   min-height: 0;
   flex: 1;
@@ -3529,6 +3621,31 @@ p.err {
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.2fr);
   gap: var(--s24);
   align-items: start;
+}
+/* Lock-in with its note. It ends a stepped part's question row and a coding part's Run row, and
+   sits under any other part. */
+.gb-act {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--s6) var(--s12);
+  margin-left: auto;
+}
+.drill > .gb-act {
+  margin-left: 0;
+  padding-top: var(--s12);
+  border-top: 1px solid var(--line-2);
+}
+/* A coding part's Run and Lock in stay in view under a long editor: the pane scrolls behind them. */
+.gb-split .row {
+  flex-wrap: wrap;
+  position: sticky;
+  bottom: 0;
+  padding: var(--s8) 0;
+  background: var(--ground);
+  /* Covers the pane's padding under the row, where the editor would show through. */
+  box-shadow: 0 var(--s16) 0 var(--ground);
 }
 .hidden-tests {
   display: flex;

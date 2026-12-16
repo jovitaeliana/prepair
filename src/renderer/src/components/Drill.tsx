@@ -2,7 +2,8 @@
 // drill engine. The engine serves each item's public view (no answers); the pane collects an
 // answer of the same kind, submits it, and shows the result inline: each part's mark, feedback
 // and recorded answer beside the part it marks, then what the content records (explanation,
-// reference solution). The attempt in progress lives in ../drill.ts.
+// reference solution). An item with a program (trace, predict) shows one question at a time
+// under it (Stepper). The attempt in progress lives in ../drill.ts.
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { replaceLine } from "../../../drill-host/edit";
 import type {
@@ -54,6 +55,8 @@ interface KindProps<K extends ItemView["kind"] & Answer["kind"]> {
   /** True while marking and while a result shows: the answer is what was marked. */
   locked: boolean;
   result: Marks | null;
+  /** A stepped kind shows these at the end of its question row: the pane's submit or lock-in. */
+  actions?: ReactNode;
 }
 
 const MARK_LABEL: Record<Mark, string> = {
@@ -157,7 +160,7 @@ function PartMark({
   );
 }
 
-/** A text box: one line, or several rows that grow with the text. */
+/** A text box: one line, or a text area that starts at `lines` rows and grows with the text. */
 function TextIn({
   value,
   onChange,
@@ -198,7 +201,8 @@ function TextIn({
   }
   return (
     <textarea
-      className={className}
+      // A one-row area sizes itself to its text, wrapped lines included (app.css .tin.grow).
+      className={lines === 1 ? `${className} grow` : className}
       aria-label={label}
       value={value}
       disabled={disabled}
@@ -270,51 +274,57 @@ function applyEdit(
 // ---------------------------------------------------------------------------------------------
 // Trace
 
+/**
+ * How each kind of checkpoint is answered. A `short` answer is one line and sits on its
+ * question's row; the others are a box under the question that grows with the text. The size
+ * follows the kind of answer, never the recorded answer, so a box does not give its answer away.
+ */
 const CHECKPOINT_INPUT = {
-  output: { lines: 3, mono: true, label: "Output", placeholder: "Empty if it prints nothing" },
-  value: { lines: 1, mono: true, label: "Value", placeholder: "As Python prints it" },
-  count: { lines: 1, mono: true, label: "Count", placeholder: "A whole number" },
-  exception: { lines: 1, mono: true, label: "Exception", placeholder: "Exception name" },
+  output: { short: false, mono: true, label: "Output", placeholder: "Empty if it prints nothing" },
+  value: { short: true, mono: true, label: "Value", placeholder: "As Python prints it" },
+  count: { short: true, mono: true, label: "Count", placeholder: "A whole number" },
+  exception: { short: true, mono: true, label: "Exception", placeholder: "Exception name" },
   "exception-line": {
-    lines: 1,
+    short: true,
     mono: true,
     label: "Exception and line",
     placeholder: "Exception name, line number",
   },
-  text: { lines: 3, mono: false, label: "Answer", placeholder: undefined },
+  text: { short: false, mono: false, label: "Answer", placeholder: undefined },
 } as const;
 
-function Trace({ view, draft, set, locked, result }: KindProps<"trace">) {
-  return (
-    <ol className="parts">
-      {view.checkpoints.map((checkpoint, i) => {
-        const input = CHECKPOINT_INPUT[checkpoint.input];
-        return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
-          <li key={i} className="part" data-part={`checkpoint-${i + 1}`}>
-            <p>
-              <Prose text={checkpoint.question} />
-            </p>
-            <TextIn
-              label={`${input.label} ${i + 1}`}
-              value={draft.checkpoints[i] ?? ""}
-              disabled={locked}
-              mono={input.mono}
-              lines={input.lines}
-              placeholder={input.placeholder}
-              onChange={(value) =>
-                set({
-                  ...draft,
-                  checkpoints: draft.checkpoints.map((c, j) => (j === i ? value : c)),
-                })
-              }
-            />
-            <PartMark part={partOf(result, `checkpoint-${i + 1}`)} />
-          </li>
-        );
-      })}
-    </ol>
-  );
+function Trace({ view, draft, set, locked, result, actions }: KindProps<"trace">) {
+  const steps = view.checkpoints.map((checkpoint, i): Step => {
+    const input = CHECKPOINT_INPUT[checkpoint.input];
+    const id = `checkpoint-${i + 1}`;
+    return {
+      id,
+      answered: (draft.checkpoints[i] ?? "").trim() !== "",
+      body: (
+        <li key={id} className={input.short ? "part short" : "part"} data-part={id}>
+          <p>
+            <Prose text={checkpoint.question} />
+          </p>
+          <TextIn
+            label={`${input.label} ${i + 1}`}
+            value={draft.checkpoints[i] ?? ""}
+            disabled={locked}
+            mono={input.mono}
+            multiline={!input.short}
+            placeholder={input.placeholder}
+            onChange={(value) =>
+              set({
+                ...draft,
+                checkpoints: draft.checkpoints.map((c, j) => (j === i ? value : c)),
+              })
+            }
+          />
+          <PartMark part={partOf(result, id)} />
+        </li>
+      ),
+    };
+  });
+  return <Stepper steps={steps} result={result} actions={actions} />;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -384,7 +394,7 @@ function OutcomeIn({
         value={stdout}
         disabled={disabled}
         mono
-        lines={3}
+        multiline
         placeholder="Empty if it prints nothing"
         onChange={(out) => onChange(to(kind ?? "prints", out, exception))}
       />
@@ -522,37 +532,47 @@ function ChangedListing({
 }
 
 function Predict(props: KindProps<"predict">) {
-  const { view, draft, set, locked, result } = props;
+  const { view, draft, set, locked, result, actions } = props;
   const reveal = result?.reveal.kind === "predict" ? result.reveal : null;
-  return (
-    <ol className="parts">
-      <li className="part" data-part="outcome">
-        <p>What happens when it runs?</p>
-        <OutcomeIn
-          name="Outcome"
-          value={draft.outcome}
-          disabled={locked}
-          partial={false}
-          onChange={(outcome) => set({ ...draft, outcome })}
-        />
-        <PartMark part={partOf(result, "outcome")} expected={reveal?.expected} />
-        {reveal && reveal.explanation.length > 0 && (
-          <div className="why">
-            {reveal.explanation.map((p, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
-              <p key={i}>
-                <Prose text={p} />
-              </p>
-            ))}
-          </div>
-        )}
-      </li>
-      {view.followUps.map((followUp, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
-        <FollowUp key={i} {...props} followUp={followUp} index={i} />
-      ))}
-    </ol>
-  );
+  const steps: Step[] = [
+    {
+      id: "outcome",
+      answered: draft.outcome !== null,
+      body: (
+        <li key="outcome" className="part" data-part="outcome">
+          <p>What happens when it runs?</p>
+          <OutcomeIn
+            name="Outcome"
+            value={draft.outcome}
+            disabled={locked}
+            partial={false}
+            onChange={(outcome) => set({ ...draft, outcome })}
+          />
+          <PartMark part={partOf(result, "outcome")} expected={reveal?.expected} />
+          {reveal && reveal.explanation.length > 0 && (
+            <div className="why">
+              {reveal.explanation.map((p, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: fixed content
+                <p key={i}>
+                  <Prose text={p} />
+                </p>
+              ))}
+            </div>
+          )}
+        </li>
+      ),
+    },
+    ...view.followUps.map((followUp, i): Step => {
+      const given = draft.followUps[i] ?? null;
+      const id = `follow-up-${i + 1}`;
+      return {
+        id,
+        answered: given !== null && (given.kind !== "edit" || given.line > 0),
+        body: <FollowUp key={id} {...props} followUp={followUp} index={i} />,
+      };
+    }),
+  ];
+  return <Stepper steps={steps} result={result} actions={actions} />;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1107,8 +1127,9 @@ function Written({ draft, set, locked, result }: KindProps<"written">) {
 
 /**
  * Kinds with a stem (the instruction and its program, table or scenario) shared by several
- * questions. The stem stays in view, capped at about two thirds of the pane, while the questions scroll
- * beneath it. Their container takes the "staged" class (see app.css) and fills its pane.
+ * questions. Their container takes the "staged" class (see app.css) and fills its pane, with the
+ * stem kept in view above the questions. A stepped kind shows its questions one at a time; the
+ * others scroll all of theirs under a stem capped at about two thirds of the pane.
  */
 const STAGED: ReadonlySet<RankedItemView["kind"]> = new Set([
   "trace",
@@ -1118,9 +1139,18 @@ const STAGED: ReadonlySet<RankedItemView["kind"]> = new Set([
   "form",
 ]);
 
-/** True when ItemBody shows the item as a fixed stem over scrolling questions. */
+/** True when ItemBody shows the item as a stem with its questions under it. */
 export function isStaged(view: RankedItemView): boolean {
   return STAGED.has(view.kind);
+}
+
+/**
+ * True for the kinds whose stem is a program: reading it is the work, so it gets the pane and
+ * the questions come one at a time straight under it (Stepper), which also takes the pane's
+ * actions into its row.
+ */
+export function isStepped(view: RankedItemView): boolean {
+  return view.kind === "trace" || view.kind === "predict";
 }
 
 /** An item's prompt paragraphs. Code items show it beside the editor; ItemBody shows the rest. */
@@ -1131,6 +1161,133 @@ export function Prompt({ view }: { view: RankedItemView }) {
       <Prose text={paragraph} />
     </p>
   ));
+}
+
+/** One question of a stepped item. */
+interface Step {
+  /** The part it is marked as, such as "checkpoint-2". */
+  id: string;
+  /** False while its answer is blank. */
+  answered: boolean;
+  /** Its `.part` list item. */
+  body: ReactNode;
+}
+
+/**
+ * A stepped item's questions, one at a time: a row of numbers to move between them, then the
+ * question and its answer. A number shows whether its question is answered and, once there is a
+ * result, its mark. It opens on the first question still blank; a result moves it to the first one
+ * not right, and trying again to the first. Enter in a one-line box (Cmd or Ctrl with Enter in a
+ * larger one) moves to the next question and puts the cursor in its box; it never submits. The
+ * row counts the blank ones, since a locked-in part cannot be reopened, and ends with `actions`.
+ * An item with one question has no numbers to show.
+ */
+function Stepper({
+  steps,
+  result,
+  actions,
+}: {
+  steps: Step[];
+  result: Marks | null;
+  actions: ReactNode;
+}) {
+  const marks = steps.map((step) => partOf(result, step.id)?.mark);
+  const marked = result !== null;
+  const open = marked
+    ? marks.findIndex((mark) => mark !== "right")
+    : steps.findIndex((step) => !step.answered);
+  const start = Math.max(0, open);
+  const [at, setAt] = useState(start);
+  const box = useRef<HTMLDivElement>(null);
+  /** Set by a move the player made, so the new question's box takes the cursor. */
+  const focus = useRef(false);
+  const count = steps.length;
+  const go = (to: number) => {
+    focus.current = true;
+    setAt(Math.min(Math.max(to, 0), count - 1));
+  };
+
+  const wasMarked = useRef(marked);
+  useEffect(() => {
+    if (wasMarked.current === marked) return;
+    wasMarked.current = marked;
+    setAt(marked ? start : 0);
+  }, [marked, start]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the question changes
+  useEffect(() => {
+    if (!focus.current) return;
+    focus.current = false;
+    box.current?.querySelector<HTMLElement>(".part :is(input, textarea, select)")?.focus();
+  }, [at]);
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      const target = event.target;
+      const oneLine = target instanceof HTMLInputElement && target.type === "text";
+      const area = target instanceof HTMLTextAreaElement && (event.metaKey || event.ctrlKey);
+      if (!oneLine && !area) return;
+      event.preventDefault();
+      focus.current = true;
+      setAt((i) => Math.min(i + 1, count - 1));
+    };
+    el.addEventListener("keydown", onKey);
+    return () => el.removeEventListener("keydown", onKey);
+  }, [count]);
+
+  const blank = steps.filter((step) => !step.answered).length;
+  return (
+    <div ref={box} className="qs stepped" data-testid="questions">
+      <div className="qnav" data-testid="question-nav">
+        {count > 1 && (
+          <>
+            <span className="sub">Question</span>
+            {steps.map((step, i) => {
+              const mark = marks[i];
+              const state = mark ? MARK_LABEL[mark] : step.answered ? "answered" : "blank";
+              return (
+                <button
+                  key={step.id}
+                  type="button"
+                  className="qn num"
+                  data-step={step.id}
+                  data-answered={step.answered ? "" : undefined}
+                  data-mark={mark}
+                  aria-current={i === at ? "step" : undefined}
+                  aria-label={`Question ${i + 1}, ${state}`}
+                  onClick={() => go(i)}
+                >
+                  {i + 1}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              className="ibtn sm"
+              aria-label="Next question"
+              title="Next question (Enter)"
+              disabled={at >= count - 1}
+              onClick={() => go(at + 1)}
+            >
+              <Icon name="right" />
+            </button>
+          </>
+        )}
+        {!marked && blank > 0 && (
+          <span className="sub" data-testid="blank-count">
+            {blank} blank
+          </span>
+        )}
+        {actions}
+      </div>
+      <ol className="parts" style={{ counterReset: `part ${at}` }}>
+        {steps[at]?.body}
+      </ol>
+    </div>
+  );
 }
 
 /**
@@ -1179,13 +1336,15 @@ interface ItemBodyProps {
   /** A code item's open file. */
   open: string;
   onOpen: (path: string) => void;
+  /** Shown at the end of a stepped kind's question row (isStepped); other kinds ignore it. */
+  actions?: ReactNode;
 }
 
 /**
  * The item's prompt (not a code item's) and inputs, by kind, with each part's mark once there is
- * a result. A staged kind puts its prompt and program in a stem over its questions. The draft
- * always has the view's kind: both come from one view. Ranked games and due work show their items
- * with it.
+ * a result. A staged kind puts its prompt and program in a stem over its questions: a stepped
+ * kind one question at a time, the others all of them, scrolling. The draft always has the view's
+ * kind: both come from one view. Ranked games and due work show their items with it.
  */
 export function ItemBody(props: ItemBodyProps): ReactNode {
   const { view, result } = props;
@@ -1205,19 +1364,20 @@ export function ItemBody(props: ItemBodyProps): ReactNode {
         <Prompt view={view} />
         {(view.kind === "trace" || view.kind === "predict") && <Listing program={view.program} />}
       </div>
-      <Questions result={result}>{body}</Questions>
+      {isStepped(view) ? body : <Questions result={result}>{body}</Questions>}
     </>
   );
 }
 
 /** The inputs of one kind. */
-function KindBody({ view, draft, set, locked, result, open, onOpen }: ItemBodyProps): ReactNode {
+function KindBody(props: ItemBodyProps): ReactNode {
+  const { view, draft, set, locked, result, open, onOpen, actions } = props;
   const common = { set, locked, result };
   if (view.kind === "trace" && draft.kind === "trace") {
-    return <Trace view={view} draft={draft} {...common} />;
+    return <Trace view={view} draft={draft} {...common} actions={actions} />;
   }
   if (view.kind === "predict" && draft.kind === "predict") {
-    return <Predict view={view} draft={draft} {...common} />;
+    return <Predict view={view} draft={draft} {...common} actions={actions} />;
   }
   if (view.kind === "code" && draft.kind === "code") {
     return <Code view={view} draft={draft} {...common} open={open} onOpen={onOpen} />;
@@ -1259,6 +1419,67 @@ function Play({ subconceptId, view }: { subconceptId: string; view: ItemView }) 
   const multiFile = session.draft.kind === "code" && typeof session.draft.program !== "string";
   // A judged item cannot be marked without Claude Code, and submitting would only reveal it.
   const noJudge = view.judged && claude !== null && claude.state !== "ready";
+  // Submit and the score. A stepped item shows them in its question row; the others below.
+  const foot = (
+    <div className="dfoot" data-testid="drill-foot">
+      {view.kind === "code" &&
+        (running ? (
+          <button type="button" className="btn sm" onClick={stopRun}>
+            Stop
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => void run(key, subconceptId, view)}
+          >
+            {multiFile ? `Run ${file}` : "Run"}
+          </button>
+        ))}
+      {result ? (
+        <>
+          <span className="score" data-testid="drill-score" data-correct={result.correct}>
+            <b className="num">
+              {score(result.score.got)} / {result.score.of}
+            </b>
+            {result.correct ? (
+              <span className="plus">All right</span>
+            ) : !result.complete ? (
+              <span className="warn">Some parts could not be marked</span>
+            ) : null}
+          </span>
+          {!result.logged && (
+            <span className="warn">Not saved yet; it is saved with the next attempt.</span>
+          )}
+          <button type="button" className="btn sm" onClick={() => retry(key)}>
+            Try again
+          </button>
+        </>
+      ) : (
+        <>
+          <button
+            type="button"
+            className="btn primary sm"
+            disabled={marking || noJudge}
+            onClick={() => void submit(key, subconceptId, view)}
+          >
+            Submit
+          </button>
+          {noJudge && !marking && (
+            <span className="warn" data-testid="needs-judge">
+              {claudeStatusText(claude)}. Submit needs it to mark this item.
+            </span>
+          )}
+        </>
+      )}
+      {marking && <span>Marking</span>}
+      {error && (
+        <span className="minus" role="alert">
+          {error}
+        </span>
+      )}
+    </div>
+  );
   return (
     <div
       className={isStaged(view) ? "drill staged" : "drill"}
@@ -1275,65 +1496,9 @@ function Play({ subconceptId, view }: { subconceptId: string; view: ItemView }) 
         result={result}
         open={file}
         onOpen={(path) => setFile(key, path)}
+        actions={foot}
       />
-      <div className="dfoot" data-testid="drill-foot">
-        {view.kind === "code" &&
-          (running ? (
-            <button type="button" className="btn sm" onClick={stopRun}>
-              Stop
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn sm"
-              onClick={() => void run(key, subconceptId, view)}
-            >
-              {multiFile ? `Run ${file}` : "Run"}
-            </button>
-          ))}
-        {result ? (
-          <>
-            <span className="score" data-testid="drill-score" data-correct={result.correct}>
-              <b className="num">
-                {score(result.score.got)} / {result.score.of}
-              </b>
-              {result.correct ? (
-                <span className="plus">All right</span>
-              ) : !result.complete ? (
-                <span className="warn">Some parts could not be marked</span>
-              ) : null}
-            </span>
-            {!result.logged && (
-              <span className="warn">Not saved yet; it is saved with the next attempt.</span>
-            )}
-            <button type="button" className="btn sm" onClick={() => retry(key)}>
-              Try again
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              type="button"
-              className="btn primary sm"
-              disabled={marking || noJudge}
-              onClick={() => void submit(key, subconceptId, view)}
-            >
-              Submit
-            </button>
-            {noJudge && !marking && (
-              <span className="warn" data-testid="needs-judge">
-                {claudeStatusText(claude)}. Submit needs it to mark this item.
-              </span>
-            )}
-          </>
-        )}
-        {marking && <span>Marking</span>}
-        {error && (
-          <span className="minus" role="alert">
-            {error}
-          </span>
-        )}
-      </div>
+      {!isStepped(view) && foot}
       {session.run && <ScratchRun run={session.run} />}
     </div>
   );

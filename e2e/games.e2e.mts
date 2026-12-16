@@ -68,7 +68,11 @@
 //   work: "promotion pass" and "reimplementation and spaced review".
 // - The coding part's Run does nothing: "promotion pass".
 // - A trace or triggers part splits its height evenly between the program and the questions, so
-//   the program is cut short while the questions have room to spare: "promotion pass".
+//   the program is cut short while the questions have room to spare; a trace's question sits low
+//   in the pane instead of straight under its program: "promotion pass".
+// - With no header on the pane, a kind of part is left without its Lock in: every test locks in
+//   each part through the screen (lockInAll). Or a coding part's Lock in is off screen under a
+//   long editor: "promotion pass".
 // - Claude Code not ready when a game needs the judge: the game does not start and the card says
 //   why: "Claude Code not ready".
 // - The offers on Today and the Ladder show the wrong state (available, cooling down with its
@@ -220,9 +224,10 @@ async function lockInAll(
 }
 
 /**
- * The trace or triggers part on screen gives its stem the height it needs before the questions:
- * the stem is cut short only once the questions are down to their minimum share (app.css
- * `.drill.staged`).
+ * The trace or triggers part on screen gives its stem the height it needs before the questions
+ * (app.css `.drill.staged`). Under scrolling questions (triggers) the stem is cut short only once
+ * they are down to their minimum share. Under one question at a time (a trace) the question starts
+ * straight under the program, which is cut short only when the two fill the pane.
  */
 async function stemComesFirst(p: Player): Promise<void> {
   const layout = await pageOf(p).evaluate(() => {
@@ -235,10 +240,21 @@ async function stemComesFirst(p: Player): Promise<void> {
       stemCut: stem.scrollHeight - stem.clientHeight,
       questions: questions.clientHeight,
       least: Math.max(0.34 * drill.clientHeight, 150),
+      stepped: questions.classList.contains("stepped"),
+      gap: questions.getBoundingClientRect().top - stem.getBoundingClientRect().bottom,
+      spare: drill.getBoundingClientRect().bottom - questions.getBoundingClientRect().bottom,
     };
   });
   assert.ok(layout, "a stem over questions");
   assert.equal(layout.display, "flex", "a column, not .ws's grid");
+  if (layout.stepped) {
+    assert.ok(layout.gap <= 16, `the question starts ${layout.gap}px under the program`);
+    assert.ok(
+      layout.stemCut <= 1 || layout.spare <= 2,
+      `the program is cut by ${layout.stemCut}px with ${layout.spare}px to spare under the question`,
+    );
+    return;
+  }
   assert.ok(
     layout.stemCut <= 1 || layout.questions <= layout.least + 1,
     `the stem is cut by ${layout.stemCut}px while the questions have ${layout.questions}px (least ${layout.least}px)`,
@@ -783,6 +799,22 @@ test("promotion pass", async () => {
   const named: Record<number, string> = { 0: "game-trace", 3: "game-trigger", 6: "game-defence" };
   await lockInAll(p, parts.length, 0, async (part) => {
     if (part === 5) {
+      // Lock in stays on screen over an editor taller than the pane (made so here, whatever the
+      // item's starter), with the pane at its top.
+      const editor = page.locator(".gb-split .editor");
+      await editor.evaluate((el: HTMLElement) => {
+        el.style.minHeight = "2000px";
+      });
+      const pane = page.locator(".gb-wb");
+      await pane.evaluate((el) => el.scrollTo({ top: 0 }));
+      assert.ok(await pane.evaluate((el) => el.scrollHeight > el.clientHeight + 1000));
+      const lock = await page.getByRole("button", { name: "Lock in, next" }).boundingBox();
+      const height = await page.evaluate(() => window.innerHeight);
+      assert.ok(lock && lock.y >= 0 && lock.y + lock.height <= height, JSON.stringify(lock));
+      await shot(p, "game-coding-long");
+      await editor.evaluate((el: HTMLElement) => {
+        el.style.minHeight = "";
+      });
       await page.getByRole("button", { name: "Run", exact: true }).click();
       await page
         .getByTestId("run-output")

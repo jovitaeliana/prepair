@@ -1,9 +1,10 @@
 // A ranked game (placement probe, promotion game or rank defence) and its result. The game covers
 // the pane with its own rail: the clock counting down from main's time left, every part in
 // order, and the stakes. Parts are answered in order and each is locked in before the next. The
+// rail names the part, so the pane has no header: lock-in sits with the part (PartBody). The
 // result takes the whole window until the player has seen it (src/main/games.ts keeps it until
 // then, across restarts).
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { GamePartCategory, GameResult, GameView } from "../../../shared/ipc";
 import {
   DEMOTE_BELOW_PERCENT,
@@ -16,7 +17,7 @@ import {
 import type { Track, TrackRank } from "../../../shared/view-models";
 import { useClaudeStatus } from "../claude";
 import { claudeStatusText } from "../components/Claude";
-import { ItemBody, isStaged, Prompt, ScratchRun } from "../components/Drill";
+import { ItemBody, isStaged, isStepped, Prompt, ScratchRun } from "../components/Drill";
 import { Icon } from "../components/Icon";
 import { Emblem } from "../components/Rank";
 import { type RailItem, RankedRail } from "../components/RankedRail";
@@ -216,29 +217,6 @@ export function GameScreen({ view }: { view: GameView }) {
       </RankedRail>
 
       <div className="gb-work">
-        <header className="gb-wh">
-          <b>{part?.title}</b>
-          <span className="sub">
-            {over
-              ? "Time is up."
-              : `${part ? CATEGORY_LABEL[part.category] : ""}. Locked in answers cannot be reopened.`}
-          </span>
-          <div className="end">
-            {session.error && (
-              <span className="minus" role="alert">
-                {session.error}
-              </span>
-            )}
-            <button
-              type="button"
-              className="btn primary"
-              disabled={locked}
-              onClick={() => void lockIn(view)}
-            >
-              {session.busy && last ? "Marking" : last ? "Finish game" : "Lock in, next"}
-            </button>
-          </div>
-        </header>
         <div className="gb-wb">
           {judgeMissing && (
             <p className="warn" data-testid="game-needs-judge">
@@ -246,7 +224,32 @@ export function GameScreen({ view }: { view: GameView }) {
             </p>
           )}
           {part && draft && (
-            <PartBody key={part.index} view={view} index={part.index} locked={locked} />
+            <PartBody
+              key={part.index}
+              view={view}
+              index={part.index}
+              locked={locked}
+              actions={
+                <div className="gb-act" data-testid="game-actions">
+                  {session.error && (
+                    <span className="minus" role="alert">
+                      {session.error}
+                    </span>
+                  )}
+                  <span className="sub">
+                    {over ? "Time is up." : "Locked in answers cannot be reopened."}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    disabled={locked}
+                    onClick={() => void lockIn(view)}
+                  >
+                    {session.busy && last ? "Marking" : last ? "Finish game" : "Lock in, next"}
+                  </button>
+                </div>
+              }
+            />
           )}
         </div>
       </div>
@@ -254,8 +257,22 @@ export function GameScreen({ view }: { view: GameView }) {
   );
 }
 
-/** One part: its prompt and inputs; a coding part splits the statement from the editor. */
-function PartBody({ view, index, locked }: { view: GameView; index: number; locked: boolean }) {
+/**
+ * One part: its prompt and inputs; a coding part splits the statement from the editor. `actions`
+ * (lock-in) go where the part ends: in a stepped part's question row, beside a coding part's Run,
+ * and under the others.
+ */
+function PartBody({
+  view,
+  index,
+  locked,
+  actions,
+}: {
+  view: GameView;
+  index: number;
+  locked: boolean;
+  actions: ReactNode;
+}) {
   const session = useGameSession(view);
   const part = view.parts[index];
   const draft = draftOf(session, view, index);
@@ -270,6 +287,7 @@ function PartBody({ view, index, locked }: { view: GameView; index: number; lock
       result={null}
       open={openFile(session, draft, index)}
       onOpen={(path) => setFile(view.id, index, path)}
+      actions={actions}
     />
   );
   if (item.kind !== "code") {
@@ -280,6 +298,7 @@ function PartBody({ view, index, locked }: { view: GameView; index: number; lock
         data-testid="game-part"
       >
         {body}
+        {!isStepped(item) && actions}
       </div>
     );
   }
@@ -304,7 +323,8 @@ function PartBody({ view, index, locked }: { view: GameView; index: number; lock
           >
             Run
           </button>
-          <span className="sub">Ungraded. Run as often as you like.</span>
+          <span className="sub">Ungraded.</span>
+          {actions}
         </div>
         {state && <ScratchRun run={state} />}
       </div>

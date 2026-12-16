@@ -44,12 +44,18 @@
 // - Use default does not go back to the signed-in default.
 // - Settings opens during a recall match: the match test.
 //
-// Ways the drill layout can fail, and the test that covers each ("the stem stays in view ..."):
-// - The stem (the instruction and its program, table or scenario) scrolls away with the
-//   questions, in a normal or a short window; a stem taller than its share of the pane pushes the
-//   questions off screen; a short window leaves no room to answer.
-// - Keyboard focus moving to a question, or the jump to the first part not right after submit,
-//   scrolls the page instead of the questions area.
+// Ways the drill layout can fail, and the test that covers each ("one question at a time ..."):
+// - An item with a program shows all its questions, or none; the question sits low in the pane
+//   with a gap under the program instead of straight under it.
+// - A program longer than the pane pushes the question or Submit off screen, in a normal or a
+//   short window, or scrolls the page instead of itself.
+// - Enter in a one-line box does not move to the next question or leaves the cursor behind; Enter
+//   on the last question submits; a number does not open its question.
+// - A number does not show its question answered, or its mark once there is a result; the count
+//   of blank questions is wrong or stays after a result.
+// - A result does not open the first question not right, or trying again does not go back to the
+//   first.
+// - A one-line answer is not on its question's row, or an output box starts taller than a row.
 // - Read first does not collapse, starts open once everything in it is read (or collapsed before),
 //   or forgets the player's toggle.
 // - The game and due screens, which show items the same way, lose their layout: e2e/games.e2e.mts
@@ -746,9 +752,14 @@ async function drillPagesKeepSecrets(file: string): Promise<number> {
   let pages = 0;
   for (;;) {
     const meta = (await page.locator(".imeta").textContent()) ?? "";
-    if (!meta.startsWith("Drills,")) break;
+    if (!((await page.locator(".imeta .where").textContent()) ?? "").startsWith("Drills,")) break;
     pages += 1;
-    const text = await page.locator(".ipane").innerText();
+    // Every question of a stepped drill, one after another.
+    let text = await page.locator(".ipane").innerText();
+    for (const number of await page.locator(".ipane [data-step]").all()) {
+      await number.click();
+      text += await page.locator(".ipane").innerText();
+    }
     // A trigger drill offers every answer it uses as an option to pick: those are public.
     const offered = new Set(
       (await page.locator(".ipane select option").allTextContents()).map((o) =>
@@ -767,7 +778,7 @@ async function drillPagesKeepSecrets(file: string): Promise<number> {
   return pages;
 }
 
-/** Where the stem, the questions and their last box are, and how far each pane is scrolled. */
+/** Where the stem, the question under it and Submit are, and how far the page is scrolled. */
 async function stemLayout() {
   return page.evaluate(() => {
     const rect = (el: Element | null | undefined) => {
@@ -775,22 +786,35 @@ async function stemLayout() {
       return r ? { top: r.top, bottom: r.bottom, height: r.height } : null;
     };
     const drill = document.querySelector('[data-testid="drill"]');
-    const qs = drill?.querySelector('[data-testid="questions"]');
-    const boxes = qs?.querySelectorAll("input, textarea") ?? [];
+    const stem = drill?.querySelector('[data-testid="stem"]');
     return {
       window: window.innerHeight,
-      drill: rect(drill),
-      stem: rect(drill?.querySelector('[data-testid="stem"]')),
-      qs: rect(qs),
-      last: rect(boxes[boxes.length - 1]),
-      qsScroll: qs?.scrollTop ?? -1,
+      stem: rect(stem),
+      stemCut: stem ? stem.scrollHeight - stem.clientHeight : -1,
+      qs: rect(drill?.querySelector('[data-testid="questions"]')),
+      box: rect(drill?.querySelector(".part .tin")),
+      foot: rect(drill?.querySelector('[data-testid="drill-foot"]')),
       mainScroll: document.querySelector("main")?.scrollTop ?? -1,
-      focusedInQs: qs?.contains(document.activeElement) ?? false,
     };
   });
 }
 
-test("the stem stays in view while the questions scroll, and Read first folds", async () => {
+/** Opens a question of a stepped item (a trace or predict) by its number; other items have none. */
+async function showStep(id: string): Promise<void> {
+  const number = drill().locator(`[data-step="${id}"]`);
+  if (await number.count()) await number.click();
+}
+
+/** Opens the first question among `numbers` whose page shows `wanted`. */
+async function showStepWith(numbers: string, wanted: ReturnType<Page["locator"]>): Promise<void> {
+  for (const number of await drill().locator(numbers).all()) {
+    await number.click();
+    if (await wanted.count()) return;
+  }
+  assert.fail(`no question among ${numbers} shows it`);
+}
+
+test("one question at a time under the program, and Read first folds", async () => {
   await openSubconcept("Values, Operators and Conditionals");
   await openRef("drills/assign-and-branch");
   const readFirst = page.getByTestId("read-first");
@@ -807,66 +831,78 @@ test("the stem stays in view while the questions scroll, and Read first folds", 
   await drill().getByTestId("stem").waitFor();
   assert.equal(await readFirst.getAttribute("data-open"), "false");
 
-  // Tabbing down the checkpoints scrolls the questions, never the page: the stem stays put.
+  // One question shows, the first, straight under the program; each of the six has a number.
+  await drill().getByTestId("stem").waitFor();
+  const nav = drill().getByTestId("question-nav");
+  const numbers = nav.locator("[data-step]");
+  const current = () => nav.locator('[aria-current="step"]').getAttribute("data-step");
+  const blank = () => nav.getByTestId("blank-count").textContent();
+  assert.equal(await numbers.count(), 6);
+  assert.equal(await drill().locator('[data-part^="checkpoint-"]').count(), 1);
+  assert.equal(await current(), "checkpoint-1");
+  assert.equal(await blank(), "6 blank");
   const before = await stemLayout();
-  assert.ok(before.stem && before.qs && before.drill && before.last);
-  assert.ok(before.last.bottom > before.qs.bottom, "the questions overflow their box");
-  const lastBox = drill().getByTestId("questions").locator("input, textarea").last();
-  await drill().getByLabel("Value 1").focus();
-  for (let i = 0; i < 20 && !(await lastBox.evaluate((el) => el === document.activeElement)); i++) {
-    await page.keyboard.press("Tab");
-  }
+  assert.ok(before.stem && before.qs && before.box && before.foot);
+  assert.ok(before.qs.top - before.stem.bottom <= 16, JSON.stringify(before));
+  // A one-line answer is on its question's row, one row high.
+  const question = await drill().locator(".part > p").boundingBox();
   assert.ok(
-    await lastBox.evaluate((el) => el === document.activeElement),
-    "Tab reached the last box",
+    question &&
+      Math.abs(question.y + question.height / 2 - (before.box.top + before.box.height / 2)) < 12,
   );
-  // The whole focused box comes into view (on its own the browser shows only a text area's
-  // first line), a frame after the key press.
-  await until("the last box to scroll into view", async () => {
-    const { last, qs } = await stemLayout();
-    return last !== null && qs !== null && last.bottom <= qs.bottom + 1;
-  });
-  const scrolled = await stemLayout();
-  assert.ok(scrolled.stem);
-  assert.equal(scrolled.mainScroll, 0);
-  assert.ok(scrolled.qsScroll > 0, "the questions scrolled");
-  assert.equal(scrolled.stem.top, before.stem.top, "the stem did not move");
-  await capture("drill-stem-questions-scrolled");
+  assert.ok(before.box.height <= 34);
+  await capture("drill-one-question");
 
-  // After submit the questions jump to the first part not right (the third), and only they move.
+  // Enter in a one-line box opens the next question with the cursor in its box.
   await drill().getByLabel("Value 1").fill("3");
+  await page.keyboard.press("Enter");
+  await until("the cursor in the second box", () =>
+    page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Value 2"),
+  );
+  assert.equal(await current(), "checkpoint-2");
+  assert.equal(await numbers.nth(0).getAttribute("data-answered"), "");
+  assert.equal(await numbers.nth(1).getAttribute("data-answered"), null);
+  assert.equal(await blank(), "5 blank");
   await drill().getByLabel("Value 2").fill("10");
+
+  // A number opens its question. Enter on the last one goes nowhere and submits nothing.
+  await numbers.last().click();
+  assert.equal(await current(), "checkpoint-6");
+  await drill().locator(".part .tin").press("Control+Enter");
+  assert.equal(await current(), "checkpoint-6");
+  assert.equal(await page.getByTestId("drill-score").count(), 0);
+
+  // A result opens the first question not right (the third); the numbers carry the marks, and
+  // nothing moved the page or the program.
   await page.getByTestId("drill-foot").getByRole("button", { name: "Submit" }).click();
   await page.getByTestId("drill-score").waitFor();
-  const third = drill().locator('[data-part="checkpoint-3"]');
-  await until("the jump to the third checkpoint", async () => {
-    const [box, part] = await Promise.all([
-      drill().getByTestId("questions").boundingBox(),
-      third.boundingBox(),
-    ]);
-    return box !== null && part !== null && Math.abs(part.y - box.y) < 16;
-  });
+  await until("the third question to open", async () => (await current()) === "checkpoint-3");
+  assert.equal(await numbers.nth(0).getAttribute("data-mark"), "right");
+  assert.notEqual(await numbers.nth(2).getAttribute("data-mark"), "right");
+  assert.equal(await nav.getByTestId("blank-count").count(), 0);
+  await drill().locator('[data-part="checkpoint-3"] .pmark').waitFor();
   const marked = await stemLayout();
   assert.equal(marked.mainScroll, 0);
-  assert.equal(marked.stem?.top, before.stem.top);
-  await capture("drill-stem-after-submit");
+  assert.equal(marked.stem?.top, before.stem.top, "the program did not move");
+  await capture("drill-one-question-marked");
 
-  // The shortest window (the minimum height): the stem leaves the questions their share (a third
-  // of the drill, at least 150 px) and stays on screen, and the last box can still be reached and seen.
+  // Trying again goes back to the first question.
+  await page.getByTestId("drill-foot").getByRole("button", { name: "Try again" }).click();
+  await until("the first question to open", async () => (await current()) === "checkpoint-1");
+
+  // The shortest window (the minimum height): the program scrolls inside itself if it must, and
+  // the question, its box and Submit stay on screen without the page scrolling.
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 680),
   );
   await until("the window to shrink", async () => (await stemLayout()).window === 680);
-  await page.getByTestId("drill-foot").getByRole("button", { name: "Try again" }).click();
-  await lastBox.focus();
   const short = await stemLayout();
-  assert.ok(short.stem && short.drill && short.last && short.qs);
-  assert.ok(short.qs.height >= Math.max(short.drill.height * 0.34, 150) - 1, JSON.stringify(short));
-  assert.ok(short.stem.top >= 0 && short.stem.bottom <= short.window, "the stem is on screen");
-  assert.ok(short.last.top >= 0 && short.last.bottom <= short.window, "the last box is on screen");
-  assert.ok(short.focusedInQs);
+  assert.ok(short.stem && short.qs && short.box && short.foot);
+  assert.ok(short.stem.top >= 0 && short.stem.height >= 80, JSON.stringify(short));
+  assert.ok(short.box.bottom <= short.window, "the box is on screen");
+  assert.ok(short.foot.bottom <= short.window, "Submit is on screen");
   assert.equal(short.mainScroll, 0);
-  await capture("drill-stem-short-window");
+  await capture("drill-one-question-short-window");
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 800),
   );
@@ -998,7 +1034,7 @@ test("subconcept rows open in a split view: lesson, step-through, drill, problem
   assert.equal(await splitOutline().count(), 0);
 
   // A drill opens on what to read first, folded since every lesson in it is read, then its
-  // prompt, numbered code and one input per question, empty.
+  // prompt, numbered code and its questions one at a time, each with an empty input.
   await expand("Drills");
   await overviewRow("first_repeat on").click();
   const readFirst = page.getByTestId("read-first");
@@ -1009,9 +1045,13 @@ test("subconcept rows open in a split view: lesson, step-through, drill, problem
   await readFirst.getByRole("link", { name: "Python tutorial: Data Structures" }).waitFor();
   assert.ok((await readFirst.getByRole("button").count()) >= 2, "the drill links a lesson");
   await drill().locator(".listing", { hasText: "def first_repeat(nums):" }).waitFor();
-  assert.equal(await drill().locator('[data-part^="checkpoint-"]').count(), 4);
-  assert.equal(await drill().locator(".tin").count(), 4);
-  for (const box of await drill().locator(".tin").all()) assert.equal(await box.inputValue(), "");
+  const numbers = drill().locator("[data-step]");
+  assert.equal(await numbers.count(), 4);
+  for (const number of await numbers.all()) {
+    await number.click();
+    assert.equal(await drill().locator(".tin").count(), 1);
+    assert.equal(await drill().locator(".tin").inputValue(), "");
+  }
   await drill().getByRole("button", { name: "Submit" }).waitFor();
   await capture("subconcept-drill");
   // A lesson link in the strip opens the lesson.
@@ -1143,16 +1183,21 @@ async function fillAnswer(answer: Answer): Promise<void> {
   switch (answer.kind) {
     case "trace":
       for (const [i, text] of answer.checkpoints.entries()) {
+        await showStep(`checkpoint-${i + 1}`);
         await part(`checkpoint-${i + 1}`)
           .locator(".tin")
           .fill(text);
       }
       return;
     case "predict":
-      if (answer.outcome) await fillOutcome(part("outcome"), answer.outcome);
+      if (answer.outcome) {
+        await showStep("outcome");
+        await fillOutcome(part("outcome"), answer.outcome);
+      }
       for (const [i, followUp] of answer.followUps.entries()) {
         const p = part(`follow-up-${i + 1}`);
         if (!followUp) continue;
+        await showStep(`follow-up-${i + 1}`);
         if (followUp.kind !== "edit") {
           await fillOutcome(p, followUp);
           continue;
@@ -1274,7 +1319,7 @@ test("every Hash Tracking drill plays, wrong then right, and finishing them open
   const wrongDone = new Set<string>();
   for (;;) {
     const meta = (await page.locator(".imeta").textContent()) ?? "";
-    if (!meta.startsWith("Drills,")) break;
+    if (!((await page.locator(".imeta .where").textContent()) ?? "").startsWith("Drills,")) break;
     const kind = (await drill().getAttribute("data-kind")) ?? "";
     const ref = (await drill().getAttribute("data-ref")) ?? "";
     if (kind === "code") {
@@ -1366,7 +1411,8 @@ test("predict follow-ups: a changed program to predict, and a partial question a
   await openSubconcept("Binary Search Basics");
   await openRef("drills/stuck-loop");
   const followUps = drill().locator('[data-part^="follow-up-"]');
-  await followUps.locator("details.changed summary").first().click();
+  await showStepWith('[data-step^="follow-up-"]', followUps.locator("details.changed"));
+  await followUps.locator("details.changed summary").click();
   await followUps.locator(".listing .hl").first().waitFor();
   await playOpen(BINARY_SEARCH, false, "drill-predict-follow-ups");
 
@@ -1376,6 +1422,7 @@ test("predict follow-ups: a changed program to predict, and a partial question a
   const partial = drill()
     .locator('[data-part^="follow-up-"]')
     .filter({ hasText: "last line printed" });
+  await showStepWith('[data-step^="follow-up-"]', partial);
   await partial.getByText("Whole output, every line, not only the one asked about").waitFor();
   await partial.scrollIntoViewIfNeeded();
   await capture("drill-predict-whole-output");
@@ -1480,6 +1527,7 @@ test("answers typed as players type them are marked right, and results say why",
   await openSubconcept("Values, Operators and Conditionals");
   await openRef("drills/assign-and-branch");
   const trace = rightOf(VALUES, "drills/assign-and-branch", "trace");
+  await showStep("checkpoint-1");
   const valueBox = drill().locator('[data-part="checkpoint-1"] .tin');
   assert.equal(await valueBox.getAttribute("placeholder"), "As Python prints it");
   const typed = (third: string) =>
@@ -1489,14 +1537,10 @@ test("answers typed as players type them are marked right, and results say why",
   const third = drill().locator('[data-part="checkpoint-3"] .pmark');
   await third.getByText("a list and a tuple").waitFor();
   assert.equal(await third.locator("code", { hasText: "(1, 10)" }).count(), 1);
-  assert.equal(
-    await drill().locator('[data-part="checkpoint-1"] .pmark').getAttribute("data-mark"),
-    "right",
-  );
-  assert.equal(
-    await drill().locator('[data-part="checkpoint-4"] .pmark').getAttribute("data-mark"),
-    "right",
-  );
+  // The result opened the third question; the others' marks are on their numbers.
+  for (const id of ["checkpoint-1", "checkpoint-4"]) {
+    assert.equal(await drill().locator(`[data-step="${id}"]`).getAttribute("data-mark"), "right");
+  }
   await capture("drill-trace-value-reason");
   await drill().getByRole("button", { name: "Try again" }).click();
   await fillAnswer({ kind: "trace", checkpoints: typed("1 and 10") });
@@ -1536,6 +1580,7 @@ test("an edit follow-up starts from the line it changes, typed as the listing sh
   await openRef("drills/stay-after-unlink");
   const predict = rightOf(TRAVERSAL, "drills/stay-after-unlink", "predict");
   const followUp = drill().locator('[data-part="follow-up-1"]');
+  await showStep("follow-up-1");
   await followUp.getByLabel(/: line$/).fill("9");
   const box = followUp.getByLabel(/: new line$/);
   const line9 =
@@ -1549,9 +1594,12 @@ test("an edit follow-up starts from the line it changes, typed as the listing sh
   assert.match(await box.inputValue(), /^ {8}\S/);
   // The recorded change, typed with the listing's indentation: two lines.
   await box.fill("        else:\n            node = node.next");
-  if (predict.outcome) await fillOutcome(drill().locator('[data-part="outcome"]'), predict.outcome);
+  if (predict.outcome) {
+    await showStep("outcome");
+    await fillOutcome(drill().locator('[data-part="outcome"]'), predict.outcome);
+  }
   assert.equal((await submitAttempt()).correct, true);
-  await followUp.scrollIntoViewIfNeeded();
+  await showStep("follow-up-1");
   await capture("drill-edit-indented");
 });
 

@@ -61,7 +61,7 @@ export const WHATS_NEW: readonly ReleaseNotes[] = [
       },
       {
         title: "The program stays in view",
-        body: "In a drill with several questions, the instruction and its program stay in place while the questions scroll beneath them. Read first folds to one line once you have read everything in it.",
+        body: "In a drill with a program, the program stays in place and its questions come one at a time under it. Read first folds to one line once you have read everything in it.",
       },
       {
         title: "What's new",

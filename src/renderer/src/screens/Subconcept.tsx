@@ -472,7 +472,10 @@ function ItemBody({ view, item }: { view: SubconceptView; item: SubconceptItem }
   }
 }
 
-/** An open row: where it sits, previous and next, its title and body. */
+/**
+ * An open row: where it sits, previous and next, its title and body. A drill or exercise keeps
+ * its title on the row of where it sits, leaving the height to the item.
+ */
 function ItemPane({
   view,
   section,
@@ -492,10 +495,17 @@ function ItemPane({
     row && go({ screen: "subconcept", id: view.id, item: row.key });
   // A question's title is its prompt, so the body does not repeat it.
   const shownTitle = item.kind === "question" ? "" : item.title;
+  const title = shownTitle && (
+    <h2 className="ititle">
+      <Prose text={shownTitle} />
+    </h2>
+  );
+  const played = item.kind === "drill" || item.kind === "exercise";
   return (
     <div className="ipane">
-      <div className="imeta">
-        <span className="muted">
+      <div className={played ? "imeta titled" : "imeta"}>
+        {played && title}
+        <span className="muted where">
           {section.title}, {section.items.indexOf(item) + 1} of {section.items.length}
         </span>
         <span className="num muted">{item.label}</span>
@@ -510,11 +520,7 @@ function ItemPane({
           </button>
         </span>
       </div>
-      {shownTitle && (
-        <h2 className="ititle">
-          <Prose text={shownTitle} />
-        </h2>
-      )}
+      {!played && title}
       {section.locked ? (
         <p className="muted">This section {section.locked}.</p>
       ) : (
