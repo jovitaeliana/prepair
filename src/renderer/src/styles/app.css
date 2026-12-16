@@ -141,9 +141,11 @@ nav.side {
   justify-items: center;
   width: 100%;
 }
+/* In the rail a player, the add-partner plus and Settings are each a row the size of a nav
+   item, holding a mark the size of a nav icon. */
 .side.rail .standings .av {
-  width: 34px;
-  height: 34px;
+  width: 18px;
+  height: 18px;
 }
 .nav-item {
   display: flex;
@@ -1334,17 +1336,29 @@ button.cl {
 .drill .tin:disabled,
 .drill select:disabled {
   color: var(--ink);
-  background: var(--panel-2);
+  background-color: var(--panel-2);
 }
+/* The arrow is drawn here, not by the system, so it can sit in from the edge: two diagonal
+   strokes side by side. Gradients, because the page's policy allows no data: image. */
 .drill select {
+  appearance: none;
   height: var(--h-btn-xs);
   max-width: 100%;
   border: 1px solid var(--line-2);
   border-radius: var(--r8);
-  padding: 0 var(--s8);
-  background: var(--panel);
+  padding: 0 calc(var(--s10) + 12px + var(--s8)) 0 var(--s10);
+  background-color: var(--panel);
+  background-image:
+    linear-gradient(45deg, transparent 40%, var(--muted) 40% 60%, transparent 60%),
+    linear-gradient(135deg, transparent 40%, var(--muted) 40% 60%, transparent 60%);
+  background-position:
+    right calc(var(--s10) + 6px) center,
+    right var(--s10) center;
+  background-size: 6px 6px;
+  background-repeat: no-repeat;
   font: inherit;
   color: inherit;
+  text-overflow: ellipsis;
 }
 .drill .pmark {
   display: flex;
@@ -3027,9 +3041,12 @@ button.pr:disabled {
   cursor: default;
 }
 .rail-pr {
-  display: block;
-  width: auto;
-  padding: var(--s4);
+  display: grid;
+  place-items: center;
+  grid-template-columns: none;
+  width: 44px;
+  height: 40px;
+  padding: 0;
 }
 .pr .line {
   display: block;
@@ -3070,12 +3087,15 @@ button.pr:disabled {
   place-items: center;
 }
 .side.rail .addp {
-  width: auto;
-  padding: var(--s4);
+  justify-content: center;
+  width: 44px;
+  height: 40px;
+  padding: 0;
 }
 .side.rail .addp .plus {
-  width: 34px;
-  height: 34px;
+  width: 18px;
+  height: 18px;
+  border: 0;
 }
 
 .sheetbg {
@@ -3879,6 +3899,11 @@ p.err {
 }
 .side.rail .side-foot .settings-entry {
   flex: none;
+  height: 40px;
+}
+.side.rail .side-foot .settings-entry .ic {
+  width: 18px;
+  height: 18px;
 }
 /* A waiting update is filled, so it reads as the one thing in the row asking for a click. */
 .side-foot .update-entry {
