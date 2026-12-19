@@ -652,9 +652,13 @@ def word_value(text, expected):
 
 def mark_strict(text, expected):
     """`text` read as one Python value (or a bare word for a string): {ok, valid, message?}."""
-    # A bare word where the value is that word as a string: `float` for 'float', `<module>`.
-    if isinstance(expected, str) and text == expected and is_word(text):
-        return OK
+    # A bare word where the value is a string: `float` is right for 'float', and `int` is a
+    # wrong answer there, not a slip in how a value is written.
+    if isinstance(expected, str) and is_word(text):
+        if text == expected:
+            return OK
+        if text.isidentifier():
+            return {"ok": False, "valid": True}
     try:
         typed = parse_value(text)
     except ValueError:
@@ -788,14 +792,29 @@ def mark_value(typed_text, expected):
     return first or mark_form(text, expected)
 
 
+def mark_accepted(typed_text, value):
+    """mark_value against one of a check's `accept` entries. A word there is the answer in the
+    question's own terms, not a value the program holds, so its case does not count: `Elif`."""
+    mark = mark_value(typed_text, value)
+    if not mark["ok"] and isinstance(value, str) and tidy(typed_text).lower() == value.lower():
+        return OK
+    return mark
+
+
 def values_job(job):
-    """Each typed answer against its expected value and the other values its check accepts."""
+    """Each typed answer against its expected value and the other values its check accepts. A
+    wrong answer gets the mark of the first form it is a valid answer in, so a wrong word for a
+    question that takes a word is wrong, not "not a Python value"."""
     out = []
     scope = {"__builtins__": PRISTINE, "math": math}
     for item in job["items"]:
-        accepted = [eval(e, scope) for e in [item["expected"], *item.get("accept", [])]]
-        marks = [mark_value(item["typed"], e) for e in accepted]
-        out.append(next((m for m in marks if m["ok"]), marks[0]))
+        expected, *accept = [eval(e, scope) for e in [item["expected"], *item.get("accept", [])]]
+        marks = [mark_value(item["typed"], expected)]
+        marks += [mark_accepted(item["typed"], a) for a in accept]
+        out.append(
+            next((m for m in marks if m["ok"]), None)
+            or next((m for m in marks if m["valid"]), marks[0])
+        )
     return {"results": out}
 
 

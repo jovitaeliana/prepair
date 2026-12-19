@@ -1730,10 +1730,18 @@ describe("failure modes from the review", () => {
       await traceMarks(VALUES, "drills/assign-and-branch", 4, [
         "elif",
         "The `elif`.",
+        "Elif",
         "else",
         "if",
       ]),
-      "right right wrong wrong",
+      "right right right wrong wrong",
+    );
+    // A wrong word there is wrong, with no note about how to write a Python value.
+    const otherBranch = await trace(VALUES, "drills/assign-and-branch", 4, "else");
+    check(
+      "29. another branch typed as a word",
+      `${otherBranch.part?.mark} ${otherBranch.part?.feedback ?? "no note"}`,
+      "wrong no note",
     );
     const commas = await trace(VALUES, "drills/assign-and-branch", 5, "1, 10, 2.5, second");
     check(
