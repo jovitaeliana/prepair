@@ -151,6 +151,7 @@ export default {
             kind: "value",
             expr: "(temps[i + 1], temps[i])",
             expected: "(5, 3)",
+            accept: ["(3, 5)"],
             at: { line: 4, hit: 1 },
           },
         },

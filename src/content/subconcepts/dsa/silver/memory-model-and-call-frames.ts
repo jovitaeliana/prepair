@@ -330,6 +330,7 @@ export default {
             kind: "value",
             expr: "tags",
             expected: "['ox', 'ox', 'elk']",
+            accept: ["(['ox', 'ox', 'elk'], 'audit')"],
             at: { line: 11 },
           },
         },
@@ -375,12 +376,24 @@ export default {
           question: "After line 3, which object does `y` refer to?",
           answer:
             "The int 300. Line 3 made a new int, 301, and rebound only `x`; an int cannot be changed in place.",
-          check: { kind: "value", expr: "(x, y)", expected: "(301, 300)", at: { line: 4 } },
+          check: {
+            kind: "value",
+            expr: "(x, y)",
+            expected: "(301, 300)",
+            accept: ["300"],
+            at: { line: 4 },
+          },
         },
         {
           question: "After line 5, how many list objects exist, and which names refer to them?",
           answer: "One list. `row` and `same` both refer to it.",
-          check: { kind: "value", expr: "same is row", expected: "True", at: { line: 6 } },
+          check: {
+            kind: "value",
+            expr: "same is row",
+            expected: "True",
+            accept: ["(1, 'row', 'same')", "(1, 'same', 'row')"],
+            at: { line: 6 },
+          },
         },
         {
           question:
@@ -519,6 +532,7 @@ export default {
             kind: "value",
             expr: "pages",
             expected: "['help']",
+            accept: ["False"],
             at: { line: 4, hit: 4 },
           },
         },
@@ -1765,6 +1779,7 @@ export default {
             kind: "value",
             expr: "values is out is prices",
             expected: "True",
+            accept: ["('values', 'out')", "('out', 'values')"],
             at: { line: 5 },
           },
         },
@@ -1775,8 +1790,9 @@ export default {
         },
         {
           question:
-            "`report`'s frame has no `doubled` yet at line 5. Once `scale` returns, which object is `doubled` bound to?",
-          answer: "The caller's list again, the one `prices` refers to: `scale` returned `out`.",
+            "`report`'s frame has no `doubled` yet at line 5. Once `scale` returns, is `doubled` the same list as `prices`?",
+          answer:
+            "Yes: it is the caller's list again, the one `prices` refers to, because `scale` returned `out`.",
           check: {
             kind: "value",
             expr: "doubled is prices",

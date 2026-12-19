@@ -417,7 +417,7 @@ export default {
         },
         {
           question:
-            "Index 5 is where `rom` appears for the last time. Why is there no cut after it?",
+            "Index 5 is where `rom` appears for the last time, yet no cut is made after it. What is `end` when `i` is 5?",
           answer:
             "`lis` came in at index 4 and appears again at index 7, so `end` is already 7. A cut at 5 would split the `lis` parcels.",
           check: { kind: "value", expr: "end", expected: "7", at: { line: 9, when: "i == 5" } },

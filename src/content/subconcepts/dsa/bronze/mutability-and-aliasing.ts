@@ -231,6 +231,7 @@ export default {
             kind: "value",
             expr: "squad is team",
             expected: "False",
+            accept: ["(True, False)"],
             at: { line: 8 },
           },
         },
@@ -396,6 +397,7 @@ export default {
             kind: "value",
             expr: "(marks is scores, marks)",
             expected: "(False, [50, 60, 5, 0])",
+            accept: ["False"],
             at: { line: 4 },
           },
         },
@@ -525,7 +527,7 @@ export default {
           },
         },
         {
-          question: "What are `log` and `view` just after line 6 runs?",
+          question: "What are `log` and `view` just after line 6 runs, and are they the same list?",
           answer: "Both are `[0, 10]`, but they are now two separate lists.",
           check: {
             kind: "value",

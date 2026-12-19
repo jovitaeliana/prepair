@@ -404,6 +404,7 @@ export default {
             kind: "value",
             expr: "(old, counts[old])",
             expected: '("bo", 0)',
+            accept: ["('bo', False)"],
             at: { line: 9, when: "i == 4" },
           },
         },

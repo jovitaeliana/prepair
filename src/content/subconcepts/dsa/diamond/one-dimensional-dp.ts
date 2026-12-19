@@ -167,7 +167,7 @@ export default {
           },
         },
         {
-          question: "Which two cells does `ways[8]` read, and what is it?",
+          question: "`ways[8]` adds up two earlier cells. What is `ways[8]`?",
           answer: "`ways[7]` and `ways[4]`: 5 + 2, which is 7.",
           check: { kind: "value", expr: "ways[8]", expected: "7", at: { line: 8 } },
         },
@@ -637,7 +637,7 @@ export default {
           check: { kind: "stdout", expected: "[16, 14, 14, 11, 10, 2]\n" },
         },
         {
-          question: "Which two cells does `rest[2]` read, and what is it?",
+          question: "`rest[2]` reads two later cells. What is `rest[2]`?",
           answer: "`rest[3]` and `rest[4]`, 11 and 10, so 4 + 10, which is 14.",
           check: { kind: "value", expr: "rest[2]", expected: "14", at: { line: 8 } },
         },

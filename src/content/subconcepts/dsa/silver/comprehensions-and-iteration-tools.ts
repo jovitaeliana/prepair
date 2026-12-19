@@ -162,7 +162,13 @@ export default {
             "Which `for` clause on line 3 is the outer loop, and how can you tell from `skus`?",
           answer:
             "`for s in sizes`, the first one. Every colour for `'S'` comes before any colour for `'M'`.",
-          check: { kind: "value", expr: "skus[1]", expected: "'S-tan'", at: { line: 4 } },
+          check: {
+            kind: "value",
+            expr: "skus[1]",
+            expected: "'S-tan'",
+            accept: ["'for s in sizes'", "'s in sizes'", "'sizes'", "'first'", "'first one'"],
+            at: { line: 4 },
+          },
         },
         {
           question: 'How many times is `c != "blue"` tested while line 3 runs?',
@@ -185,7 +191,7 @@ export default {
           },
         },
         {
-          question: "Why does `firsts` hold three letters when four colours went in?",
+          question: "How many letters does `firsts` hold, when four colours went in?",
           answer:
             "It is a set comprehension: `'tan'` and `'teal'` both give `'t'`, and a set keeps one.",
           check: { kind: "value", expr: "len(firsts)", expected: "3", at: { line: 8 } },

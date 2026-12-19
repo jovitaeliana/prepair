@@ -174,7 +174,7 @@ export default {
         {
           question: "Is the last element ever read?",
           answer: "No, the function returns at index 3.",
-          check: { kind: "value", expr: "i", expected: "3", at: { line: 5 } },
+          check: { kind: "value", expr: "i", expected: "3", accept: ["False"], at: { line: 5 } },
         },
       ],
     },

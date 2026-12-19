@@ -242,6 +242,7 @@ export default {
             kind: "value",
             expr: "call_stack()",
             expected: "['<module>', 'combine']",
+            accept: ["False"],
             at: { line: 6 },
           },
         },
@@ -405,6 +406,7 @@ export default {
             kind: "value",
             expr: "scale.__code__.co_varnames",
             expected: "('x', 'rate')",
+            accept: ["('rate', 'x')"],
           },
         },
         {
@@ -416,7 +418,12 @@ export default {
           question: "Which names are local to `shift`?",
           answer:
             "Only `x`. `shift` reads `count` and `rate` but never assigns them, so Python finds them in the global frame.",
-          check: { kind: "value", expr: "shift.__code__.co_varnames", expected: "('x',)" },
+          check: {
+            kind: "value",
+            expr: "shift.__code__.co_varnames",
+            expected: "('x',)",
+            accept: ["'x'"],
+          },
         },
         {
           question: "On line 9, is `count` 0 or 10?",

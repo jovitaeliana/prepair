@@ -210,6 +210,7 @@ export default {
             kind: "value",
             expr: "list(queue)",
             expected: '["c"]',
+            accept: ["'c'"],
             at: { line: 18, when: 'node == "b"' },
           },
         },

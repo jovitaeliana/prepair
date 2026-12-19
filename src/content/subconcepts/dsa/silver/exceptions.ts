@@ -226,6 +226,7 @@ export default {
             kind: "value",
             expr: "desk.shelf.titles",
             expected: "['Ulysses']",
+            accept: ["'Ulysses'"],
           },
         },
         {

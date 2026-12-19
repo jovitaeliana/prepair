@@ -182,7 +182,7 @@ export default {
         },
         {
           question:
-            "When `a` is 8, which three entries does line 7 read, and what are `cost[8]` and `last[8]` afterwards?",
+            "When `a` is 8, line 7 reads three entries. What are `cost[8]` and `last[8]` afterwards?",
           answer:
             "`cost[5]` (infinity), `cost[4]` (7) and `cost[1]` (infinity). Only the 4-pack gives a price, so `cost[8]` is 14 and `last[8]` is 4.",
           check: { kind: "value", expr: "(cost[8], last[8])", expected: "(14, 4)" },

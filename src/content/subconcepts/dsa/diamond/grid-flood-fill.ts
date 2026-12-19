@@ -562,8 +562,9 @@ export default {
         },
         {
           question:
-            "(1, 1) is oil, and the scan reaches it at `r` 1. Why does it not start a fill?",
-          answer: "The first fill, from (0, 0), already marked it through (0, 1).",
+            "(1, 1) is oil, and the scan reaches it at `r` 1. Is it already in `seen` then?",
+          answer:
+            "Yes: the first fill, from (0, 0), already marked it through (0, 1), so it starts no fill.",
           check: {
             kind: "value",
             expr: "(1, 1) in seen",

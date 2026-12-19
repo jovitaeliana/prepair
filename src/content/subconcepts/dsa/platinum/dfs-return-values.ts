@@ -756,6 +756,7 @@ export default {
             kind: "value",
             expr: "(a, b.val)",
             expected: "(None, 4)",
+            accept: ["(11, (None, 4))", "(11, None, 4)"],
             at: { line: 11 },
           },
         },

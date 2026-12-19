@@ -377,6 +377,7 @@ export default {
               answer: "Only 200",
               why: "Each read, add and write now finishes before the other thread can read.",
             },
+            accept: { answer: ["200"] },
             calc: { answer: "100 + 100" },
           },
         ],
@@ -420,6 +421,7 @@ export default {
               answer: "130 or 150",
               why: "Both still read 100. Whichever thread writes last wins, and that order is up to the scheduler. It never prints 180.",
             },
+            accept: { answer: ["150 or 130", "130, 150", "150, 130"] },
             calc: { answer: ["100 + 30", "100 + 50"], why: "100 + 30 + 50" },
           },
           {

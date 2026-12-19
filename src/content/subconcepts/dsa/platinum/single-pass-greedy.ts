@@ -476,6 +476,7 @@ export default {
             kind: "value",
             expr: "(need, frames[j])",
             expected: "[(4, 4), (5, 5), (7, 8)]",
+            accept: ["[4, 5, 8]"],
             at: { line: 11, hit: "all" },
           },
         },
@@ -547,7 +548,7 @@ export default {
           },
         },
         {
-          question: "On which turns does `best` change?",
+          question: "How many times does `best` change?",
           answer: "Three: when `i` is 1, 4 and 7.",
           check: { kind: "runs", line: 10, expected: 3 },
         },

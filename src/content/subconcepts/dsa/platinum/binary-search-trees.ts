@@ -204,7 +204,18 @@ export default {
         {
           question: "Which node is 20 attached to, and on which side?",
           answer: "The left side of 23.",
-          check: { kind: "value", expr: "root.left.right.left.val", expected: "20" },
+          check: {
+            kind: "value",
+            expr: "root.left.right.left.val",
+            expected: "20",
+            accept: [
+              "(23, 'left')",
+              "('left', 23)",
+              "'left of 23'",
+              "'left child of 23'",
+              "'left side of 23'",
+            ],
+          },
         },
         {
           question: "How many `insert` frames are active when `Node(20)` is created?",

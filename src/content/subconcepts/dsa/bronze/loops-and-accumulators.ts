@@ -189,13 +189,13 @@ export default {
           },
         },
         {
-          question: "Which branch runs for the price 3, and what does it do to `total`?",
+          question: "Which branch runs for the price 3, and what is `total` once it has run?",
           answer: "The `else`: 3 is not above 5, so it adds 3, taking `total` from 24 to 27.",
           check: {
             kind: "value",
-            expr: "(p > 5, total)",
-            expected: "(False, 24)",
-            at: { line: 7, when: "p == 3" },
+            expr: '("if" if p > 5 else "else", total)',
+            expected: "('else', 27)",
+            at: { line: 7, when: "p == 3", moment: "after" },
           },
         },
         {

@@ -167,7 +167,7 @@ export default {
           check: { kind: "judged" },
         },
         {
-          question: "Two neighbouring cells are equal. What does that tell you about the input?",
+          question: "`p[2]` and `p[3]` are equal. What is the input value between them?",
           answer: "The value between them is 0: `p[3] - p[2]` is `nums[2]`, which is 0.",
           check: { kind: "value", expr: "p[3] - p[2]", expected: "0" },
         },
@@ -546,7 +546,13 @@ export default {
           question: "`total` is also one of the cells of `prefix`. Which one?",
           answer:
             "The last one, `prefix[-1]`, so `sum(legs)` is not needed once the array is built.",
-          check: { kind: "value", expr: "prefix[-1] == total", expected: "True", at: { line: 9 } },
+          check: {
+            kind: "value",
+            expr: "prefix[-1] == total",
+            expected: "True",
+            accept: ["4", "-1", "'last'", "'last one'", "'prefix[-1]'", "'prefix[4]'"],
+            at: { line: 9 },
+          },
         },
       ],
     },

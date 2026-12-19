@@ -344,6 +344,7 @@ export default {
             kind: "value",
             expr: "clock",
             expected: "20",
+            accept: ["(1, 20)"],
             at: { line: 12, moment: "after" },
           },
         },

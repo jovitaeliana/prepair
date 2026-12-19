@@ -563,8 +563,9 @@ export default {
           answer: "Line 7, on the fourth turn: `lead` became `None` after three steps.",
           check: {
             kind: "value",
-            expr: "_",
-            expected: "3",
+            expr: "_ + 1",
+            expected: "4",
+            accept: ["(7, 4)"],
             at: { line: 7 },
           },
         },
@@ -705,7 +706,7 @@ export default {
           check: { kind: "judged" },
         },
         {
-          question: "For `deed`, which node does `middle` return, and how many comparisons run?",
+          question: "For `deed`, how many comparisons run?",
           answer:
             "The second `e`, the second middle of four. The back half reversed is `d`, `e`, so two comparisons run.",
           check: {

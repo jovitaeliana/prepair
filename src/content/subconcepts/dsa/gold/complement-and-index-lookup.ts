@@ -482,7 +482,12 @@ export default {
         {
           question: "Does entry 2, a repeat of entry 0, cause a clash?",
           answer: "No: ana already has room 12 and room 12 already has ana, so both checks pass.",
-          check: { kind: "runs", line: 9, expected: 3 },
+          check: {
+            kind: "value",
+            expr: "(guest in room_of and room_of[guest] != room) or (room in guest_of and guest_of[room] != guest)",
+            expected: "False",
+            at: { line: 5, when: "i == 2" },
+          },
         },
         {
           question: "What is printed?",
@@ -492,7 +497,12 @@ export default {
         {
           question: "Which return statement ends the call, line 6 or line 8?",
           answer: "Line 8: cy is new to `room_of`, but room 14 already belongs to ben.",
-          check: { kind: "runs", line: 8, expected: 1 },
+          check: {
+            kind: "value",
+            expr: "next_line",
+            expected: "8",
+            at: { line: 7, when: "i == 3", moment: "after" },
+          },
         },
         {
           question:

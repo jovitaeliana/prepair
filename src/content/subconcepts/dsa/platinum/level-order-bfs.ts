@@ -545,6 +545,7 @@ export default {
             kind: "value",
             expr: "[(n.val, d) for n, d in queue]",
             expected: "[(4, 3)]",
+            accept: ["(4, 3)"],
             at: { line: 13, when: "node.val == 8" },
           },
         },

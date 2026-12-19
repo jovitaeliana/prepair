@@ -212,11 +212,12 @@ export default {
             kind: "value",
             expr: "ok(s)",
             expected: "False",
+            accept: ["'s.shrink(1)'", "'shrink(1)'", "'shrink'", "32"],
             at: { line: 32, moment: "after" },
           },
         },
         {
-          question: '`put("salt")` finds no room. What does it do to `count`?',
+          question: '`put("salt")` finds no room. What is `count` afterwards?',
           answer: "It still adds one, so `count` becomes 3 while the shelf holds 2 items.",
           check: { kind: "value", expr: "s.count", expected: "3" },
         },

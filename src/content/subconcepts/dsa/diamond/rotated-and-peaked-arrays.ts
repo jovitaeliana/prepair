@@ -272,6 +272,7 @@ export default {
             kind: "value",
             expr: "halves",
             expected: "['right']",
+            accept: ["'right'", "'right half'"],
             at: { line: 6, when: "stop == 85", hit: 2 },
           },
         },

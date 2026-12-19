@@ -534,6 +534,7 @@ export default {
             kind: "value",
             expr: "[n.val for n in stack]",
             expected: "[2]",
+            accept: ["2"],
             at: { line: 12, when: "node.val == 6" },
           },
         },

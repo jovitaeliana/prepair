@@ -177,9 +177,10 @@ export default {
           },
         },
         {
-          question: "Why does the second 10 not settle the first one?",
+          question:
+            "When the second 10 arrives, what does the test `prices[waiting[-1]] > p` give?",
           answer:
-            "The question asks for a strictly cheaper day, and `10 > 10` is false, so the pop stops.",
+            "`False`: the question asks for a strictly cheaper day, and `10 > 10` is false, so the pop stops and the first 10 keeps waiting.",
           check: {
             kind: "value",
             expr: "prices[waiting[-1]] > p",
@@ -545,7 +546,13 @@ export default {
         {
           question: "Which index is still waiting at the end, and why can it never be settled?",
           answer: "Index 1, the 9. It is the strongest player, so no lap can find anyone stronger.",
-          check: { kind: "value", expr: "waiting", expected: "[1]", at: { line: 11 } },
+          check: {
+            kind: "value",
+            expr: "waiting",
+            expected: "[1]",
+            accept: ["1"],
+            at: { line: 11 },
+          },
         },
         {
           question: "Why does line 9 push only on the first lap?",

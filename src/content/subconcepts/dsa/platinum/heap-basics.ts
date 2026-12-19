@@ -184,7 +184,13 @@ export default {
           question: "After the pop, which value moved to the root first, and where did it end up?",
           answer:
             "9, the last value, moved to index 0 and sank below 3 and then below 8, ending at index 3.",
-          check: { kind: "value", expr: "heap.index(9)", expected: "3", at: { line: 7 } },
+          check: {
+            kind: "value",
+            expr: "heap.index(9)",
+            expected: "3",
+            accept: ["(9, 3)"],
+            at: { line: 7 },
+          },
         },
       ],
     },
@@ -289,6 +295,7 @@ export default {
             kind: "value",
             expr: "(heap[3], heap[4])",
             expected: "(5, 6)",
+            accept: ["(6, 5)"],
           },
         },
       ],

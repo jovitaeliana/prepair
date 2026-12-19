@@ -633,6 +633,7 @@ export default {
             kind: "value",
             expr: "(best[c], left)",
             expected: "(3, 4)",
+            accept: ["(3, 4, (0, 1), (1, 0))"],
             at: { line: 7, when: "r == 1 and c == 1" },
           },
         },

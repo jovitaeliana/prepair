@@ -210,6 +210,7 @@ export default {
             kind: "value",
             expr: "(c > 5, b > 9, label)",
             expected: "(False, True, 'second')",
+            accept: ["'elif'"],
             at: { line: 12 },
           },
         },
@@ -366,7 +367,8 @@ export default {
           check: { kind: "stdout", expected: "coat\njumper\nshorts\ncoat\njacket\n" },
         },
         {
-          question: "For `advice(30, True)`, why is the first condition False?",
+          question:
+            "For `advice(30, True)`, what do `temp >= 25`, `not raining` and `raining or temp < 5` give?",
           answer:
             "`temp >= 25` is True but `not raining` is False, so the `and` is False. The next condition, `raining or temp < 5`, is True.",
           check: {
@@ -389,6 +391,7 @@ export default {
             kind: "value",
             expr: "(temp >= 25 and not raining, raining or temp < 5, temp >= 15)",
             expected: "(False, False, True)",
+            accept: ["(7, 3)"],
             at: { line: 7, when: "temp == 18" },
           },
         },
