@@ -30,26 +30,40 @@ export const looseCell = (cell: string) =>
 export const whitespaceMatters = (stdout: string) =>
   /[ \t]$/m.test(stdout) || /^\n/.test(stdout) || /\n\n$/.test(stdout);
 
+/** The answer each trace checkpoint records, as a player types it. */
+function recordedCheckpoint(c: Extract<ContentItem, { kind: "trace" }>["checkpoints"][number]) {
+  const check = c.check;
+  if (check.kind === "stdout") return check.expected;
+  if (check.kind === "value") return check.expected;
+  if (check.kind === "runs") return String(check.expected);
+  if (check.kind === "raises") {
+    return check.line === undefined ? check.exception : `${check.exception}, line ${check.line}`;
+  }
+  return c.answer;
+}
+
+/** How many answers it takes to type every accepted alternative once: the longest list. */
+function alternatives(lists: readonly (readonly string[] | undefined)[]): number {
+  return Math.max(0, ...lists.map((l) => l?.length ?? 0));
+}
+
+/**
+ * The recorded answers, then one answer per accepted alternative: the k-th answer types each
+ * part's k-th `accept` entry where it has one, and the recorded answer elsewhere.
+ */
 export function recordedAnswers(item: ContentItem): Answer[] {
   switch (item.kind) {
-    case "trace":
-      return [
-        {
-          kind: "trace",
-          checkpoints: item.checkpoints.map((c) => {
-            const check = c.check;
-            if (check.kind === "stdout") return check.expected;
-            if (check.kind === "value") return check.expected;
-            if (check.kind === "runs") return String(check.expected);
-            if (check.kind === "raises") {
-              return check.line === undefined
-                ? check.exception
-                : `${check.exception}, line ${check.line}`;
-            }
-            return c.answer;
-          }),
-        },
-      ];
+    case "trace": {
+      const accepts = item.checkpoints.map((c) =>
+        c.check.kind === "value" ? c.check.accept : undefined,
+      );
+      return Array.from({ length: alternatives(accepts) + 1 }, (_, k) => ({
+        kind: "trace" as const,
+        checkpoints: item.checkpoints.map(
+          (c, i) => (k > 0 ? accepts[i]?.[k - 1] : undefined) ?? recordedCheckpoint(c),
+        ),
+      }));
+    }
     case "predict": {
       const followUps = item.followUps.map((f) =>
         f.asks === "outcome"
@@ -75,8 +89,21 @@ export function recordedAnswers(item: ContentItem): Answer[] {
           }),
         },
       ];
-    case "table":
-      return [{ kind: "table", rows: item.table.rows.map((r) => ({ ...r.cells })) }];
+    case "table": {
+      const { rows } = item.table;
+      const count = alternatives(rows.flatMap((r) => Object.values(r.accept)));
+      return Array.from({ length: count + 1 }, (_, k) => ({
+        kind: "table" as const,
+        rows: rows.map((r) =>
+          Object.fromEntries(
+            Object.entries(r.cells).map(([id, cell]) => [
+              id,
+              (k > 0 ? r.accept[id]?.[k - 1] : undefined) ?? cell,
+            ]),
+          ),
+        ),
+      }));
+    }
     case "multipleChoice":
       return [
         {

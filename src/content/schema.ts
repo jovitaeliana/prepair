@@ -190,6 +190,12 @@ export const CheckSchema = z.discriminatedUnion("kind", [
     expr: pyExpr,
     expected: pyExpr,
     at: LocationSchema.optional(),
+    /**
+     * Other answers marked right, as Python values, for a question a player answers in another
+     * form than `expected`: `["'elif'"]` where `expected` records the conditions that pick the
+     * `elif`. Nothing runs them, so each must follow from `expected` and the question.
+     */
+    accept: z.array(pyExpr).min(1).optional(),
   }),
   /** The run ends with this exception, raised on `line` of `file` when given. */
   z.strictObject({

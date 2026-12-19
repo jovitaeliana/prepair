@@ -124,31 +124,137 @@ export function stdoutEqual(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
-/** The exception type at the start of a typed answer: "TypeError: unhashable" is TypeError. */
-function exceptionName(typed: string): string {
-  return /^\s*([A-Za-z_][A-Za-z0-9_.]*)/.exec(typed)?.[1]?.split(".").at(-1) ?? "";
+/**
+ * The indexes in `text` where `at(i)` holds outside quotes and brackets, as in printed output:
+ * the spaces between the values `print(a, b)` writes, or the commas between typed ones.
+ */
+function topLevel(text: string, at: (i: number) => boolean): number[] {
+  const found: number[] = [];
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i] ?? "";
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === "'" || ch === '"') quote = ch;
+    else if ("([{".includes(ch)) depth += 1;
+    else if (")]}".includes(ch)) depth -= 1;
+    else if (depth === 0 && at(i)) found.push(i);
+  }
+  return found;
 }
 
-/** Exception names as a player types them: `typeerror` names TypeError. No two builtin
- * exceptions differ only in case. */
+function cut(text: string, at: number[], width: number): string[] {
+  return [-width, ...at].map((a, k) => text.slice(a + width, at[k] ?? text.length).trim());
+}
+
+/**
+ * A typed output line written with commas between the values `print` separates with spaces:
+ * `1, 10, 2.5, second` for `1 10 2.5 second`. Every value must be as printed, so `'second'` for
+ * `second` and `2, 3` for `(2, 3)` stay wrong, and a line that prints commas itself never
+ * matches this way.
+ */
+function commasForSpaces(typed: string, line: string): boolean {
+  const printed = cut(
+    line,
+    topLevel(line, (i) => line[i] === " "),
+    1,
+  ).filter((v) => v !== "");
+  if (printed.length < 2 || topLevel(line, (i) => line[i] === ",").length > 0) return false;
+  const values = cut(
+    typed,
+    topLevel(typed, (i) => typed[i] === ","),
+    1,
+  );
+  return values.length === printed.length && values.every((v, k) => v === printed[k]);
+}
+
+/**
+ * A typed output against the recorded one: right as stdoutEqual compares them, or right with a
+ * note when only the separators print writes differ.
+ */
+export function typedOutput(typed: string, expected: string): { right: boolean; note?: string } {
+  if (stdoutEqual(typed, expected)) return { right: true };
+  const lines = (s: string) =>
+    s
+      .replace(/\r\n/g, "\n")
+      .replace(/^\n+|\n+$/g, "")
+      .split("\n");
+  const want = lines(expected);
+  const got = lines(typed);
+  if (want.length !== got.length) return { right: false };
+  const spaced: string[] = [];
+  for (const [k, line] of want.entries()) {
+    const g = got[k] ?? "";
+    if (g.trimEnd() === line.trimEnd()) continue;
+    if (!commasForSpaces(g, line.trimEnd())) return { right: false };
+    spaced.push(`\`${line.trimEnd()}\``);
+  }
+  return {
+    right: true,
+    note: `Python prints these with spaces between them: ${spaced.join(", ")}.`,
+  };
+}
+
+/**
+ * The exception a typed answer names, in lower case and without spaces: "ValueError: bad",
+ * "a value error", "raises ValueError on line 4" and "builtins.ValueError" all name valueerror.
+ */
+function typedException(typed: string): string {
+  const name = typed
+    .trim()
+    .replace(/^(?:(?:it|raises|raised|a|an|the)\s+)+/i, "")
+    .split(/[:,;(\d]|\s(?:on|at|in|line|when|because)\b/i)[0]
+    ?.replace(/\s+exception\s*$/i, "")
+    .replace(/[\s.]+$/, "");
+  return (name?.split(".").at(-1) ?? "").replace(/[\s_]+/g, "").toLowerCase();
+}
+
+/** Exception names as a player types them, against the recorded name. No two builtin
+ * exceptions differ only in case or spacing. */
 function sameException(typed: string | null, expected: string): boolean {
-  return typed !== null && typed.toLowerCase() === exceptionName(expected).toLowerCase();
+  return (
+    typed !== null &&
+    typedException(typed) !== "" &&
+    typedException(typed) === expected.toLowerCase()
+  );
 }
 
 /** The line number a typed exception answer gives: "IndexError on line 4" gives 4. */
 function typedLine(typed: string): number | null {
-  const found = /\b(\d+)\b/.exec(typed.slice(exceptionName(typed).length + 1));
+  const found = /\b(\d+)\b/.exec(typed);
   return found?.[1] ? Number(found[1]) : null;
 }
 
+/** A run's outcome against a recorded one, as the checker compares them. */
 export function outcomeMatches(
   got: { stdout: string; exception: string | null },
   expected: Outcome | OutcomeAnswer,
 ): boolean {
   if (!stdoutEqual(got.stdout, expected.stdout)) return false;
-  return expected.kind === "prints"
-    ? got.exception === null
-    : sameException(got.exception, expected.exception);
+  return expected.kind === "prints" ? got.exception === null : got.exception === expected.exception;
+}
+
+/** A predicted outcome against the recorded one: typedOutput's output, and the exception
+ * named as a player types it. */
+function typedOutcome(
+  given: OutcomeAnswer | null,
+  expected: Outcome,
+): { right: boolean; note?: string } {
+  if (given === null || given.kind !== expected.kind) return { right: false };
+  if (given.kind === "raises" && expected.kind === "raises") {
+    if (!sameException(given.exception, expected.exception)) return { right: false };
+  }
+  return typedOutput(given.stdout, expected.stdout);
+}
+
+/** A typed count as the values job reads it: "3 times" is 3, "never" and "none" are 0. */
+function typedCount(typed: string): string {
+  const count = typed
+    .trim()
+    .replace(/\s*(?:\btimes?|x)\.?$/i, "")
+    .replace(/\.$/, "");
+  return /^(?:never|none|no times?|zero)$/i.test(count) ? "0" : count;
 }
 
 function describeOutcome(o: Outcome): string {
@@ -333,7 +439,7 @@ async function markTrace(
   answer: AnswerOf<"trace">,
 ): Promise<Marked> {
   const parts: (PartResult | null)[] = item.checkpoints.map(() => null);
-  const values: { index: number; typed: string; expected: string }[] = [];
+  const values: { index: number; typed: string; expected: string; accept: string[] }[] = [];
   const judged: PendingJudge[] = [];
   item.checkpoints.forEach((c, i) => {
     const id = `checkpoint-${i + 1}`;
@@ -343,12 +449,14 @@ async function markTrace(
     if (typed.trim() === "" && check.kind !== "judged" && check.kind !== "stdout") {
       parts[i] = part(id, "wrong", { feedback: "No answer.", recorded: c.answer });
     } else if (check.kind === "stdout") {
-      parts[i] = part(id, stdoutEqual(typed, check.expected) ? "right" : "wrong", {
+      const output = typedOutput(typed, check.expected);
+      parts[i] = part(id, output.right ? "right" : "wrong", {
+        feedback: output.note,
         recorded: c.answer,
       });
     } else if (check.kind === "raises") {
       // The checkpoints that record a line all ask for it, and the box asks for both.
-      const nameRight = sameException(exceptionName(typed), check.exception);
+      const nameRight = sameException(typed, check.exception);
       const line = typedLine(typed);
       const lineRight = check.line === undefined || line === check.line;
       parts[i] = part(id, nameRight && lineRight ? "right" : "wrong", {
@@ -361,9 +469,14 @@ async function markTrace(
         recorded: c.answer,
       });
     } else if (check.kind === "value") {
-      values.push({ index: i, typed, expected: check.expected });
+      values.push({ index: i, typed, expected: check.expected, accept: check.accept ?? [] });
     } else if (check.kind === "runs") {
-      values.push({ index: i, typed, expected: String(check.expected) });
+      values.push({
+        index: i,
+        typed: typedCount(typed),
+        expected: String(check.expected),
+        accept: [],
+      });
     } else {
       judged.push({
         part: { id, question: c.question, modelAnswer: c.answer, looksFor: [], answer: typed },
@@ -374,7 +487,10 @@ async function markTrace(
   if (values.length > 0) {
     const outcome = await ctx.pool.session("content", (run) =>
       run(
-        { kind: "values", items: values.map(({ typed, expected }) => ({ typed, expected })) },
+        {
+          kind: "values",
+          items: values.map(({ typed, expected, accept }) => ({ typed, expected, accept })),
+        },
         VALUES_MS,
       ),
     );
@@ -413,19 +529,10 @@ async function markPredict(
 ): Promise<Marked> {
   const program = files(item.program, "main.py");
   const given = answer.outcome;
-  const outcomeRight =
-    given !== null &&
-    given.kind === item.expected.kind &&
-    outcomeMatches(
-      {
-        stdout: given.stdout,
-        exception: given.kind === "raises" ? exceptionName(given.exception) : null,
-      },
-      item.expected,
-    );
+  const outcome = typedOutcome(given, item.expected);
   const parts: PartResult[] = [
-    part("outcome", outcomeRight ? "right" : "wrong", {
-      feedback: given === null ? "No prediction." : undefined,
+    part("outcome", outcome.right ? "right" : "wrong", {
+      feedback: given === null ? "No prediction." : outcome.note,
       recorded: describeOutcome(item.expected),
     }),
   ];
@@ -440,16 +547,8 @@ async function markPredict(
         const feedback = given ? "This asks what the changed program does." : "No prediction.";
         return part(id, "wrong", { feedback, recorded });
       }
-      const right =
-        given.kind === f.expected.kind &&
-        outcomeMatches(
-          {
-            stdout: given.stdout,
-            exception: given.kind === "raises" ? exceptionName(given.exception) : null,
-          },
-          f.expected,
-        );
-      return part(id, right ? "right" : "wrong", { recorded });
+      const predicted = typedOutcome(given, f.expected);
+      return part(id, predicted.right ? "right" : "wrong", { feedback: predicted.note, recorded });
     }
     const recorded = `Line ${f.line}${f.file ? ` of ${f.file}` : ""}: ${f.replacement}`;
     if (given?.kind !== "edit" || given.replacement.trim() === "") {
@@ -768,26 +867,34 @@ async function markCode(
   };
 }
 
-const STOP_WORDS = new Set([
-  "a",
-  "an",
-  "the",
-  "of",
-  "to",
-  "in",
-  "on",
-  "is",
-  "it",
-  "and",
-  "or",
-  "be",
-]);
+/**
+ * Words that decide nothing on their own: "is a kind of" is decided by "kind", and "O(log n)"
+ * by "log n".
+ */
+const STOP_WORDS = new Set(
+  "a an the of to in on is it and or be with for by as at from that this its are was o".split(" "),
+);
 
+/** A word without a plural ending, so "duplicates" names "duplicate" and "crashes" "crash". */
+function stem(word: string): string {
+  if (word.length <= 3 || /(?:ss|us|is)$/.test(word)) return word;
+  if (word.endsWith("ies")) return `${word.slice(0, -3)}y`;
+  if (/(?:s|x|z|ch|sh)es$/.test(word)) return word.slice(0, -2);
+  return word.endsWith("s") ? word.slice(0, -1) : word;
+}
+
+/**
+ * The words that count in a text, with letters and digits apart ("200ms" is "200 ms") and
+ * "kth" as "k-th".
+ */
 function tokens(text: string): string[] {
   return text
     .toLowerCase()
+    .replace(/([a-z])(?=\d)|(\d)(?=[a-z])/g, "$1$2 ")
+    .replace(/\b([kn])th\b/g, "$1 th")
     .split(/[^a-z0-9]+/)
-    .filter((t) => t !== "" && !STOP_WORDS.has(t));
+    .filter((t) => t !== "" && !STOP_WORDS.has(t))
+    .map(stem);
 }
 
 /** Words beyond the deciding phrases an answer may carry, such as "it says ... so". */
@@ -901,7 +1008,7 @@ async function markTable(
       } else if (typed.trim() === "") {
         parts.push(part(id, "wrong", { feedback: "No answer.", recorded: cell }));
       } else if (column.marking === "exact") {
-        const right = exactMatch(typed, accepted, column.label);
+        const right = exactMatch(typed, accepted, column.label, row.prompt);
         parts.push(part(id, right ? "right" : "wrong", { recorded: cell }));
       } else {
         parts.push(part(id, accepted.includes(typed) ? "right" : "wrong", { recorded: cell }));
@@ -922,55 +1029,135 @@ async function markTable(
 
 /**
  * An exact cell as the engine compares it: the checker's normaliseExact, and also spacing
- * around commas ("Q,T,P" for "Q, T, P") and spaces as thousands separators ("1 460").
+ * around commas ("Q,T,P" for "Q, T, P"), "and" for the last comma ("Q, T and P"), and spaces as
+ * thousands separators ("1 460").
  */
 function exactKey(answer: string): string {
-  return normaliseExact(answer.replace(/\s*,\s*/g, ",")).replace(/(\d) (?=\d{3}(?!\d))/g, "$1");
+  return normaliseExact(answer.replace(/,?\s+and\s+/gi, ",").replace(/\s*,\s*/g, ",")).replace(
+    /(\d) (?=\d{3}(?!\d))/g,
+    "$1",
+  );
 }
 
-/** Units a number in an exact cell may carry: the column's label gives the unit already. */
-const UNITS = new Set(
-  "s sec secs second seconds ms millisecond milliseconds min mins minute minutes % percent b byte bytes".split(
-    " ",
-  ),
-);
+/**
+ * Units a number in an exact cell may carry when the column's label or the row's prompt names
+ * the same unit, in any of its spellings: "75 s" or "75 seconds" in "TTL left (s)", "600 MB"
+ * where the row asks for MB. A unit the row does not name, such as "600 GB", is not dropped.
+ */
+const UNIT_SPELLINGS = [
+  "s sec secs second seconds",
+  "ms millisecond milliseconds",
+  "min mins minute minutes",
+  "b byte bytes",
+  "kb kilobyte kilobytes",
+  "mb megabyte megabytes",
+  "gb gigabyte gigabytes",
+  "tb terabyte terabytes",
+].map((g) => g.split(" "));
+
+/** Units that need no naming: a percentage or a multiple. */
+const FREE_UNITS = new Set(["%", "percent", "x", "times"]);
+
+/** The unit spellings a label and prompt allow: every spelling of each unit they name. */
+function unitsNamed(words: ReadonlySet<string>): Set<string> {
+  return new Set(UNIT_SPELLINGS.filter((g) => g.some((w) => words.has(w))).flat());
+}
+
+/** Words that scale the number before them: "60k" is 60000. */
+const SCALE: Record<string, number> = {
+  k: 1e3,
+  thousand: 1e3,
+  million: 1e6,
+  billion: 1e9,
+  bn: 1e9,
+};
 
 /** Ways of writing "no value", equal where the recorded cell is one of them. */
-const NO_VALUE = new Set(
-  "none nothing nobody null n/a na - -- gone not set no value no key".split(" "),
-);
+const NO_VALUE = new Set([
+  "none",
+  "nothing",
+  "nobody",
+  "null",
+  "n/a",
+  "na",
+  "-",
+  "--",
+  "gone",
+  "not set",
+  "no value",
+  "no key",
+  "none yet",
+  "not used",
+  "unused",
+]);
 
-/** A cell's words, with letters and digits apart ("ACK3" is "ack 3", "75s" is "75 s"). */
+const NUMBER = /^-?\d+(?:\.\d+)?$/;
+
+/**
+ * A cell's words, with letters and digits apart ("ACK3" is "ack 3", "75s" is "75 s") and scale
+ * words applied ("1.5k" is "1500").
+ */
 function cellWords(answer: string): string[] {
-  return exactKey(answer)
+  const words = exactKey(answer)
     .replace(/([a-z%])(?=\d)|(\d)(?=[a-z%])/g, "$1$2 ")
     .split(" ")
     .filter((w) => w !== "");
+  const out: string[] = [];
+  for (const w of words) {
+    const scale = SCALE[w];
+    const last = out.at(-1);
+    if (scale !== undefined && last !== undefined && NUMBER.test(last)) {
+      const value = Number(last) * scale;
+      out[out.length - 1] = String(Math.round(value * 1e6) / 1e6);
+    } else out.push(w);
+  }
+  return out;
 }
 
 /**
  * An exact cell against its recorded answers. Besides exactKey's leniency it takes what the
- * column's label already says: a unit ("75 s" for 75 in "TTL left (s)") or a label word ("3" for
+ * column's label already says: its unit ("75 s" for 75 in "TTL left (s)") or a label word ("3" for
  * "ACK 3" in "ACK sent"), letters and digits written together or apart, and any way of writing
- * "no value" (`-`, `nothing`, `no ACK`) where the recorded cell is `None` or another of them.
+ * "no value" (`-`, `nothing`, `no ACK`) where the recorded cell is `None` or another of them. A
+ * number may also carry words from the row's prompt ("600 MB" where the row asks for MB) and a
+ * scale word ("60k" for 60,000).
  */
-function exactMatch(typed: string, accepted: readonly string[], label: string): boolean {
+function exactMatch(
+  typed: string,
+  accepted: readonly string[],
+  label: string,
+  prompt: string,
+): boolean {
   const labelWords = new Set(cellWords(label.replace(/[()]/g, " ")));
+  const promptWords = new Set(
+    cellWords(prompt.replace(/[()`]/g, " ")).filter((w) => !NUMBER.test(w)),
+  );
+  const units = unitsNamed(new Set([...labelWords, ...promptWords]));
   const bare = (s: string) =>
     cellWords(s)
-      .filter((w) => !UNITS.has(w) && !labelWords.has(w))
+      .filter((w) => !FREE_UNITS.has(w) && !units.has(w) && !labelWords.has(w))
       .join(" ");
-  const noValue = (s: string) => {
+  const noValue = (s: string, typedForm: boolean) => {
     const words = cellWords(s).join(" ");
-    return NO_VALUE.has(words) || NO_VALUE.has(bare(s)) || /^no [a-z]+$/.test(words);
+    return (
+      NO_VALUE.has(words) ||
+      NO_VALUE.has(bare(s)) ||
+      /^no [a-z]+$/.test(words) ||
+      (typedForm && words === "no")
+    );
   };
   return accepted.some((a) => {
     if (exactKey(a) === exactKey(typed) || cellWords(a).join(" ") === cellWords(typed).join(" ")) {
       return true;
     }
-    if (noValue(a)) return noValue(typed);
+    if (noValue(a, false)) return noValue(typed, true);
     const want = bare(a);
-    return want !== "" && want === bare(typed);
+    if (want !== "" && want === bare(typed)) return true;
+    // A number with the row's own words around it: "600 MB", "4 servers".
+    const got = bare(typed)
+      .split(" ")
+      .filter((w) => !promptWords.has(w));
+    return NUMBER.test(want) && got.length === 1 && got[0] === want;
   });
 }
 

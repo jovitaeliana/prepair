@@ -79,4 +79,5 @@ export type HarnessJob =
   /** Content only: the builtin names a reference solution defines. */
   | { kind: "names"; source: string }
   | { kind: "check"; files: PyFile[]; forbidden: string[] }
-  | { kind: "values"; items: { typed: string; expected: string }[] };
+  /** Content only: typed answers against an expected value and the other values accepted. */
+  | { kind: "values"; items: { typed: string; expected: string; accept: string[] }[] };

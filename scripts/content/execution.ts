@@ -140,6 +140,7 @@ async function checkTrace(
     }
   });
   if (unknownFile) return;
+  await checkAccepted(body, field, fail);
   const result = await runTwice(program, probes, `${field}.program`, fail);
   if (!result) return;
   let explainsException = false;
@@ -182,6 +183,48 @@ async function checkTrace(
       message: `the program raises ${result.exception.type}: ${result.exception.message}`,
     });
   }
+}
+
+/**
+ * Each `accept` entry of a value check is a Python value that differs from `expected` and from
+ * the entries before it. Nothing in the run can confirm it, so that is all the checker can say.
+ */
+async function checkAccepted(
+  body: TraceBody | Extract<Exercise, { kind: "trace" }>,
+  field: string,
+  fail: (f: Failure) => void,
+) {
+  const entries = body.checkpoints.flatMap((c, i) =>
+    c.check.kind === "value" && c.check.accept
+      ? c.check.accept.map((accepted, k) => ({
+          at: `${field}.checkpoints[${i}].check.accept[${k}]`,
+          accepted,
+          expected: c.check.kind === "value" ? c.check.expected : "",
+          checkpoint: i,
+        }))
+      : [],
+  );
+  // Each entry as a string of its repr: anything else is the error that evaluating it raised.
+  const read = await evaluate(entries.map((e) => `repr(${e.accepted})`));
+  const values = entries.filter((e, k) => {
+    const error = !/^['"]/.test(read[k]?.repr ?? "");
+    if (error)
+      fail({ field: e.at, message: `${e.accepted} is not a Python value: ${read[k]?.repr}` });
+    return !error;
+  });
+  const pairs = values.flatMap((e, k) => [
+    { e, other: e.expected },
+    ...values
+      .slice(0, k)
+      .flatMap((b) => (b.checkpoint === e.checkpoint ? [{ e, other: b.accepted }] : [])),
+  ]);
+  const same = await evaluate(
+    pairs.map(({ e, other }) => `__import__("__main__").same_value((${e.accepted}), (${other}))`),
+  );
+  pairs.forEach(({ e, other }, k) => {
+    if (same[k]?.repr === "True")
+      fail({ field: e.at, message: `${e.accepted} is the same value as ${other}` });
+  });
 }
 
 async function checkPredict(

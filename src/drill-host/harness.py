@@ -476,20 +476,41 @@ LITERAL_NODES = (
 
 
 # Lower-case spellings of Python's constants, read as the constants themselves.
-SPELLINGS = {"true": True, "false": False, "none": None}
+SPELLINGS = {"true": True, "false": False, "none": None, "inf": math.inf, "infinity": math.inf}
 
 
 class Spellings(ast.NodeTransformer):
+    """Reads `true`, `false`, `none` and `inf` as the constants, and a bare word inside brackets,
+    such as `[d, r]`, as a string. A called name stays a name: `set()` is not the word set."""
+
+    def __init__(self):
+        self.depth = 0
+
     def visit_Name(self, node):
-        if node.id.lower() in SPELLINGS:
-            return ast.copy_location(ast.Constant(SPELLINGS[node.id.lower()]), node)
+        word = node.id.lower()
+        if word in SPELLINGS:
+            return ast.copy_location(ast.Constant(SPELLINGS[word]), node)
+        if self.depth > 0 and node.id not in SAFE_CALLS:
+            return ast.copy_location(ast.Constant(node.id), node)
         return node
+
+    def visit_Call(self, node):
+        node.args = [self.visit(a) for a in node.args]
+        return node
+
+    def container(self, node):
+        self.depth += 1
+        self.generic_visit(node)
+        self.depth -= 1
+        return node
+
+    visit_List = visit_Tuple = visit_Set = visit_Dict = container
 
 
 def parse_value(text):
     """A typed answer as a Python value: a literal, or one of SAFE_CALLS on literals, such as
-    `set()` or `float("inf")`. `true`, `false` and `none` mean True, False and None. Raises
-    ValueError for anything else."""
+    `set()` or `float("inf")`. `true`, `false`, `none` and `inf` mean the constants, and a bare
+    word inside brackets is a string. Raises ValueError for anything else."""
     try:
         tree = ast.parse(text.strip(), mode="eval")
     except SyntaxError as e:
@@ -524,9 +545,22 @@ NOT_A_VALUE = (
     "Not a Python value. Write it as Python prints it: text in quotes, [ ] for a list, "
     "( ) for a tuple"
 )
-# `count = 2` or `i is 3`: a name, then its value.
-NAMED = re.compile(r"^([A-Za-z_]\w*)\s*(?:=|\bis\b)\s*(\S.*)$", re.S)
+# `count = 2`, `count: 2` or `i is 3`: a name, then its value.
+NAMED = re.compile(r"^([A-Za-z_]\w*)\s*(?:=|:|\bis\b)\s*(\S.*)$", re.S)
 NUMERAL = re.compile(r"[\d._+-]+")
+# Words people put in front of a value: `the elif`, `only x`, `on Mid`, `then 5`.
+LEADING = re.compile(r"^(?:(?:the|a|an|only|just|still|on|in|at|then|and)\s+)+", re.I)
+# A number with what it numbers in front of it: `line 7`, `index 2`.
+NUMBERED = re.compile(r"^(?:line|index|position|post|node|slot|turn)\s+(?=[-+]?\d)", re.I)
+NUMBER_WORDS = {
+    w: n
+    for n, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve".split())
+}
+NUMBER_WORDS.update(once=1, twice=2)
+YES_NO = {"yes": True, "no": False}
+# The module frame in a call stack, which Python names `<module>`.
+MODULE_FRAME = re.compile(r"^(?:module|module frame|module level|top level|__main__)$", re.I)
+OK = {"ok": True, "valid": True}
 
 
 def parses(text):
@@ -545,10 +579,10 @@ def is_word(text):
     return (text.isidentifier() and text.lower() not in SPELLINGS) or not parses(text)
 
 
-def split_top(text):
-    """`text` split at commas, and at the word `and`, outside quotes and brackets: the way
-    people list values in words, `5 and 3` or `<module>, report, spread`."""
-    pieces, depth, quote, start = [], 0, None, 0
+def top_level(text, stop):
+    """The indexes of the characters of `text` for which stop(text, i) holds outside quotes and
+    brackets."""
+    found, depth, quote = [], 0, None
     for i, ch in enumerate(text):
         if quote:
             if ch == quote:
@@ -559,21 +593,68 @@ def split_top(text):
             depth += 1
         elif ch in ")]}":
             depth -= 1
-        elif ch == "," and depth == 0:
-            pieces.append(text[start:i])
-            start = i + 1
-    pieces.append(text[start:])
+        elif depth == 0 and stop(text, i):
+            found.append(i)
+    return found
+
+
+def split_top(text):
+    """`text` split at commas, and at the words `and` and `then`, outside quotes and brackets:
+    the way people list values in words, `5 and 3`, `<module>, report, spread` or `4, then 7`."""
+    cuts = top_level(text, lambda t, i: t[i] == ",")
+    pieces = [text[a + 1 : b] for a, b in zip([-1, *cuts], [*cuts, len(text)])]
     out = []
     for p in pieces:
-        out += [p] if "'" in p or '"' in p else re.split(r"\s+and\s+", p)
+        out += [p] if "'" in p or '"' in p else re.split(r"\s+(?:and|then)\s+", p)
     return [p.strip() for p in out if p.strip() != ""]
+
+
+def plain(text):
+    """`text` without backticks, and without a full stop that ends a sentence."""
+    t = text.replace("`", "").strip()
+    # `10.` alone is a float; `b is 10.` is a sentence.
+    if t.endswith(".") and (" " in t or not t[-2:-1].isdigit()):
+        t = t[:-1].rstrip()
+    return t
+
+
+def tidy(text):
+    """plain(text) without a leading `the` or `only`, or `line` or `index` before a number."""
+    return NUMBERED.sub("", LEADING.sub("", plain(text))).strip()
+
+
+def head(text):
+    """`text` up to an explanation after the value: `[1, 1, 1, 1]: a junction ...` or
+    `True because ...`."""
+    cuts = top_level(
+        text,
+        lambda t, i: (t[i] in ":;" and t[i + 1 : i + 2] in (" ", ""))
+        or t.startswith(" because ", i),
+    )
+    return text[: cuts[0]].strip() if cuts else text
+
+
+def word_value(text, expected):
+    """True when `text` is a word people use for `expected`: `yes` for True, `three` or `once`
+    for 3, `module` for the frame `<module>`, `empty` for an empty list, set or dict."""
+    word = text.lower()
+    if type(expected) is bool:
+        return YES_NO.get(word) is expected
+    if type(expected) is int:
+        return word in NUMBER_WORDS and NUMBER_WORDS[word] == expected
+    if isinstance(expected, str):
+        return expected == "<module>" and MODULE_FRAME.match(text) is not None
+    if type(expected) in (list, tuple, set, frozenset, dict) and len(expected) == 0:
+        words = word.split()
+        return words[:1] in (["empty"], ["nothing"]) and words[1:] in ([], [type(expected).__name__])
+    return False
 
 
 def mark_strict(text, expected):
     """`text` read as one Python value (or a bare word for a string): {ok, valid, message?}."""
     # A bare word where the value is that word as a string: `float` for 'float', `<module>`.
     if isinstance(expected, str) and text == expected and is_word(text):
-        return {"ok": True, "valid": True}
+        return OK
     try:
         typed = parse_value(text)
     except ValueError:
@@ -582,7 +663,7 @@ def mark_strict(text, expected):
     if type(expected) is list and type(typed) is tuple and not text.startswith("("):
         typed = list(typed)
     if pyrun.same_value(typed, expected):
-        return {"ok": True, "valid": True}
+        return OK
     if pyrun.same_value(as_lists(typed), as_lists(expected)):
         return {
             "ok": False,
@@ -603,31 +684,77 @@ def mark_strict(text, expected):
 
 
 def unnamed(text):
-    """`text` without a leading `name =` or `name is`."""
+    """`text` without a leading `name =`, `name:` or `name is`."""
     m = NAMED.match(text)
     return m.group(2).strip() if m else text
 
 
-def mark_value(typed_text, expected):
-    """One typed checkpoint answer against its expected value: {ok, valid, message?}. Besides a
-    Python value it takes the value as people write it in words: `count = 2`, or a tuple or list
-    as `i = 3, count = 2`, `5 and 3` or `<module>, report, spread`."""
-    text = typed_text.strip()
+def mark_piece(text, expected):
+    """One value as people write it in words: as it is, without a leading `name =`, without
+    what tidy drops, or as a word from word_value."""
+    tidied = tidy(text)
+    for form in (text, unnamed(text), plain(text), unnamed(plain(text)), tidied, unnamed(tidied)):
+        if form and mark_strict(form, expected)["ok"]:
+            return OK
+    return {"ok": word_value(tidied, expected) or word_value(unnamed(tidied), expected)}
+
+
+def mark_set(pieces, expected):
+    """Items listed in words against a set: each piece a different item, in any order."""
+    left = list(expected)
+    for p in pieces:
+        k = next((i for i, e in enumerate(left) if mark_piece(p, e)["ok"]), None)
+        if k is None:
+            return False
+        left.pop(k)
+    return not left
+
+
+def key_and_value(text):
+    """The ways to read `text` as one dict entry: split at a `:` or `=` outside brackets, or
+    failing that at a space, as in `A 0`."""
+    cuts = top_level(text, lambda t, i: t[i] in ":=") or top_level(text, lambda t, i: t[i] == " ")
+    return [(text[:i].strip(), text[i + 1 :].strip()) for i in cuts]
+
+
+def mark_dict(pieces, expected):
+    """Entries listed in words against a dict: `A 0, B 5` or `plate: 2, sear: 1`, in any order."""
+    left = list(expected)
+    for p in pieces:
+        k = next(
+            (
+                i
+                for key, value in key_and_value(p)
+                for i, e in enumerate(left)
+                if key and value and mark_piece(key, e)["ok"] and mark_piece(value, expected[e])["ok"]
+            ),
+            None,
+        )
+        if k is None:
+            return False
+        left.pop(k)
+    return not left
+
+
+def mark_form(text, expected):
+    """mark_value for one way of reading the typed text."""
     strict = mark_strict(text, expected)
     if strict["ok"]:
         return strict
     named = mark_strict(unnamed(text), expected)
     if named["ok"]:
         return named
-    if type(expected) in (list, tuple) and not text.startswith(("(", "[", "{")):
-        pieces = [unnamed(p) for p in split_top(text)]
-        if len(pieces) == len(expected) and len(pieces) > 1:
-            marks = [mark_strict(p, e) for p, e in zip(pieces, expected)]
+    if word_value(text, expected) or word_value(unnamed(text), expected):
+        return OK
+    pieces = split_top(text)
+    if len(pieces) > 1 or type(expected) is dict:
+        if type(expected) in (list, tuple) and len(pieces) == len(expected):
+            marks = [mark_piece(p, e) for p, e in zip(pieces, expected)]
             if all(m["ok"] for m in marks):
-                return {"ok": True, "valid": True}
+                return OK
             # `07, 15` for ('07', '15'): the characters are right, the type is not.
             if all(
-                m["ok"] or (isinstance(e, str) and p == e)
+                m["ok"] or (isinstance(e, str) and unnamed(p) == e)
                 for m, p, e in zip(marks, pieces, expected)
             ):
                 return {
@@ -635,14 +762,40 @@ def mark_value(typed_text, expected):
                     "valid": True,
                     "message": "The characters are right, but Python has strings here: write them in quotes",
                 }
+        if type(expected) in (set, frozenset) and mark_set(pieces, expected):
+            return OK
+        if type(expected) is dict and pieces and mark_dict(pieces, expected):
+            return OK
     return strict if strict["valid"] or not named["valid"] else named
 
 
+def mark_value(typed_text, expected):
+    """One typed checkpoint answer against its expected value: {ok, valid, message?}. Besides a
+    Python value it takes the value as people write it in words: `count = 2`, a tuple or list
+    as `i = 3, count = 2`, `5 and 3` or `<module>, report, spread`, a set or dict without its
+    braces, `yes` for True, `three` for 3, wrapped in backticks or after `the`, and followed by
+    an explanation after a colon."""
+    text = typed_text.strip()
+    first = None
+    forms = (text, plain(text), tidy(text), head(text), plain(head(text)), tidy(head(text)))
+    for form in dict.fromkeys(forms):
+        if form == "":
+            continue
+        marked = mark_form(form, expected)
+        if marked["ok"]:
+            return marked
+        first = first or marked
+    return first or mark_form(text, expected)
+
+
 def values_job(job):
+    """Each typed answer against its expected value and the other values its check accepts."""
     out = []
+    scope = {"__builtins__": PRISTINE, "math": math}
     for item in job["items"]:
-        expected = eval(item["expected"], {"__builtins__": PRISTINE, "math": math})
-        out.append(mark_value(item["typed"], expected))
+        accepted = [eval(e, scope) for e in [item["expected"], *item.get("accept", [])]]
+        marks = [mark_value(item["typed"], e) for e in accepted]
+        out.append(next((m for m in marks if m["ok"]), marks[0]))
     return {"results": out}
 
 

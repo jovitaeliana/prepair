@@ -54,6 +54,8 @@
 //     write still returns the result and is retried; records of an older answer shape count.
 // 20. Typed answers: a list without brackets, lower-case true/false/none, a bare word for a
 //     string, and values in words are right; a tuple for a list or a type mismatch gets feedback.
+//     Also the variations 24 to 29 cover: yes/no, number words, `module`, a set or dict without
+//     braces, `inf`, `empty`, `line 7`, and a value followed by an explanation.
 // 21. The judge never answering: its parts come back unmarked at the deadline and the attempt
 //     is logged; an answer already judged is not sent again.
 // 22. Code the parser gives up on fails closed, and a syntax error shows no engine frames.
@@ -62,6 +64,26 @@
 //     commas or with the column's unit or label word ("75 s", "ACK3", "3" for "ACK 3") or
 //     another way of writing no value, exception names in lower case. Also: a checkpoint that
 //     asks for a line checks it, a wrong test shows the returned value, Run runs any file.
+//
+// Ways marking that accepts variations of a right answer can go wrong, each exercised below:
+// 24. It accepts a wrong value: the wrong answer for every part above must still lose every
+//     part, and the named cases in 24 type near misses (another branch, a value one off,
+//     another exception, a number in another unit) that must stay wrong.
+// 25. It accepts the mistake an item teaches: a list for a tuple, an int for a float, a string
+//     for a bool, a quoted string in printed output, a tuple's values printed without its
+//     brackets, postings out of document order, and output that changes a value as well as its
+//     separators.
+// 26. An accepted alternative, or a loosened rule, collides with another part: every value and
+//     count part's recorded answer and accepted alternatives are typed into each other value
+//     and count part of the same item, and must be right there only where that part records
+//     the same value (the "cross-part" pass over every file).
+// 27. A note that marks a variation (output typed with commas) gives away another part, or
+//     shows on a wrong answer: it appears only on the right part, names only that part's own
+//     recorded output, and a wrong answer gets none.
+// 28. A recorded `accept` entry does not score: every one is typed by the per-file pass above
+//     and must get full marks.
+// 29. The two answers from the report that started this: `elif` for "Which branch sets
+//     `label`?" and `1, 10, 2.5, second` for "What is printed?" in assign-and-branch.
 //
 // Artifacts: artifacts/drills/<timestamp>/report.json and report.md (per file: items run,
 // passed, failed, time; every finding; every failure mode with what was observed) and
@@ -122,6 +144,76 @@ for (const file of files) {
   const loaded = await loadContent(file);
   if (!loaded.ok) throw new Error(`${file} does not parse: ${JSON.stringify(loaded.problems)}`);
   subconcepts.set(loaded.subconcept.id, { file, subconcept: loaded.subconcept });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cross-part answers (26): each value or count part's recorded answers typed into the others
+
+type TraceItem = Extract<ContentItem, { kind: "trace" }>;
+
+/** What a value or count part takes as right, as Python expressions; null for other parts. */
+function partAnswers(c: TraceItem["checkpoints"][number]): string[] | null {
+  if (c.check.kind === "value") return [c.check.expected, ...(c.check.accept ?? [])];
+  if (c.check.kind === "runs") return [String(c.check.expected)];
+  return null;
+}
+
+/**
+ * Answers that type each value and count part with another part's recorded answers, in every
+ * rotation: each is a list of the parts typed and what each was typed with.
+ */
+function crossAnswers(item: TraceItem): { part: number; typed: string }[][] {
+  const parts = item.checkpoints.flatMap((c, i) => {
+    const answers = partAnswers(c);
+    return answers ? [{ i, answers }] : [];
+  });
+  const depth = Math.max(0, ...parts.map((p) => p.answers.length));
+  const out: { part: number; typed: string }[][] = [];
+  for (let shift = 1; shift < parts.length; shift++) {
+    for (let k = 0; k < depth; k++) {
+      out.push(
+        parts.map((p, m) => {
+          const from = parts[(m + shift) % parts.length]?.answers ?? [];
+          return { part: p.i, typed: from[k] ?? from[0] ?? "" };
+        }),
+      );
+    }
+  }
+  return out;
+}
+
+const crossKey = (s: Subconcept, item: ContentItem, part: number, typed: string) =>
+  JSON.stringify([s.id, item.ref.section, item.ref.id, part, typed]);
+
+/** Whether each cross-part answer is one its part takes, by Python's own comparison. */
+const crossSame = new Map<string, boolean>();
+{
+  const cases: { key: string; typed: string; accepted: string[] }[] = [];
+  for (const { subconcept } of subconcepts.values()) {
+    for (const item of contentItems(subconcept)) {
+      if (item.kind !== "trace") continue;
+      for (const typed of crossAnswers(item).flat()) {
+        const checkpoint = item.checkpoints[typed.part];
+        const accepted = checkpoint ? (partAnswers(checkpoint) ?? []) : [];
+        const key = crossKey(subconcept, item, typed.part, typed.typed);
+        cases.push({ key, typed: typed.typed, accepted });
+      }
+    }
+  }
+  const script = [
+    "import json, math, sys",
+    `sys.path.insert(0, ${JSON.stringify(join(import.meta.dir, "../scripts/content"))})`,
+    "import pyrun",
+    "scope = {'math': math}",
+    "cases = json.load(sys.stdin)",
+    "print(json.dumps([any(pyrun.same_value(eval(c['typed'], scope), eval(a, scope)) for a in c['accepted']) for c in cases]))",
+  ].join("\n");
+  const proc = Bun.spawnSync(["python3", "-c", script], {
+    stdin: new TextEncoder().encode(JSON.stringify(cases)),
+    env: { PATH: process.env.PATH ?? "" },
+  });
+  const same: boolean[] = JSON.parse(proc.stdout.toString());
+  for (const [i, c] of cases.entries()) crossSame.set(c.key, same[i] === true);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -229,12 +321,34 @@ async function runItem(s: Subconcept, item: ContentItem): Promise<ItemReport> {
           : `alsoAccepted[${i - 1}]`
         : i === 0
           ? "recorded answer"
-          : "recorded answer typed loosely";
+          : `accepted alternative ${i}`;
     try {
       const r = await submit(answer);
       if (!r.correct) problems.push(`${label} does not get full marks: ${describeResult(r)}`);
     } catch (e) {
       problems.push(`${label} throws: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  if (item.kind === "trace") {
+    for (const typed of crossAnswers(item)) {
+      const checkpoints = item.checkpoints.map(() => "");
+      for (const t of typed) checkpoints[t.part] = t.typed;
+      submissions += 1;
+      const r = await host.submit({
+        subconceptId: s.id,
+        ref: item.ref,
+        answer: { kind: "trace", checkpoints },
+        durationMs: 0,
+      });
+      for (const t of typed) {
+        const want = crossSame.get(crossKey(s, item, t.part, t.typed)) ? "right" : "wrong";
+        const got = r.parts[t.part]?.mark;
+        if (got !== want) {
+          problems.push(
+            `cross-part: ${t.typed} in checkpoint ${t.part + 1} is ${got}, not ${want}`,
+          );
+        }
+      }
     }
   }
   for (const wrong of wrongAnswers(item)) {
@@ -672,7 +786,10 @@ describe("failure modes", () => {
 
   test("13. exceptions in and around the harness", async () => {
     const malformed = await singlePool.session("content", (run) =>
-      run({ kind: "values", items: [{ typed: "1", expected: "this is not python" }] }, 5_000),
+      run(
+        { kind: "values", items: [{ typed: "1", expected: "this is not python", accept: [] }] },
+        5_000,
+      ),
     );
     const afterMalformed = await singlePool.session("content", (run) =>
       run(
@@ -738,7 +855,34 @@ const typedCases: { typed: string; expected: string; ok: boolean; reason?: boole
   { typed: "07, 15", expected: "('07', '15')", ok: false, reason: true },
   { typed: "07", expected: "'07'", ok: false, reason: true },
   { typed: "[2]", expected: "[2.0]", ok: false, reason: true },
+  // Variations of a right value (24, 25): right in words, wrong where the value is wrong or
+  // where the form is the mistake.
+  { typed: "The `elif`.", expected: "'elif'", ok: true },
+  { typed: "else", expected: "'elif'", ok: false },
+  { typed: "No, no, yes", expected: "[False, False, True]", ok: true },
+  { typed: "yes", expected: "False", ok: false },
+  { typed: "Five", expected: "5", ok: true },
+  { typed: "five", expected: "4", ok: false },
+  {
+    typed: "The module, `report` and `mean`",
+    expected: "['<module>', 'report', 'mean']",
+    ok: true,
+  },
+  { typed: "ana and raj", expected: "{'ana', 'raj'}", ok: true },
+  { typed: "ana, ana", expected: "{'ana', 'raj'}", ok: false },
+  { typed: "A 0, B 5", expected: "{'A': 0, 'B': 5}", ok: true },
+  { typed: "A 0, B 6", expected: "{'A': 0, 'B': 5}", ok: false },
+  { typed: "Infinity", expected: "float('inf')", ok: true },
+  { typed: "empty", expected: "set()", ok: true },
+  { typed: "empty list", expected: "set()", ok: false },
+  { typed: "[1, 1]: the top row", expected: "[1, 1]", ok: true },
+  { typed: "line 7", expected: "7", ok: true },
+  { typed: "[d, r], then [k]", expected: "[['d', 'r'], ['k']]", ok: true },
+  { typed: "['Leeds', 'Selby'], tuple", expected: "(('Leeds', 'Selby'), 'tuple')", ok: false },
+  { typed: "2.", expected: "2", ok: false, reason: true },
 ];
+/** The typed cases go to the engine in drills of at most 8 checkpoints, as content has. */
+const TYPED_BATCHES = Array.from({ length: Math.ceil(typedCases.length / 8) }, (_, b) => b * 8);
 
 const TYPED_SUBCONCEPT_ID = "dsa.test.typed-values";
 const typedSubconcept: Subconcept | null =
@@ -746,7 +890,7 @@ const typedSubconcept: Subconcept | null =
     ? {
         ...hashTracking,
         id: TYPED_SUBCONCEPT_ID,
-        drills: [0, 11].map((start, batch) => ({
+        drills: TYPED_BATCHES.map((start, batch) => ({
           id: `batch-${batch + 1}`,
           type: "trace" as const,
           title: `Typed values ${batch + 1}`,
@@ -754,7 +898,7 @@ const typedSubconcept: Subconcept | null =
           prompt: ["Give each value."],
           tag: "trace:single-function" as const,
           program: "x = 1\n",
-          checkpoints: typedCases.slice(start, start + 11).map((c, i) => ({
+          checkpoints: typedCases.slice(start, start + 8).map((c, i) => ({
             question: `Value ${start + i + 1}`,
             answer: c.expected,
             check: { kind: "value" as const, expr: "x", expected: c.expected },
@@ -1174,13 +1318,13 @@ describe("failure modes from the review", () => {
 
   test("20. typed answers", async () => {
     const batches = await Promise.all(
-      [0, 11].map((start, batch) =>
+      TYPED_BATCHES.map((start, batch) =>
         fresh.submit({
           subconceptId: TYPED_SUBCONCEPT_ID,
           ref: { section: "drills", id: `batch-${batch + 1}` },
           answer: {
             kind: "trace",
-            checkpoints: typedCases.slice(start, start + 11).map((c) => c.typed),
+            checkpoints: typedCases.slice(start, start + 8).map((c) => c.typed),
           },
           durationMs: 0,
         }),
@@ -1213,7 +1357,7 @@ describe("failure modes from the review", () => {
     const listParts = answers.flatMap((a, i) => (a ? [r.parts[i]?.mark] : []));
     mode(
       "typed answers",
-      "a list without brackets, true/false/none, a bare word for a string, `name = value` and values listed in words are right; a tuple for a list, int for float, True for 1 and unquoted strings stay wrong with feedback",
+      "a list without brackets, true/false/none, a bare word for a string, `name = value`, values listed in words, yes/no, number words, the module frame, sets and dicts without braces, inf, empty, `line 7` and a value before an explanation are right; a tuple for a list, int for float, True for 1, unquoted strings, a duplicate in a set and a wrong value in words stay wrong",
       `cases that disagree: ${wrong.length ? wrong.join("; ") : "none"}; ${s.id} ${item.ref.id} list checkpoints typed without brackets: ${listParts.join(", ")}`,
       wrong.length === 0 && listParts.length > 0 && listParts.every((m) => m === "right"),
     );
@@ -1542,6 +1686,265 @@ describe("failure modes from the review", () => {
     mode(
       "answers written the way players write them",
       "an edit typed with the listing's indentation runs as the recorded one; loose output and exact cells with unit, label, spacing or no-value words match; exception names ignore case and a checkpoint that asks for a line checks it; a wrong test result shows the returned value; Run can run any of the files",
+      seen.join("; "),
+      ok,
+    );
+  });
+  test("24-29. variations of a right answer", async () => {
+    const at = (id: string, ref: string) => {
+      const s = subconcepts.get(id)?.subconcept;
+      const item = s && contentItems(s).find((i) => `${i.ref.section}/${i.ref.id}` === ref);
+      if (!s || !item) throw new Error(`${id} ${ref} is missing`);
+      return { s, item };
+    };
+    const seen: string[] = [];
+    let ok = true;
+    const check = (what: string, got: string, want: string) => {
+      seen.push(`${what}: ${got}${got === want ? "" : ` (want ${want})`}`);
+      ok = got === want && ok;
+    };
+    /** Types `typed` into checkpoint `index` of a trace item, the others empty. */
+    const trace = async (id: string, ref: string, index: number, typed: string) => {
+      const { s, item } = at(id, ref);
+      if (item.kind !== "trace") throw new Error(`${ref} is not a trace`);
+      const r = await fresh.submit({
+        subconceptId: s.id,
+        ref: item.ref,
+        answer: {
+          kind: "trace",
+          checkpoints: item.checkpoints.map((_, i) => (i === index ? typed : "")),
+        },
+        durationMs: 0,
+      });
+      return { part: r.parts[index], others: r.parts.filter((_, i) => i !== index) };
+    };
+    const traceMarks = async (id: string, ref: string, index: number, typed: string[]) =>
+      (await Promise.all(typed.map((t) => trace(id, ref, index, t))))
+        .map((r) => r.part?.mark)
+        .join(" ");
+
+    // 29. The report: "Which branch sets `label`?" and "What is printed?" in assign-and-branch.
+    const VALUES = "dsa.values-and-control-flow.values-types-and-operators";
+    check(
+      "29. branch typed as a word",
+      await traceMarks(VALUES, "drills/assign-and-branch", 4, [
+        "elif",
+        "The `elif`.",
+        "else",
+        "if",
+      ]),
+      "right right wrong wrong",
+    );
+    const commas = await trace(VALUES, "drills/assign-and-branch", 5, "1, 10, 2.5, second");
+    check(
+      "29. output with commas",
+      `${commas.part?.mark}: ${commas.part?.feedback}`,
+      "right: Python prints these with spaces between them: `1 10 2.5 second`.",
+    );
+    // 27. The note shows on that part only, and never on a wrong answer.
+    check(
+      "27. other parts carry no note",
+      commas.others
+        .map((p) => p.feedback ?? "")
+        .filter((f) => f !== "No answer.")
+        .join("; "),
+      "",
+    );
+    const quoted = await trace(VALUES, "drills/assign-and-branch", 5, "1, 10, 2.5, 'second'");
+    check(
+      "25. a quoted string in output",
+      `${quoted.part?.mark} ${quoted.part?.feedback ?? "no note"}`,
+      "wrong no note",
+    );
+    check(
+      "24. output with commas and a wrong value",
+      await traceMarks(VALUES, "drills/assign-and-branch", 5, [
+        "1, 10, 2, second",
+        "(1, 10, 2.5, 'second')",
+      ]),
+      "wrong wrong",
+    );
+    // 25. A tuple's values printed without its brackets.
+    check(
+      "25. tuple printed without brackets",
+      await traceMarks(
+        "dsa.values-and-control-flow.loops-and-accumulators",
+        "drills/first-pair",
+        3,
+        ["(2, 3), 4", "2, 3, 4"],
+      ),
+      "right wrong",
+    );
+    check(
+      "25. a lone tuple without brackets",
+      await traceMarks("dsa.grids.grid-flood-fill", "drills/inland-lakes", 0, ["7, 3", "7 3"]),
+      "wrong wrong",
+    );
+
+    // Exceptions as people name them, with the line the checkpoint asks for.
+    const ERRORS = "dsa.functions.reading-errors";
+    const lastTurn = at(ERRORS, "drills/fails-on-last-turn").item;
+    const raisesAt =
+      lastTurn.kind === "trace"
+        ? lastTurn.checkpoints.findIndex((c) => c.check.kind === "raises")
+        : -1;
+    check(
+      "exception spellings",
+      await traceMarks(ERRORS, "drills/fails-on-last-turn", raisesAt, [
+        "an index error on line 4",
+        "IndexError: list index out of range (line 4)",
+        "raises IndexError, line 4",
+        "KeyError on line 4",
+        "Index on line 4",
+        "Error on line 4",
+      ]),
+      "right right right wrong wrong wrong",
+    );
+    const onePast = at(ERRORS, "drills/one-past-the-end").item;
+    if (onePast.kind !== "predict") throw new Error("one-past-the-end is not a predict drill");
+    const outcomes = await Promise.all(
+      ["an IndexError", "Index Error", "Error"].map((exception) =>
+        fresh.submit({
+          subconceptId: ERRORS,
+          ref: onePast.ref,
+          answer: {
+            kind: "predict",
+            outcome: { kind: "raises", exception, stdout: onePast.expected.stdout },
+            followUps: [],
+          },
+          durationMs: 0,
+        }),
+      ),
+    );
+    check(
+      "predicted exception spellings",
+      outcomes.map((r) => r.parts[0]?.mark).join(" "),
+      "right right wrong",
+    );
+
+    // Counts in words.
+    check(
+      "counts",
+      await traceMarks("dsa.stacks.monotonic-stack", "drills/next-cheaper", 1, [
+        "3 times",
+        "three",
+        "4 times",
+        "3.5",
+      ]),
+      "right right wrong wrong",
+    );
+
+    // Exact cells: the row's unit, a scale word, ways of writing no value, "and" in a list.
+    const cells = async (
+      id: string,
+      ref: string,
+      column: string,
+      typed: (string | undefined)[],
+    ) => {
+      const { s, item } = at(id, ref);
+      if (item.kind !== "table") throw new Error(`${ref} is not a table`);
+      const r = await fresh.submit({
+        subconceptId: s.id,
+        ref: item.ref,
+        answer: {
+          kind: "table",
+          rows: item.table.rows.map((_, i) => ({ [column]: typed[i] ?? "" })),
+        },
+        durationMs: 0,
+      });
+      return typed
+        .flatMap((t, i) =>
+          t === undefined ? [] : [r.parts.find((p) => p.id === `row-${i + 1}.${column}`)?.mark],
+        )
+        .join(" ");
+    };
+    const BLOB = "system-design.building-blocks.blob-storage-and-cdn";
+    check(
+      "cells with the row's unit and a scale word",
+      await cells(BLOB, "drills/resume-parts", "answer", [
+        undefined,
+        "560 MB",
+        undefined,
+        "960 GB",
+        "1.46k",
+      ]),
+      "right wrong right",
+    );
+    check(
+      "a scale word on a wrong number",
+      await cells(BLOB, "drills/resume-parts", "answer", [
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "1.4k",
+      ]),
+      "wrong",
+    );
+    const RACE = "system-design.processes-and-threads.race-conditions-and-mutual-exclusion";
+    check(
+      "no value for none yet",
+      await cells(RACE, "drills/lost-deposit", "b", ["none"]),
+      "right",
+    );
+    check(
+      "no value is not No",
+      await cells(RACE, "drills/hundred-each", "answer", [
+        undefined,
+        undefined,
+        undefined,
+        "none",
+        "no",
+      ]),
+      "wrong right",
+    );
+    const DB = "system-design.technology-deep-dives.core-databases-in-depth";
+    check(
+      "25. postings in document order",
+      await cells(DB, "drills/inverted-index", "answer", [undefined, "A and C", "B, A"]),
+      "right wrong",
+    );
+
+    // Trigger words: a plural typed singular still names the deciding word.
+    const plural = allItems("trigger").flatMap(({ s, item }) =>
+      asksForWords(item.prompt)
+        ? item.statements.flatMap((st, i) => {
+            const phrase = decidingPhrases(st).find((p) =>
+              /^[a-z]{4,}s$/i.test(p.split(" ").at(-1) ?? ""),
+            );
+            return phrase ? [{ s, item, i, phrase }] : [];
+          })
+        : [],
+    )[0];
+    if (!plural) throw new Error("no trigger statement has a plural deciding word");
+    const words = [plural.phrase.replace(/s$/, ""), "xylophone quartz"];
+    const triggers = await Promise.all(
+      words.map((w) =>
+        fresh.submit({
+          subconceptId: plural.s.id,
+          ref: plural.item.ref,
+          answer: {
+            kind: "trigger",
+            statements: plural.item.statements.map((st, i) => ({
+              choice: st.answer,
+              words: i === plural.i ? w : "",
+            })),
+          },
+          durationMs: 0,
+        }),
+      ),
+    );
+    check(
+      `deciding words "${words[0]}" for "${plural.phrase}"`,
+      triggers
+        .map((r) => r.parts.find((p) => p.id === `statement-${plural.i + 1}.words`)?.mark)
+        .join(" "),
+      "right wrong",
+    );
+
+    mode(
+      "variations of a right answer",
+      "the report's two answers are right, the output note shows on its own part only, and near misses, the mistakes items teach and wrong values in a right form stay wrong",
       seen.join("; "),
       ok,
     );

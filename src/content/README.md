@@ -296,7 +296,7 @@ Every subskill needs at least one drill.
 | `check.kind` | Confirms |
 | --- | --- |
 | `stdout` | Everything the program prints, exactly, apart from a final newline. |
-| `value` | `expr` equals `expected` (a Python expression) under `==`, with numbers of the same type: `3` does not match `3.0`, and `1` does not match `True`. With `at`, it is read at a point in the run; without `at`, in `main.py`'s globals after the run. |
+| `value` | `expr` equals `expected` (a Python expression) under `==`, with numbers of the same type: `3` does not match `3.0`, and `1` does not match `True`. With `at`, it is read at a point in the run; without `at`, in `main.py`'s globals after the run. The optional `accept` lists other answers marked right, as Python values; see below. |
 | `runs` | How many times the run reaches `line` (of `file`, default `main.py`), counted just before the line runs, only where the optional `when` is true: `{ kind: "runs", line: 5, expected: 10 }`. A `when` that raises on every hit, such as one naming a variable that does not exist yet, fails the check instead of counting 0. A `for` header is reached once per turn and once more when the loop runs out, so count a line in the body instead. Use it for "how many times does the inner body run" and to make the player derive a bound. |
 | `raises` | The run ends with `exception`, optionally on `line` of `file`. |
 | `judged` | Nothing runs: for complexity, fixes and other answers with no runtime value. Run a changed program yourself to confirm the answer. |
@@ -316,6 +316,15 @@ Every subskill needs at least one drill.
 
 The value after each turn of a `for` loop is the value at its header, before the header runs, from the second hit on: `at: { line: 3, when: "loop_index(3) >= 1", hit: "all" }`, where line 3 is the header.
 The first hit is before any turn, and the last is after the final turn.
+
+Ask for what you check, and check what you ask.
+A player answers the question in front of them, so the check must take every form that question allows.
+"Which branch sets `label`?" is answered with a branch, not with the conditions that pick it; "Is `x` already in `seen`?" is answered yes or no; "Which names are local?" does not ask for an order.
+When `expected` records something else, either change `expr` to give what the question asks, or list the other right answers in `accept`, as Python values: `accept: ["'elif'"]` beside `expected: "(False, True, 'second')"`.
+The marker already takes the usual variations (`yes` for True, `x and rate`, `the elif`, a set without braces, `line 7`), so `accept` is for a different form of the answer, not a different spelling.
+Nothing runs an `accept` entry, so each must follow from `expected` and the question; the checker only confirms it is a value that differs from `expected` and the entries before it.
+Never accept the mistake the item teaches: no list where the item is about a list against a tuple, and no order-free answer where the order is the point.
+When a question asks for something no value can hold, such as "why", reword it to ask for the value the check reads, and keep the reason in `answer`.
 
 Compare values, not text: `expected: "{4, 7, 1}"` passes when the set is `{1, 4, 7}`.
 Numbers must match in type inside sets and dict keys too: `{1}` does not match `{True}` or `{1.0}`.
@@ -463,6 +472,7 @@ These are answer tables.
 - A column is marked `exact` (the app compares the typed answer), `choice` (the player picks one of `options`) or `judged` (the judge compares a typed answer).
 - Every row has a cell for every column.
 - `exact` matching ignores case, spacing, thousands commas and a final full stop (`normaliseExact` in `schema.ts`), so `"27,000"` already accepts `"27000"`.
+  The app also takes a unit the row or label names (`560 MB`), a scale word (`60k`) and `and` for the last comma of a list, so `accept` is for answers that differ in substance, such as `"150 or 130"` for `"130 or 150"`.
   `accept` lists genuinely different answers allowed in an `exact` or `choice` column, as `{ status: ["404"] }`; the checker rejects one that already matches.
 - Put every premise an answer depends on in the drill prompt or the row: stickiness, retries, time budgets, pool sizes, tie-breaking.
 - `exact` and `choice` cells are right or wrong.
@@ -727,6 +737,7 @@ questions: {
 - Counting how often a line runs with `expr: "1"` and `expected: "[1] * 15"`; use a `runs` check.
 - Writing a drill whose function and input format match a LeetCode problem in your table.
 - Reading a value `before` a line when the question asks about it after the line.
+- A check that wants something its question does not ask for: a tuple of conditions for "Which branch?", a count for "Does it clash?", a value for "Why?".
 - Writing `expected: "3"` when the run gives `3.0`.
 - Giving the exception message in an answer: give the type only.
 - A trigger drill with no distractor, or a distractor whose `subconcept` is not a content id in `map.ts`.

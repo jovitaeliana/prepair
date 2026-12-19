@@ -111,14 +111,22 @@ Read first folds to one line with its count; it starts folded once every row in 
 A drill, exercise or question row is complete once some attempt at it scored every part right (`completed`); an attempt with an unmarked part never completes it.
 Section percentages, the header total, "Continue", the recall match unlock and the notes nudge follow from that; the row shows the best score.
 
+A part is right when the answer shows the player knows what the question asks; how they typed it counts only where the form is what the item teaches.
+The marker takes the usual variations of a right answer everywhere, and a check records the other forms its own question allows (`accept`, see `src/content/README.md`).
+It never takes a form that is the mistake an item teaches: a list for a tuple, `2` for `2.0`, a quoted string in printed output, a tuple's values printed without its brackets.
+
 Per kind:
 
 - `trace`: one text box per checkpoint; `input` says what it takes (`output`, `value`, `count`, `exception`, `exception-line` or free `text`).
   Send `{ kind: "trace", checkpoints: string[] }`, with "" for unanswered.
   An empty `output` answer means "prints nothing".
-  A `value` is compared as Python prints it, and also taken as people write it in words: `count = 2`, `i = 3, count = 2`, `5 and 3`, or bare words for strings.
+  A `value` is compared as Python prints it, and also taken as people write it in words: `count = 2`, `i = 3, count = 2`, `5 and 3`, `4, then 7`, bare words for strings (`elif`, `[d, r]`), a set or dict without its braces (`ana, raj`, `A 0, B 5`), `yes` and `no` for True and False, `three` or `once` for a number, `module` for `<module>`, `empty` for an empty container and `inf` for infinity.
+  Backticks, a leading `the` or `only`, `line` or `index` before a number, a final full stop and an explanation after a colon do not count.
+  A check's `accept` values are right too.
   A wrong value gets one plain reason (not a value, a list for a tuple, an int for a float), and the result gives the recorded value as Python prints it (`recordedValue`) beside the recorded prose.
-  `exception-line` checks the line too, as in `IndexError, line 4`; exception names ignore case.
+  `exception-line` checks the line too, as in `IndexError, line 4`; exception names ignore case and spacing (`index error`) and may come with a message or `raises` in front.
+  A `count` may say `times` (`3 times`), and `never` or `none` is 0.
+  An `output` that writes commas where `print` puts spaces between values (`1, 10, 2.5, second`) is right, with a note giving the exact output; every value must still be as printed.
 - `predict`: the outcome (`prints` with stdout, or `raises` with the exception and what printed first, or null for unanswered), then one answer per follow-up.
   A follow-up with `asks: "outcome"` comes with its `edit`: show the changed program and take an outcome.
   One with `asks: "edit"` takes `{ kind: "edit", line, replacement, file? }`, which the engine runs; it may replace one line, or as many as the recorded change has.
@@ -130,6 +138,8 @@ Per kind:
 - `table`: one cell per column per row; `choice` columns are pickers.
   Send `{ kind: "table", rows: Record<columnId, string>[] }`.
   An `exact` cell may leave out what its column's label says (`3` for `ACK 3` under "ACK sent", `75 s` for 75 under "TTL left (s)"), and any way of writing no value (`-`, `nothing`, `no ACK`) matches a recorded `None`.
+  A number may carry the unit or noun its row asks for (`560 MB` for "How many MB ...") and a scale word (`60k`), and `and` may stand for the last comma of a list; a unit the row does not name (`560 GB`) stays wrong.
+- Deciding words match without regard to plurals, small words such as `with` or `as`, or `O(...)` around a bound.
 - `multipleChoice`: `options` come in a new random order on every `getDrills`; send the chosen option's text.
 - `form` and `written`: free text, marked by the judge.
 
