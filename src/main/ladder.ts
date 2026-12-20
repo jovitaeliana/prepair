@@ -99,7 +99,7 @@ const AttemptSchema = z.union([
     ...base,
     kind: z.literal("placement-choice"),
     track: TrackSchema,
-    choice: z.enum(["play", "decline"]),
+    choice: z.enum(["play", "decline", "retake"]),
   }),
 ]) satisfies z.ZodType<Attempt>;
 

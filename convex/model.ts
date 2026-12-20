@@ -79,7 +79,7 @@ export const attempt = v.union(
     ...stamp,
     kind: v.literal("placement-choice"),
     track,
-    choice: v.union(v.literal("play"), v.literal("decline")),
+    choice: v.union(v.literal("play"), v.literal("decline"), v.literal("retake")),
   }),
 );
 

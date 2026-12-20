@@ -2,7 +2,8 @@
 // placement.
 // Also reachable from Settings. Finishing saves the name and character (the account's when signed
 // in, this computer's otherwise, so a later first sign-in starts from them) and marks setup done.
-// Skipping placement declines it in every track that offers it, for good and for the account.
+// Skipping placement declines it in every track that offers it, for the account. A track whose
+// placement is finished or declined offers a retake, which puts its first probe back on offer.
 import { useState } from "react";
 import { GAMES, PLACEMENT_TIERS } from "../../../shared/ladder";
 import type { CharacterId, Tier, Track } from "../../../shared/view-models";
@@ -13,6 +14,7 @@ import { ClaudeChecks, ClaudeGuidance } from "../components/Claude";
 import { Emblem } from "../components/Rank";
 import {
   declinePlacement,
+  retakePlacement,
   saveIdentity,
   startRankedGame,
   useAccountState,
@@ -60,13 +62,30 @@ export function Setup() {
     }
   }
 
+  /** Puts the track's placement back on offer and shows it; setup stays open. */
+  async function retake(t: Track) {
+    if (starting) return;
+    setStarting(true);
+    setError(null);
+    try {
+      await retakePlacement(t);
+      setTrack(t);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setStarting(false);
+    }
+  }
+
   const next = (
     <button type="button" className="btn primary big" onClick={() => setStep(step + 1)}>
       Next
     </button>
   );
   // Placement per track while main offers it; a track it is not offered in starts where it is.
-  const offered = (["dsa", "system-design"] as const).filter((t) => ranked?.tracks[t].placement);
+  const tracks = ["dsa", "system-design"] as const;
+  const offered = tracks.filter((t) => ranked?.tracks[t].placement);
+  const retakable = tracks.filter((t) => ranked?.tracks[t].placementRetake);
   const shownTrack = offered.includes(track) ? track : (offered[0] ?? "dsa");
   const placement = ranked?.tracks[shownTrack].placement ?? null;
   const parts = GAMES.placement;
@@ -194,6 +213,21 @@ export function Setup() {
               </div>
             ) : (
               <p className="muted">No placement on offer.</p>
+            )}
+            {retakable.length > 0 && (
+              <div className="row">
+                {retakable.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    className="btn sm"
+                    disabled={starting}
+                    onClick={() => void retake(t)}
+                  >
+                    Retake {trackLabel(t)} placement
+                  </button>
+                ))}
+              </div>
             )}
             {error && (
               <p className="minus" role="alert">

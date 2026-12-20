@@ -194,9 +194,11 @@ export type Attempt =
   | (GameStamp & { phase: "end"; results: PartScore[] })
   /**
    * The player's answer to placement on offer in a track (0.2.1 on): "play" ahead of a probe the
-   * old rule would refuse (see TrackGames.placementNext), "decline" to keep the rank held for good.
+   * old rule would refuse (see TrackGames.placementNext), "decline" to keep the rank held, and
+   * "retake" (0.2.3 on) to have placement offered again from its first probe once it is finished
+   * or declined.
    */
-  | (Stamp & { kind: "placement-choice"; track: Track; choice: "play" | "decline" });
+  | (Stamp & { kind: "placement-choice"; track: Track; choice: "play" | "decline" | "retake" });
 
 export type GameAttempt = Extract<Attempt, { phase: "start" | "end" }>;
 
@@ -270,6 +272,9 @@ export function demoteCrossing(track: Track, rank: TrackRank): TrackRank {
   return { tier: below, subtier: 3, rr: DEMOTION_RR };
 }
 
+/** Why nothing ranked happens in system design before systemDesignOpen. */
+export const SYSTEM_DESIGN_CLOSED = "System design opens at DSA Gold 1";
+
 export function systemDesignOpen(dsa: Rank): boolean {
   return compareRanks(dsa, SYSTEM_DESIGN_OPENS) >= 0;
 }
@@ -318,7 +323,8 @@ export interface TrackGames {
   cooldownUntil: number;
   /**
    * The probe placement offers next, until the player has finished placement in the track (a
-   * probe failed, or the top one passed) or declined it. Other attempts in the track leave it.
+   * probe failed, or the top one passed) or declined it. Other attempts in the track leave it,
+   * and a "retake" choice sets it to the first probe again.
    */
   placementOffer: Tier | null;
   /**
@@ -598,7 +604,7 @@ export function gameBlocked(
   const rank = state.ranks[track];
   if (games.open) return "A game is already in progress in this track";
   if (track === "system-design" && !systemDesignOpen(state.ranks.dsa)) {
-    return "System design opens at DSA Gold 1";
+    return SYSTEM_DESIGN_CLOSED;
   }
   switch (kind) {
     case "placement":
@@ -761,7 +767,7 @@ function advance(
 
 /**
  * A placement choice. Ignored while a game is open in the track, so it cannot change that game's
- * result; "play" does nothing once placement is over.
+ * result; "play" does nothing once placement is over, and "retake" nothing while it is on offer.
  */
 function applyChoice(
   state: LadderState,
@@ -770,10 +776,16 @@ function applyChoice(
   const { track } = attempt;
   const games = state.games[track];
   if (games.open) return nothing(state, track);
+  const first = PLACEMENT_TIERS[track][0] ?? null;
   const next: Partial<TrackGames> =
     attempt.choice === "decline"
       ? { placementOffer: null, placementNext: null }
-      : { placementNext: games.placementOffer };
+      : attempt.choice === "play"
+        ? { placementNext: games.placementOffer }
+        : // A retake of placement still on offer changes nothing.
+          games.placementOffer
+          ? {}
+          : { placementOffer: first, placementNext: first };
   return nothing(withGames(state, track, next), track);
 }
 

@@ -50,6 +50,7 @@ import {
   REIMPLEMENT_RR,
   REVIEW_FAIL_RR,
   REVIEW_INTERVALS_DAYS,
+  SYSTEM_DESIGN_CLOSED,
   systemDesignOpen,
   TIERS,
   TRACKS,
@@ -74,6 +75,7 @@ type GameHandlers = Pick<
   | "markDropsSeen"
   | "markResultSeen"
   | "declinePlacement"
+  | "retakePlacement"
 >;
 
 export interface Games {
@@ -247,13 +249,36 @@ export function openGames(deps: GamesDeps): Games {
   }
 
   /**
-   * Runs game starts and placement declines one at a time, so a double click cannot start two
+   * Runs game starts and placement choices one at a time, so a double click cannot start two
    * games, or decline while a probe starts.
    */
   function serializeChoice<T>(task: () => Promise<T>): Promise<T> {
     const run = choiceQueue.then(task);
     choiceQueue = run.catch(() => undefined);
     return run;
+  }
+
+  /**
+   * Records the player's choice about placement in a track, when `applies` says it changes
+   * anything in the state at this moment (it may throw why the choice cannot be made).
+   */
+  function choosePlacement(
+    trackInput: unknown,
+    choice: "decline" | "retake",
+    applies: (state: LadderState, track: Track) => boolean,
+  ): Promise<void> {
+    return serializeChoice(async () => {
+      deps.assertCanWrite();
+      const track = TrackSchema.parse(trackInput);
+      await settle();
+      if (await openGame()) throw new Error("A ranked game is in progress");
+      const at = now();
+      if (!applies(stateAt((await ladder.current()).state, at).state, track)) return;
+      await ladder.record([
+        { id: randomUUID(), at, contentVersion: "", kind: "placement-choice", track, choice },
+      ]);
+      changed();
+    });
   }
 
   function serializeGameFile<T>(task: () => Promise<T>): Promise<T> {
@@ -640,6 +665,7 @@ export function openGames(deps: GamesDeps): Games {
     const dropAt = nextDropAt(games);
     return {
       placement,
+      placementRetake: !games.placementOffer && !closed && openId === null,
       promotion: !promotionBlocked
         ? {
             state: "available",
@@ -937,23 +963,16 @@ export function openGames(deps: GamesDeps): Games {
       },
 
       declinePlacement: (trackInput) =>
-        serializeChoice(async () => {
-          deps.assertCanWrite();
-          const track = TrackSchema.parse(trackInput);
-          await settle();
-          if (await openGame()) throw new Error("A ranked game is in progress");
-          if (!(await ladder.current()).state.games[track].placementOffer) return;
-          await ladder.record([
-            {
-              id: randomUUID(),
-              at: now(),
-              contentVersion: "",
-              kind: "placement-choice",
-              track,
-              choice: "decline",
-            },
-          ]);
-          changed();
+        choosePlacement(trackInput, "decline", (state, track) =>
+          Boolean(state.games[track].placementOffer),
+        ),
+
+      retakePlacement: (trackInput) =>
+        choosePlacement(trackInput, "retake", (state, track) => {
+          if (track === "system-design" && !systemDesignOpen(state.ranks.dsa)) {
+            throw new Error(SYSTEM_DESIGN_CLOSED);
+          }
+          return !state.games[track].placementOffer;
         }),
 
       async markDropsSeen() {

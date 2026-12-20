@@ -26,6 +26,13 @@
 // - A decline is not kept for good: placement is offered again after a restart, or on the
 //   account's other computer; a decline while a game is open changes its result; the server and
 //   the app fold the choice differently: "one account, two computers".
+// - Retaking placement (0.2.3): a retake is offered while placement is on offer, in a track that
+//   is not open yet or during a game; it does not put the first probe back, or changes the rank
+//   before a probe is played; clicked twice it is recorded twice; the retaken probe's result does
+//   not replace the rank, also with a lower one; Setup does not show the offer after the click:
+//   "placement". The server refuses the choice or folds it differently from the app, the other
+//   computer is not offered the probe, or an inactive computer can retake: "one account, two
+//   computers".
 // - A game view names its subconcept, pattern or item, or carries a ref, hidden test or answer:
 //   "placement" and "promotion pass".
 // - The promotion game opens below 100 RR in subtier 3, a pass does not promote, exactly 80 percent
@@ -577,7 +584,56 @@ test("placement", async () => {
   const snapshot = await ladderOf(p);
   assert.equal(rankText(snapshot), "silver 1 0");
   assert.ok(snapshot.myActivity.some((a) => a.event.kind === "game" && a.event.passed));
+
+  // Placement is over, so it can be retaken, from Setup; system design is not open at Silver.
+  assert.equal(status.tracks.dsa.placementRetake, true);
+  assert.equal(status.tracks["system-design"].placementRetake, false);
+  await assert.rejects(
+    page.evaluate(() => window.prepair.retakePlacement("system-design")),
+    /System design opens/,
+  );
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Run setup again" }).click();
+  await page.getByRole("button", { name: "Placement", exact: true }).click();
+  await page.getByText("No placement on offer.").waitFor();
+  assert.equal(await page.getByRole("button", { name: /^Retake/ }).count(), 1);
+  await shot(p, "place-retake-offer");
+  await page.getByRole("button", { name: "Retake DSA placement" }).click();
+  await probes.waitFor();
+  assert.match((await probes.textContent()) ?? "", /Bronze probe4 parts, 10 minPass: Silver 1/);
+  assert.equal(await page.getByRole("button", { name: /^Retake/ }).count(), 0);
+  await shot(p, "place-retaken");
+  status = await ranked(p);
+  assert.deepEqual(status.tracks.dsa.placement?.probes.slice(0, 2), ["bronze", "silver"]);
+  assert.equal(status.tracks.dsa.placementRetake, false);
+  assert.equal(rankText(await ladderOf(p)), "silver 1 0", "the rank stays until a probe is played");
+  // A second retake while it is on offer records nothing.
+  await page.evaluate(() => window.prepair.retakePlacement("dsa"));
+  const retakes = () =>
+    logOf(p).filter((a) => a.kind === "placement-choice" && a.choice === "retake").length;
+  assert.equal(retakes(), 1);
+  // The retaken probe, ended blank, replaces Silver 1 with Bronze 1, and ends placement again.
+  await page.getByRole("button", { name: "Start DSA placement" }).click();
+  await page.getByTestId("game").waitFor();
+  assert.equal((await ranked(p)).tracks.dsa.placementRetake, false, "no retake during a game");
+  await assert.rejects(
+    page.evaluate(() => window.prepair.retakePlacement("dsa")),
+    /in progress/,
+  );
+  await endGameNow(p);
+  assert.equal(await outcome(p), "placed");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+  status = await ranked(p);
+  assert.equal(status.tracks.dsa.placement, null);
+  assert.equal(status.tracks.dsa.placementRetake, true);
+  assert.equal(rankText(await ladderOf(p)), "bronze 1 0");
+  assert.equal(retakes(), 1);
   await quit(p);
+  passed(
+    "retake placement",
+    "after placement ended at Silver 1, Setup offered a retake of DSA only; it put the Bronze probe back and kept Silver 1; a second retake and one during the game recorded nothing; the probe ended blank placed at Bronze 1",
+  );
   passed(
     "placement",
     `Setup offered placement; the bronze probe ${result.percent}% passed to Silver 1 and offered the Silver probe, ended blank, which placed at Silver 1; a double click on lock-in moved one part; views carried no labels`,
@@ -1662,6 +1718,39 @@ test("one account, two computers", async () => {
   passed(
     "decline follows the account",
     "a decline on one computer reached the server once and the other computer, which offered no placement after a restart and kept Silver 1",
+  );
+
+  // Gus retakes placement on the active computer: the inactive one cannot, the server keeps the
+  // choice, and the other computer offers the first probe again. He still holds Silver 1.
+  await assert.rejects(
+    pageOf(M1).evaluate(() => window.prepair.retakePlacement("dsa")),
+    /inactive/,
+  );
+  await pageOf(M2).evaluate(() => window.prepair.retakePlacement("dsa"));
+  assert.equal((await ranked(M2)).tracks.dsa.placement?.tier, "bronze");
+  await untilCondition(
+    async () => (await ranked(M1)).tracks.dsa.placement?.tier === "bronze",
+    "M1 to see the retake",
+  );
+  assert.equal(rankText(await ladderOf(M1)), "silver 1 0");
+  await untilCondition(
+    () =>
+      table("attempts").filter(
+        (a) => a.player === gus._id && (a.attempt as Attempt).kind === "placement-choice",
+      ).length === 2,
+    "the server to hold the retake",
+  );
+  const serverGames = table("playerState").find((r) => r.player === gus._id)?.games as
+    | { track: string; placementOffer: string | null }[]
+    | undefined;
+  assert.equal(
+    serverGames?.find((g) => g.track === "dsa")?.placementOffer,
+    "bronze",
+    "the server folds the retake to the first probe",
+  );
+  passed(
+    "retake follows the account",
+    "a retake was refused on the inactive computer; on the active one it reached the server, whose state offers the Bronze probe, and the other computer, which kept Silver 1",
   );
 
   // Replaying the log under the rules gives the same state and standing.

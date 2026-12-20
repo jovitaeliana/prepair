@@ -233,6 +233,11 @@ export interface TrackRanked {
    * defence closed (opensAt null).
    */
   placement: { tier: Tier; probes: Tier[]; minutes: number; passPercent: number } | null;
+  /**
+   * Placement is finished or declined here and can be offered again (retakePlacement): false
+   * while it is on offer, in a track that is not open yet, and while a game is in progress.
+   */
+  placementRetake: boolean;
   /** The promotion game out of the tier held. */
   promotion: GameOffer;
   /**
@@ -511,11 +516,18 @@ export interface PrepairInvoke {
   /** The weekly drops in RankedStatus have been shown: they leave `drops`. */
   markDropsSeen(): Promise<void>;
   /**
-   * Declines placement in the track for good: the player keeps the rank held, and no computer
-   * of the account offers it again. Does nothing when placement is not on offer. Fails on an
+   * Declines placement in the track: the player keeps the rank held, and no computer
+   * of the account offers it again until a retake. Does nothing when placement is not on offer. Fails on an
    * inactive computer and while a game is in progress.
    */
   declinePlacement(track: Track): Promise<void>;
+  /**
+   * Offers placement in the track again, from its first probe, after it was finished or
+   * declined. The rank held stays until a probe's result replaces it, and the player may decline
+   * again. Does nothing while placement is on offer. Fails on an inactive computer, while a game
+   * is in progress and in a track that is not open yet.
+   */
+  retakePlacement(track: Track): Promise<void>;
   /**
    * Saves the LeetCode username where name and character are kept ("" clears it), then asks
    * LeetCode whether the user exists. The username is saved whatever LeetCode answers. Fails like

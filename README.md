@@ -189,6 +189,9 @@ The rules are in `src/shared/ladder.ts`, with every number a named constant at t
 - Placement is offered per track until the player has finished it (a probe failed, or the top one passed) or declined it, also to a player who has played there; probes start at the lowest tier with content, and a passed probe offers the next.
   A probe's result replaces the rank held (tier, subtier and RR 0); solved items and mastered subconcepts stay, and paid items still pay nothing.
   Declining is a `placement-choice` attempt in the log, so it follows the account to every computer; skipping placement in setup declines it in every track that offers it.
+  Placement that is finished or declined can be retaken (0.2.3): a "retake" choice, also in the log, offers the track's first probe again.
+  The rank held stays until a probe's result replaces it, with a lower rank too, and the player may decline again.
+  A retake is not on offer while placement is, in system design before it opens, or during a game; an app older than 0.2.3 skips the choice in a synced log, so it shows the rank from before the retake until it updates.
   A probe the old rule would refuse (any other attempt in the track cleared `placementNext`, which logs from before 0.2.1 still fold by) is preceded by a "play" choice, so those logs fold to exactly the ranks they did.
   While placement is on offer in a track, its promotion game and rank defence wait; the weekly drop does not.
 - Each track has a weekly clock from its last ranked work (RR earned, or a ranked game ended).
@@ -205,7 +208,7 @@ The renderer calls (all types in `src/shared/ipc.ts`):
 
 | Call | Gives |
 | --- | --- |
-| `getRanked()` and the `rankedChanged` event | Per track: placement on offer, the promotion game (available, cooling down until, or locked and why), the rank defence (available, or when it opens), the next weekly drop, drops not yet shown, the placed tier; the game in progress, the last result, and the due list for Today. |
+| `getRanked()` and the `rankedChanged` event | Per track: placement on offer or open to a retake, the promotion game (available, cooling down until, or locked and why), the rank defence (available, or when it opens), the next weekly drop, drops not yet shown, the placed tier; the game in progress, the last result, and the due list for Today. |
 | `startGame(track, kind)` | The new game's view: parts, each part's item without its ref, time left. |
 | `getGame()` | The game in progress, resumed; finishes one that ran out first. |
 | `answerGamePart(gameId, part, answer)` | Saves an answer; it can change until the end. |
@@ -214,7 +217,8 @@ The renderer calls (all types in `src/shared/ipc.ts`):
 | `markResultSeen(gameId)` | The result has been shown: it leaves `lastResult`. |
 | `startDue(dueId)`, `runDueCode(...)`, `submitDue(dueId, answer)` | A due reimplementation or review, unlabelled, and its marks, RR change and rank. |
 | `markDropsSeen()` | Clears the drops `getRanked` lists as not yet shown. |
-| `declinePlacement(track)` | Declines placement in the track for good, keeping the rank held. |
+| `declinePlacement(track)` | Declines placement in the track, keeping the rank held. |
+| `retakePlacement(track)` | Offers placement in the track again, from its first probe, once it is finished or declined. |
 
 The standing's `defenceInDays` is the days until the next weekly drop, once three or fewer.
 
@@ -232,6 +236,7 @@ The screens (direction B of `design/mocks/games`):
   Today lists weekly drops that happened while the player was away until dismissed (`markDropsSeen`).
   Placement also offers "Keep <rank>", which declines it.
   Setup's last step offers placement per track; Skip placement declines it.
+  For a track whose placement is finished or declined it has "Retake <track> placement", which puts the first probe back on offer.
 - Due work (`screens/Due.tsx`, its state in `due.ts`) opens from Today as a queue in the same rail layout, with the sidebars locked while it is open; each item shows its marks, RR change and rank inline once submitted, and nothing is recorded before that, so leaving costs nothing.
 
 ### Sign-in
