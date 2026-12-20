@@ -877,7 +877,11 @@ const typedCases: { typed: string; expected: string; ok: boolean; reason?: boole
   { typed: "empty list", expected: "set()", ok: false },
   { typed: "[1, 1]: the top row", expected: "[1, 1]", ok: true },
   { typed: "line 7", expected: "7", ok: true },
-  { typed: "[d, r], then [k]", expected: "[['d', 'r'], ['k']]", ok: true },
+  { typed: "['d', 'r'], then ['k']", expected: "[['d', 'r'], ['k']]", ok: true },
+  // Inside brackets a string needs its quotes.
+  { typed: "[d, r], then [k]", expected: "[['d', 'r'], ['k']]", ok: false },
+  { typed: "[d, r]", expected: "['d', 'r']", ok: false },
+  { typed: "{ana, raj}", expected: "{'ana', 'raj'}", ok: false },
   { typed: "['Leeds', 'Selby'], tuple", expected: "(('Leeds', 'Selby'), 'tuple')", ok: false },
   { typed: "2.", expected: "2", ok: false, reason: true },
 ];
@@ -1357,7 +1361,7 @@ describe("failure modes from the review", () => {
     const listParts = answers.flatMap((a, i) => (a ? [r.parts[i]?.mark] : []));
     mode(
       "typed answers",
-      "a list without brackets, true/false/none, a bare word for a string, `name = value`, values listed in words, yes/no, number words, the module frame, sets and dicts without braces, inf, empty, `line 7` and a value before an explanation are right; a tuple for a list, int for float, True for 1, unquoted strings, a duplicate in a set and a wrong value in words stay wrong",
+      "a list without brackets, true/false/none, a bare word for a string, `name = value`, values listed in words, yes/no, number words, the module frame, sets and dicts without braces, inf, empty, `line 7` and a value before an explanation are right; a tuple for a list, int for float, True for 1, unquoted strings inside brackets, a duplicate in a set and a wrong value in words stay wrong",
       `cases that disagree: ${wrong.length ? wrong.join("; ") : "none"}; ${s.id} ${item.ref.id} list checkpoints typed without brackets: ${listParts.join(", ")}`,
       wrong.length === 0 && listParts.length > 0 && listParts.every((m) => m === "right"),
     );

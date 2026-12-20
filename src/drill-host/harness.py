@@ -480,37 +480,17 @@ SPELLINGS = {"true": True, "false": False, "none": None, "inf": math.inf, "infin
 
 
 class Spellings(ast.NodeTransformer):
-    """Reads `true`, `false`, `none` and `inf` as the constants, and a bare word inside brackets,
-    such as `[d, r]`, as a string. A called name stays a name: `set()` is not the word set."""
-
-    def __init__(self):
-        self.depth = 0
-
     def visit_Name(self, node):
-        word = node.id.lower()
-        if word in SPELLINGS:
-            return ast.copy_location(ast.Constant(SPELLINGS[word]), node)
-        if self.depth > 0 and node.id not in SAFE_CALLS:
-            return ast.copy_location(ast.Constant(node.id), node)
+        if node.id.lower() in SPELLINGS:
+            return ast.copy_location(ast.Constant(SPELLINGS[node.id.lower()]), node)
         return node
-
-    def visit_Call(self, node):
-        node.args = [self.visit(a) for a in node.args]
-        return node
-
-    def container(self, node):
-        self.depth += 1
-        self.generic_visit(node)
-        self.depth -= 1
-        return node
-
-    visit_List = visit_Tuple = visit_Set = visit_Dict = container
 
 
 def parse_value(text):
     """A typed answer as a Python value: a literal, or one of SAFE_CALLS on literals, such as
-    `set()` or `float("inf")`. `true`, `false`, `none` and `inf` mean the constants, and a bare
-    word inside brackets is a string. Raises ValueError for anything else."""
+    `set()` or `float("inf")`. `true`, `false`, `none` and `inf` mean the constants. Raises
+    ValueError for anything else, a bare word inside brackets included: `[d, r]` is not
+    `['d', 'r']`."""
     try:
         tree = ast.parse(text.strip(), mode="eval")
     except SyntaxError as e:

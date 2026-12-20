@@ -120,7 +120,7 @@ Per kind:
 - `trace`: one text box per checkpoint; `input` says what it takes (`output`, `value`, `count`, `exception`, `exception-line` or free `text`).
   Send `{ kind: "trace", checkpoints: string[] }`, with "" for unanswered.
   An empty `output` answer means "prints nothing".
-  A `value` is compared as Python prints it, and also taken as people write it in words: `count = 2`, `i = 3, count = 2`, `5 and 3`, `4, then 7`, bare words for strings (`elif`, `[d, r]`), a set or dict without its braces (`ana, raj`, `A 0, B 5`), `yes` and `no` for True and False, `three` or `once` for a number, `module` for `<module>`, `empty` for an empty container and `inf` for infinity.
+  A `value` is compared as Python prints it, and also taken as people write it in words: `count = 2`, `i = 3, count = 2`, `5 and 3`, `4, then 7`, a bare word for a string on its own (`elif`; inside brackets a string needs its quotes, so `[d, r]` is not `['d', 'r']`), a set or dict without its braces (`ana, raj`, `A 0, B 5`), `yes` and `no` for True and False, `three` or `once` for a number, `module` for `<module>`, `empty` for an empty container and `inf` for infinity.
   Backticks, a leading `the` or `only`, `line` or `index` before a number, a final full stop and an explanation after a colon do not count.
   A check's `accept` values are right too.
   A wrong value gets one plain reason (not a value, a list for a tuple, an int for a float), and the result gives the recorded value as Python prints it (`recordedValue`) beside the recorded prose.
