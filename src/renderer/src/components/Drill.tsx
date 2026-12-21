@@ -330,27 +330,18 @@ function Trace({ view, draft, set, locked, result, actions }: KindProps<"trace">
 // ---------------------------------------------------------------------------------------------
 // Predict
 
-/**
- * Follow-ups that ask about part of the output ("what is printed last?"). The engine marks the
- * whole output, so the box says so.
- */
-const ASKS_PART = /\b(last line|printed last|first line|does line \d+ print|before the error)\b/i;
-
 /** What a program does: prints, or raises after printing. Null is not answered yet. */
 function OutcomeIn({
   value,
   onChange,
   disabled,
   name,
-  partial,
 }: {
   value: OutcomeAnswer | null;
   onChange: (value: OutcomeAnswer) => void;
   disabled: boolean;
   /** Unique per pane, for the radio group and the labels. */
   name: string;
-  /** The question asks about part of the output. */
-  partial: boolean;
 }) {
   const kind = value?.kind ?? null;
   const stdout = value?.stdout ?? "";
@@ -387,7 +378,6 @@ function OutcomeIn({
       )}
       <span className="sub">
         {kind === "raises" ? "Whole output before the error" : "Whole output"}
-        {partial && ", every line, not only the one asked about"}
       </span>
       <TextIn
         label={`${name}: output`}
@@ -458,7 +448,6 @@ function FollowUp({
             name={name}
             value={value?.kind === "edit" ? null : value}
             disabled={locked}
-            partial={ASKS_PART.test(followUp.question)}
             onChange={put}
           />
         </>
@@ -545,7 +534,6 @@ function Predict(props: KindProps<"predict">) {
             name="Outcome"
             value={draft.outcome}
             disabled={locked}
-            partial={false}
             onChange={(outcome) => set({ ...draft, outcome })}
           />
           <PartMark part={partOf(result, "outcome")} expected={reveal?.expected} />

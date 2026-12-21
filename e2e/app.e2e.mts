@@ -1406,7 +1406,7 @@ test("every Hash Tracking drill plays, wrong then right, and finishing them open
   await sidebar().getByRole("button", { name: "Close sidebar" }).click();
 });
 
-test("predict follow-ups: a changed program to predict, and a partial question asks for the whole output", async () => {
+test("predict follow-ups: a changed program to predict", async () => {
   // An outcome follow-up shows the changed program, with the changed line marked.
   await openSubconcept("Binary Search Basics");
   await openRef("drills/stuck-loop");
@@ -1415,17 +1415,6 @@ test("predict follow-ups: a changed program to predict, and a partial question a
   await followUps.locator("details.changed summary").click();
   await followUps.locator(".listing .hl").first().waitFor();
   await playOpen(BINARY_SEARCH, false, "drill-predict-follow-ups");
-
-  // "What is the last line printed now?" is marked on the whole output, and says so.
-  await openSubconcept("Strings, Lists and Tuples");
-  await openRef("drills/what-comes-back");
-  const partial = drill()
-    .locator('[data-part^="follow-up-"]')
-    .filter({ hasText: "last line printed" });
-  await showStepWith('[data-step^="follow-up-"]', partial);
-  await partial.getByText("Whole output, every line, not only the one asked about").waitFor();
-  await partial.scrollIntoViewIfNeeded();
-  await capture("drill-predict-whole-output");
 });
 
 test("system design drills and questions play: a table, multiple choice and a form", async () => {
