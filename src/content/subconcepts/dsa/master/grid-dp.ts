@@ -357,7 +357,7 @@ export default {
       title: "One row and an overwritten diagonal",
       subskills: ["fill-order"],
       prompt: [
-        "`deletions(a, b)` tries to find the fewest character deletions needed to make `a` and `b` equal using one row: `row[j]` holds the cell above until it is overwritten with the current one.",
+        "`deletions_row(a, b)` tries to find the fewest character deletions needed to make `a` and `b` equal using one row: `row[j]` holds the cell above until it is overwritten with the current one.",
         "Give the output without running the code.",
       ],
       program: py`

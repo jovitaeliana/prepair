@@ -610,7 +610,7 @@ export default {
         {
           question: "How many times does line 30 run across both calls in total?",
           answer:
-            "3 for the small list and 12 for the large one: every word is tried, because none starts with `melt`.",
+            "15: 3 for the small list and 12 for the large one. Every word is tried, because none starts with `melt`.",
           check: { kind: "runs", line: 30, expected: 15 },
         },
         {

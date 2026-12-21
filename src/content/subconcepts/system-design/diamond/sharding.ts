@@ -882,7 +882,7 @@ export default {
         "A ring has positions 0 to 99, and a key belongs to the first point at or clockwise after it, wrapping from 99 to 0. Keys are spread evenly, so a node's share is the number of positions it owns.",
         "Layout 1: nodes A, B, C and D have one point each, at 5, 12, 50 and 90.",
         "Layout 2: each node has three points. A is at 6, 40 and 83; B at 23, 66 and 91; C at 31, 57 and 99; D at 14, 48 and 74.",
-        "Give how many positions each node owns, or write `None` for a node that has left.",
+        "Give how many positions each node owns, or write `Gone` for a node that has left.",
       ],
       table: {
         promptLabel: "Layout",

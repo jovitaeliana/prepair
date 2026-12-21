@@ -652,7 +652,7 @@ export default {
       title: "spread without the hold",
       subskills: ["cooldown"],
       prompt: [
-        "`schedule` pushes the artist straight back onto the heap after playing a song, with no cooldown wait.",
+        "`spread` pushes the artist straight back onto the heap after playing a song, with no cooldown wait.",
         "Give the output without running the code.",
       ],
       program: py`

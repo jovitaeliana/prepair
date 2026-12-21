@@ -739,7 +739,7 @@ export default {
           },
           {
             prompt:
-              "7. Another design: holds have no expiry. Raj tries at minute 30. Write `Never` in Held until when a hold has no expiry.",
+              "7. Another design: holds have no expiry. Raj tries at minute 30. For a hold with no expiry, write `Never` under Held until.",
             cells: {
               holder: "Mia",
               until: "Never",
