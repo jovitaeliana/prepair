@@ -3,7 +3,10 @@
 # prepair
 
 A ranked interview prep ladder for a pair of players.
-macOS desktop app (Electron, React, Convex).
+macOS and Windows desktop app (Electron, React, Convex).
+
+Download it from https://prepair.up.railway.app.
+The [Releases](../../releases) page lists what changed in each version.
 
 ## Run
 
@@ -346,6 +349,8 @@ Each platform is built on its own runner; electron-builder's NSIS target is most
 It needs the `RELEASES_TOKEN` secret (a fine-grained token with Contents read and write on that repo) and the `VITE_CONVEX_URL` repository variable set to the production Convex deployment.
 Sign-in also needs a `VITE_WORKOS_CLIENT_ID` repository variable (the production WorkOS client), passed to both build jobs the way `VITE_CONVEX_URL` is.
 `https://github.com/<owner>/prepair-releases/releases/latest/download/prepair.dmg` and `.../prepair-setup.exe` always serve the newest builds.
+The same job then lists the version's changes as a release of this repository, with a link to the installers.
+`scripts/release/changes.ts` writes the list from the commit titles since the version before: `feat` under New, `fix` under Fixed, `perf` under Faster, every other type under Internal.
 
 ### Signing and first launch
 
@@ -422,6 +427,14 @@ To deploy on Railway, once:
    `site/railway.json` sets the Railpack builder, the `/health` check, and watch paths so only changes under `site/` redeploy it.
 3. Settings, Networking: Generate Domain, or add a custom domain and the DNS record Railway shows.
 4. Open `/download/mac` and `/download/windows` on the new domain; each should start a download once the releases repo has a release.
+
+## Contributing
+
+Pull requests are welcome: fork the repository, branch from `main` and open a pull request against it.
+Give commits and the pull request a conventional-commit title, such as `fix(drills): a string inside brackets needs its quotes`; the Releases page lists each version's changes from those titles.
+`.github/workflows/ci.yml` runs `bun run lint`, `bun run typecheck`, `bun run content:check` (it needs `python3` 3.14) and `bun run test:e2e:drills` on every pull request, so run them first.
+`bun run dev` needs no account: with no `VITE_CONVEX_URL` in `.env.local` the app stays solo.
+The pair, account and games tests bring their own local Convex backend and WorkOS emulator.
 
 ## Layout
 - `src/main`: Electron main process. `notes.ts` owns the notes folder; `notes-sync.ts` syncs notes and reads partner notes; `ladder.ts` the ladder log; `games.ts` ranked games and due work; `auth.ts` the WorkOS sign-in and session; `sync.ts` the signed-in account, upload and pair; `ai.ts` Claude Code and its profile folder (`claude-folder.ts`); `leetcode.ts` the LeetCode check; `updates.ts` and `update-install.sh` the updater.

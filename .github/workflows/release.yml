@@ -1,7 +1,7 @@
 # Builds prepair for macOS and Windows when a version tag (v1.2.3) is pushed, checks each packaged
 # app, and publishes everything as one release of the public releases-only repo, where the landing
-# page and both updaters download from. Nothing is published unless both platforms pass.
-# See "Release" in README.md.
+# page and both updaters download from. Then it lists the version's changes as a release of this
+# repo. Nothing is published unless both platforms pass. See "Release" in README.md.
 #
 # Needs one secret, RELEASES_TOKEN: a fine-grained token with Contents read and write on the
 # releases repo. The VITE_CONVEX_URL (the production Convex deployment) and VITE_WORKOS_CLIENT_ID
@@ -113,7 +113,16 @@ jobs:
   publish:
     needs: [mac, windows]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
+      # Every tag, so the changes since the version before can be listed.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.13
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
@@ -136,3 +145,11 @@ jobs:
           release/latest.json
           release/prepair-setup.exe
           release/latest.yml
+
+      # The installers stay in the releases repo; this repo's release holds the list of changes.
+      - name: List the changes on this repo's Releases page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun scripts/release/changes.ts "$GITHUB_REF_NAME" > changes.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "prepair ${GITHUB_REF_NAME#v}" --notes-file changes.md

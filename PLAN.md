@@ -248,7 +248,7 @@ A public release would need server-side re-grading.
 - Both players get identical content.
 - Subconcepts, concepts, drills, and rubrics are AI-drafted, then frozen in the repo.
   Only the recall conversation is generated live.
-- The drafting source for concepts is the vault at `/Users/wk01/Documents/SecondBrain`, mainly `cs/concepts` (222 notes with tags and a `cluster` field) and `cs/courses`.
+- The drafting source for concepts is the author's notes vault, mainly `cs/concepts` (222 notes with tags and a `cluster` field) and `cs/courses`.
   It already covers Python and OOP, algorithms, operating systems, networking, and databases, which maps onto Bronze to Platinum and the early system design tiers.
 - The vault is one input, not a constraint.
   The curriculum does not have to match it.
