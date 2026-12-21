@@ -1,7 +1,7 @@
 // Ranked games built from existing content: which items a game is made of, chosen from a seed,
 // and the oral defence. Pure (no Electron), so main (src/main/games.ts) builds games with it and
 // scripts can check what each tier can hold.
-import type { Subconcept, Tier, Track } from "../content/schema";
+import type { Program, Subconcept, Tier, Track } from "../content/schema";
 import {
   CUMULATIVE_BELOW_SHARE,
   GAMES,
@@ -9,6 +9,7 @@ import {
   type GamePart,
   type GamePartCategory,
   PART_WEIGHTS,
+  PLACEMENT_MINUTES,
   TIERS,
 } from "../shared/ladder";
 import { type ContentItem, contentItems } from "./items";
@@ -58,6 +59,54 @@ export function candidates(subconcepts: readonly Subconcept[]): Candidate[] {
   );
 }
 
+const codeLines = (program: Program): number =>
+  (typeof program === "string" ? [program] : program.map((file) => file.code))
+    .flatMap((code) => code.split("\n"))
+    .filter((line) => line.trim() !== "").length;
+
+/**
+ * Seconds a player at the item's level is expected to spend on it, from its size: the lines of
+ * code to read or write and the answers to give. An estimate, not a measurement; placement
+ * probes are sized with it (planGame), so a probe's work fits its time.
+ */
+export function itemSeconds(item: ContentItem): number {
+  switch (item.kind) {
+    case "trace":
+      return 5 * codeLines(item.program) + 30 * item.checkpoints.length;
+    case "predict":
+      return 5 * codeLines(item.program) + 40 * (1 + item.followUps.length);
+    case "trigger":
+      return 20 * item.statements.length;
+    case "multipleChoice":
+      return 45;
+    case "table": {
+      // Reading the row, then a cell per column: a choice, an exact value or a sentence.
+      const row = item.table.columns.reduce(
+        (sum, column) =>
+          sum + (column.marking === "choice" ? 10 : column.marking === "exact" ? 25 : 40),
+        10,
+      );
+      return row * item.table.rows.length;
+    }
+    case "code":
+      return 90 + 25 * codeLines(item.reference);
+    case "form":
+      return 60 + 75 * item.form.fields.length;
+    case "written":
+      return 120;
+  }
+}
+
+/**
+ * The share of a placement probe's time its items are estimated to fill. The rest is left for
+ * reading the prompts and moving between parts.
+ */
+export const PLACEMENT_FILL = 0.8;
+/** The most of a placement probe's time its coding item may be estimated to take. */
+const PLACEMENT_CODING_SHARE = 0.5;
+/** A probe's trace and trigger slots after its coding item, repeated while anything fits. */
+const PLACEMENT_SLOTS = ["trace", "trigger", "trace"] as const;
+
 /** A small seeded generator (mulberry32), so a game's items follow from its seed alone. */
 function random(seed: number): () => number {
   let a = seed >>> 0;
@@ -105,10 +154,15 @@ export type Plan =
   { ok: true; parts: GamePart[]; items: (Candidate | null)[] } | { ok: false; why: string };
 
 /**
- * The items of a `kind` game in a track's `tier`, chosen from `seed`. A placement probe draws on
- * the tier alone; promotion and defence games are cumulative, taking CUMULATIVE_BELOW_SHARE of
- * their trace and trigger items from the tiers below. The coding item comes from the tier (from
- * below only when the tier has none), and the oral defence is about it.
+ * The items of a `kind` game in a track's `tier`, chosen from `seed`. Promotion and defence games
+ * hold the counts in GAMES and are cumulative, taking CUMULATIVE_BELOW_SHARE of their trace and
+ * trigger items from the tiers below. The coding item comes from the tier (from below only when
+ * the tier has none), and the oral defence is about it.
+ *
+ * A placement probe draws on the tier alone and is sized to its time (PLACEMENT_MINUTES) by
+ * itemSeconds: one coding item of at most PLACEMENT_CODING_SHARE of the time, then trace and
+ * trigger items in the order of PLACEMENT_SLOTS, each one that still fits, until one does not.
+ * Every probe has a trace, a trigger and a coding item: where none fits, the shortest is taken.
  */
 export function planGame(
   kind: GameKind,
@@ -117,7 +171,6 @@ export function planGame(
   seed: number,
   subconcepts: readonly Subconcept[],
 ): Plan {
-  const rules = GAMES[kind];
   const level = TIERS.indexOf(tier);
   const all = candidates(
     subconcepts.filter(
@@ -143,23 +196,75 @@ export function planGame(
     used.push(...more);
     return [...fromTier, ...fromBelow, ...more];
   };
-  const traces = take("trace", rules.trace, CUMULATIVE_BELOW_SHARE);
-  const triggers = take("trigger", rules.trigger, CUMULATIVE_BELOW_SHARE);
   const codingPool = (pool: readonly Candidate[]) => {
     const coding = pool.filter((c) => c.category === "coding");
     const exercises = coding.filter((c) => c.item.ref.section === "exercises");
     return exercises.length > 0 ? exercises : coding;
   };
-  const coding = pick(
-    codingPool(inTier).length > 0 ? codingPool(inTier) : codingPool(below),
-    rules.coding,
-    next,
-    used,
-  );
+  /**
+   * A probe's items: one coding item, then whatever trace and trigger items still fit `seconds`.
+   * Until a category has its first item, time for its shortest one is kept back.
+   */
+  const probe = (seconds: number): Record<ItemCategory, Candidate[]> => {
+    const chosen: Record<ItemCategory, Candidate[]> = { trace: [], trigger: [], coding: [] };
+    const free = (category: ItemCategory) =>
+      (category === "coding"
+        ? codingPool(inTier)
+        : inTier.filter((c) => c.category === category)
+      ).filter((c) => !used.includes(c));
+    const shortest = (category: ItemCategory) =>
+      free(category).reduce<Candidate | null>(
+        (least, c) => (least && itemSeconds(least.item) <= itemSeconds(c.item) ? least : c),
+        null,
+      );
+    let left = seconds;
+    /** Adds one item that takes at most `most`; a category's first is its shortest if none does. */
+    const add = (category: ItemCategory, most = left) => {
+      const keptBack = (["trace", "trigger", "coding"] as const)
+        .filter((other) => other !== category && chosen[other].length === 0)
+        .reduce((sum, other) => {
+          const least = shortest(other);
+          return sum + (least ? itemSeconds(least.item) : 0);
+        }, 0);
+      const limit = Math.min(most, left - keptBack);
+      const fits = free(category).filter((c) => itemSeconds(c.item) <= limit);
+      const fallback = chosen[category].length === 0 ? shortest(category) : null;
+      const [item] = fits.length === 0 && fallback ? [fallback] : pick(fits, 1, next, used);
+      if (!item) return false;
+      used.push(item);
+      chosen[category].push(item);
+      left -= itemSeconds(item.item);
+      return true;
+    };
+    add("coding", (seconds / PLACEMENT_FILL) * PLACEMENT_CODING_SHARE);
+    // Slot after slot until a whole round of them finds nothing that fits.
+    for (let slot = 0, misses = 0; misses < PLACEMENT_SLOTS.length; slot++) {
+      const category = PLACEMENT_SLOTS[slot % PLACEMENT_SLOTS.length] ?? "trace";
+      misses = add(category) ? 0 : misses + 1;
+    }
+    return chosen;
+  };
+  const wanted = kind === "placement" ? { trace: 1, trigger: 1, coding: 1 } : GAMES[kind];
+  const {
+    trace: traces,
+    trigger: triggers,
+    coding,
+  } = kind === "placement"
+    ? probe(PLACEMENT_MINUTES[tier] * 60 * PLACEMENT_FILL)
+    : {
+        trace: take("trace", GAMES[kind].trace, CUMULATIVE_BELOW_SHARE),
+        trigger: take("trigger", GAMES[kind].trigger, CUMULATIVE_BELOW_SHARE),
+        coding: pick(
+          codingPool(inTier).length > 0 ? codingPool(inTier) : codingPool(below),
+          GAMES[kind].coding,
+          next,
+          used,
+        ),
+      };
   const missing = [
-    traces.length < rules.trace ? `${rules.trace - traces.length} trace` : null,
-    triggers.length < rules.trigger ? `${rules.trigger - triggers.length} trigger` : null,
-    coding.length < rules.coding ? `${rules.coding - coding.length} coding` : null,
+    traces.length < wanted.trace ? `${wanted.trace - traces.length} trace` : null,
+    triggers.length < wanted.trigger ? `${wanted.trigger - triggers.length} trigger` : null,
+    coding.length < wanted.coding ? `${wanted.coding - coding.length} coding` : null,
   ].filter((x) => x !== null);
   if (missing.length > 0) {
     return { ok: false, why: `Not enough content for this game: ${missing.join(", ")} short` };
@@ -179,7 +284,7 @@ export function planGame(
         ]
       : [],
   );
-  if (rules.defence && coding.length > 0) {
+  if (kind !== "placement" && GAMES[kind].defence && coding.length > 0) {
     parts.push({ category: "defence", of: parts.length - 1, weight: PART_WEIGHTS.defence });
     items.push(null);
   }

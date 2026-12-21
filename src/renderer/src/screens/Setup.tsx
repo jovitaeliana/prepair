@@ -5,7 +5,7 @@
 // Skipping placement declines it in every track that offers it, for the account. A track whose
 // placement is finished or declined offers a retake, which puts its first probe back on offer.
 import { useState } from "react";
-import { GAMES, PLACEMENT_TIERS } from "../../../shared/ladder";
+import { PLACEMENT_MINUTES, PLACEMENT_TIERS } from "../../../shared/ladder";
 import type { CharacterId, Tier, Track } from "../../../shared/view-models";
 import { appIcon } from "../art";
 import { recheckClaude, useClaudeStatus } from "../claude";
@@ -88,8 +88,6 @@ export function Setup() {
   const retakable = tracks.filter((t) => ranked?.tracks[t].placementRetake);
   const shownTrack = offered.includes(track) ? track : (offered[0] ?? "dsa");
   const placement = ranked?.tracks[shownTrack].placement ?? null;
-  const parts = GAMES.placement;
-  const partCount = parts.trace + parts.trigger + parts.coding;
   /** Where passing a probe leads: the next probe's tier, or the probe's own at the top. */
   const passTo = (tier: Tier) => {
     const order = PLACEMENT_TIERS[shownTrack];
@@ -173,10 +171,7 @@ export function Setup() {
         {step === 3 && (
           <div className="step">
             <h1>Placement</h1>
-            <p>
-              Each probe takes about {placement?.minutes ?? parts.minutes} minutes. Pass one and the
-              next one follows. The result replaces your rank.
-            </p>
+            <p>Pass a probe and the next one follows. The result replaces your rank.</p>
             {offered.length > 1 && (
               <div className="row">
                 {offered.map((t) => (
@@ -201,8 +196,8 @@ export function Setup() {
                       <b>{tierLabel(tier)} probe</b>
                       <div className="sub">
                         {i === 0
-                          ? `${partCount} parts, ${placement.minutes} min`
-                          : `After a ${tierLabel(placement.probes[i - 1] ?? tier)} pass`}
+                          ? `${PLACEMENT_MINUTES[tier]} min`
+                          : `${PLACEMENT_MINUTES[tier]} min, after a ${tierLabel(placement.probes[i - 1] ?? tier)} pass`}
                       </div>
                     </div>
                     <span className="sub">

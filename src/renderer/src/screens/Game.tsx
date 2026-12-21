@@ -9,7 +9,7 @@ import type { GamePartCategory, GameResult, GameView } from "../../../shared/ipc
 import {
   DEMOTE_BELOW_PERCENT,
   demoteCrossing,
-  GAMES,
+  PLACEMENT_MINUTES,
   PROMOTION_COOLDOWN_MS,
   PROMOTION_MISS_RR,
   tierAbove,
@@ -392,7 +392,7 @@ export function GameResultScreen({ result }: { result: GameResult }) {
       ? `Next drop ${dateTime(nextDrop)} without ranked work.`
       : "The week starts again.",
     dropped: `${result.passPercent}% or below.`,
-    "probe-passed": `${after} so far. Next: the ${result.nextProbe ? tierLabel(result.nextProbe) : ""} probe, ${GAMES.placement.minutes} min.`,
+    "probe-passed": `${after} so far. Next: the ${result.nextProbe ? `${tierLabel(result.nextProbe)} probe, ${PLACEMENT_MINUTES[result.nextProbe]} min` : "next probe"}.`,
     placed: `${tierLabel(result.after.tier)} is where you start.`,
   };
   const delta: Partial<Record<Outcome, [string, string]>> = {

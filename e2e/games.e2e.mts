@@ -33,6 +33,12 @@
 //   "placement". The server refuses the choice or folds it differently from the app, the other
 //   computer is not offered the probe, or an inactive computer can retake: "one account, two
 //   computers".
+// - Probe size by tier (0.2.4): a probe runs for another time than its tier's (10 minutes at
+//   Bronze, 15 at Silver, up to 30 at Master); the work drawn is estimated to take longer than
+//   that time; a probe lacks a trace, a trigger or its one coding item; a higher tier's longer
+//   probe holds no more work than a lower tier's; the same seed draws different items twice; the
+//   offer or Setup names a time the game does not run for: "placement", and failure mode 30 of
+//   drills.test.ts, which draws every tier's probe for many seeds.
 // - A game view names its subconcept, pattern or item, or carries a ref, hidden test or answer:
 //   "placement" and "promotion pass".
 // - The promotion game opens below 100 RR in subtier 3, a pass does not promote, exactly 80 percent
@@ -523,7 +529,9 @@ test("placement", async () => {
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("heading", { level: 1, name: "Placement" }).waitFor();
   const probes = page.getByTestId("placement-probes");
-  assert.match((await probes.textContent()) ?? "", /Bronze probe4 parts, 10 minPass: Silver 1/);
+  assert.match((await probes.textContent()) ?? "", /Bronze probe10 minPass: Silver 1/);
+  assert.match((await probes.textContent()) ?? "", /Silver probe15 min, after a Bronze pass/);
+  assert.match((await probes.textContent()) ?? "", /Gold probe20 min, after a Silver pass/);
   await shot(p, "place-offer");
   await page.getByRole("button", { name: "Start DSA placement" }).click();
   await page.getByTestId("game").waitFor();
@@ -535,10 +543,9 @@ test("placement", async () => {
   const view = await pageOf(p).evaluate(() => window.prepair.getGame());
   assert.ok(view);
   const parts = partsOf(p, view.id);
-  assert.deepEqual(
-    parts.map((x) => x.category),
-    ["trace", "trace", "trigger", "coding"],
-  );
+  // A Bronze probe runs 10 minutes and holds traces, then triggers, then one coding item.
+  assert.match(parts.map((x) => x.category).join(","), /^(trace,)+(trigger,)+coding$/);
+  assert.equal(view.endsAt - view.startedAt, 10 * MINUTE);
   assertUnlabelled(view, parts);
   await assert.rejects(startGame(p, "system-design", "placement"), /in progress/);
   await answerAll(p, view, rightAnswers(view, parts));
@@ -558,6 +565,7 @@ test("placement", async () => {
   assert.equal(result.nextProbe, "silver");
   // Finishing again returns the same result and changes nothing.
   assert.deepEqual(await finishGame(p, view.id), result);
+  await page.getByText("Next: the Silver probe, 15 min.").waitFor();
   await shot(p, "place-probe-passed");
 
   // The next probe from the result, ended at once: placement ends at Silver 1.
@@ -566,6 +574,7 @@ test("placement", async () => {
   await shot(p, "place-probe-2");
   const second = await pageOf(p).evaluate(() => window.prepair.getGame());
   assert.ok(second);
+  assert.equal(second.endsAt - second.startedAt, 15 * MINUTE, "a Silver probe runs 15 minutes");
   await endGameNow(p);
   assert.equal(await outcome(p), "placed");
   const failed = (await ranked(p)).lastResult;
@@ -600,7 +609,7 @@ test("placement", async () => {
   await shot(p, "place-retake-offer");
   await page.getByRole("button", { name: "Retake DSA placement" }).click();
   await probes.waitFor();
-  assert.match((await probes.textContent()) ?? "", /Bronze probe4 parts, 10 minPass: Silver 1/);
+  assert.match((await probes.textContent()) ?? "", /Bronze probe10 minPass: Silver 1/);
   assert.equal(await page.getByRole("button", { name: /^Retake/ }).count(), 0);
   await shot(p, "place-retaken");
   status = await ranked(p);

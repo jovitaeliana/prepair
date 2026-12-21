@@ -2935,8 +2935,8 @@ It draws on the same pool and follows the same rules, including the pass mark an
 The scheme below is assumed.
 
 - Placement is a ladder of probes, one per tier from Bronze to Master.
-  A probe takes about 10 minutes up to Platinum and about 20 minutes for Diamond and Master.
-- A probe has two traces, three trigger items and one coding or structured-response item.
+  A probe takes 10 minutes at Bronze, 15 at Silver, 20 at Gold, 25 at Platinum and 30 at Diamond and Master.
+- A probe has one coding or structured-response item and as many trace and trigger items as its time fits, at least one of each.
   The items are spread across all three subtiers of the tier and across its patterns.
 - DSA placement starts at the Gold probe.
   System design placement opens only when the player's DSA rank is Gold or higher, and it also starts at the Gold probe.

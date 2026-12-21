@@ -184,7 +184,10 @@ The rules are in `src/shared/ladder.ts`, with every number a named constant at t
 - A game is two attempts in the ladder log: its start (id `gameId`), with its parts, and its end (`${gameId}:end`), with every part's score.
   The fold scores the end, so the server and every computer agree, and the same game finished on two computers counts once.
 - `src/drill-host/game.ts` picks a game's items from existing content with a seeded generator: traces and predicts, trigger drills (and multiple choice in system design), one coding problem with hidden tests (a structured response in system design), and an oral defence of the coding answer.
-  Promotion and defence games take part of their trace and trigger items from the tiers below.
+  Promotion and defence games hold fixed counts (`GAMES`) and take part of their trace and trigger items from the tiers below.
+  A placement probe runs for its tier's time (`PLACEMENT_MINUTES`: 10 minutes at Bronze, 15 at Silver, 20 at Gold, 25 at Platinum, 30 at Diamond and Master) and has no fixed counts: it holds one coding item, then as many trace and trigger items of its tier as fit.
+  `itemSeconds` estimates each item's time from its size (lines of code to read or write, answers to give), and a probe's items fill at most `PLACEMENT_FILL` (80%) of its time; the estimate is a rule of thumb, not a measurement.
+  Every probe has a trace, a trigger and a coding item, the coding item takes at most half the time, and the same seed always draws the same items.
   Views carry no `ref`, subconcept or pattern; part titles are "Trace 2", "Triggers 1", "Problem", "Oral defence".
 - Answers wait in `game.json` beside the active log and are all marked when the game ends, with one judge request for every judged part (`src/drill-host/batch.ts`).
   A game is timed from its start; quitting keeps it, reopening resumes it while time remains, and one whose time ran out is scored on what was answered as soon as the app (or another computer of the account) opens.
@@ -435,6 +438,10 @@ Give commits and the pull request a conventional-commit title, such as `fix(dril
 `.github/workflows/ci.yml` runs `bun run lint`, `bun run typecheck`, `bun run content:check` (it needs `python3` 3.14) and `bun run test:e2e:drills` on every pull request, so run them first.
 `bun run dev` needs no account: with no `VITE_CONVEX_URL` in `.env.local` the app stays solo.
 The pair, account and games tests bring their own local Convex backend and WorkOS emulator.
+
+## Licence
+
+MIT, see `LICENSE`.
 
 ## Layout
 - `src/main`: Electron main process. `notes.ts` owns the notes folder; `notes-sync.ts` syncs notes and reads partner notes; `ladder.ts` the ladder log; `games.ts` ranked games and due work; `auth.ts` the WorkOS sign-in and session; `sync.ts` the signed-in account, upload and pair; `ai.ts` Claude Code and its profile folder (`claude-folder.ts`); `leetcode.ts` the LeetCode check; `updates.ts` and `update-install.sh` the updater.

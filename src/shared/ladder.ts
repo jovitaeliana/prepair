@@ -94,21 +94,38 @@ export const PART_WEIGHTS: Readonly<Record<GamePartCategory, number>> = {
 };
 
 /**
- * What each game holds and how long it runs. `trace` items are traces or predicts (system
- * design: request and timeline tables), `trigger` items are trigger drills (system design: also
- * multiple choice), `coding` is an in-app problem with hidden tests (system design: a structured
- * response), and the defence is an oral defence of the coding answer, marked by the judge.
+ * What a promotion game and a rank defence hold and how long they run. `trace` items are traces
+ * or predicts (system design: request and timeline tables), `trigger` items are trigger drills
+ * (system design: also multiple choice), `coding` is an in-app problem with hidden tests (system
+ * design: a structured response), and the defence is an oral defence of the coding answer,
+ * marked by the judge.
  */
 export const GAMES: Readonly<
   Record<
-    GameKind,
+    Exclude<GameKind, "placement">,
     { minutes: number; trace: number; trigger: number; coding: number; defence: boolean }
   >
 > = {
-  placement: { minutes: 10, trace: 2, trigger: 1, coding: 1, defence: false },
   promotion: { minutes: 45, trace: 3, trigger: 2, coding: 1, defence: true },
   defence: { minutes: 25, trace: 2, trigger: 1, coding: 1, defence: true },
 };
+/**
+ * How long a placement probe runs, by its tier: the lower tiers ask for less. A probe has no
+ * fixed number of items: it holds one coding item and as many trace and trigger items as its
+ * time is estimated to fit (planGame in src/drill-host/game.ts), and has no oral defence.
+ */
+export const PLACEMENT_MINUTES: Readonly<Record<Tier, number>> = {
+  bronze: 10,
+  silver: 15,
+  gold: 20,
+  platinum: 25,
+  diamond: 30,
+  master: 30,
+  challenger: 30,
+};
+/** How long a game of `kind` in `tier` runs. */
+export const gameMinutes = (kind: GameKind, tier: Tier): number =>
+  kind === "placement" ? PLACEMENT_MINUTES[tier] : GAMES[kind].minutes;
 /** The share of a promotion or defence game's trace and trigger items drawn from tiers below. */
 export const CUMULATIVE_BELOW_SHARE = 0.4;
 

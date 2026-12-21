@@ -85,6 +85,13 @@
 // 29. The two answers from the report that started this: `elif` for "Which branch sets
 //     `label`?" and `1, 10, 2.5, second` for "What is printed?" in assign-and-branch.
 //
+// Ways a placement probe sized to its time can go wrong (0.2.4), exercised below:
+// 30. For any tier of either track and any seed: the items drawn are estimated to take more than
+//     the share of the probe's time they may fill; a probe lacks a trace, a trigger or its one
+//     coding item, or has an oral defence; its parts are not traces, then triggers, then the
+//     coding item; the same seed draws other items the second time; a tier's probe is shorter
+//     than the one below it, or a longer probe holds no more estimated work.
+//
 // Artifacts: artifacts/drills/<timestamp>/report.json and report.md (per file: items run,
 // passed, failed, time; every finding; every failure mode with what was observed) and
 // attempts.jsonl, the engine's own attempt log for the whole run.
@@ -96,6 +103,7 @@ import { join } from "node:path";
 import { contentFiles, loadContent } from "../scripts/content/load";
 import type { Program, Subconcept } from "../src/content/schema";
 import { createDrillHost, type DrillHost } from "../src/drill-host";
+import { itemSeconds, PLACEMENT_FILL, planGame } from "../src/drill-host/game";
 import {
   asksForWords,
   type ContentItem,
@@ -113,6 +121,7 @@ import type {
   JudgeRequest,
   RunOutput,
 } from "../src/drill-host/types";
+import { PLACEMENT_MINUTES, PLACEMENT_TIERS } from "../src/shared/ladder";
 import {
   looseCell,
   looseOutput,
@@ -1960,6 +1969,61 @@ describe("failure modes from the review", () => {
       seen.join("; "),
       ok,
     );
+  });
+});
+
+describe("placement probes", () => {
+  test("30. a probe's work fits its time", () => {
+    const all = [...subconcepts.values()].map((entry) => entry.subconcept);
+    const SEEDS = 300;
+    const problems: string[] = [];
+    const seen: string[] = [];
+    for (const track of ["dsa", "system-design"] as const) {
+      let below = { minutes: 0, work: 0 };
+      for (const tier of PLACEMENT_TIERS[track]) {
+        const minutes = PLACEMENT_MINUTES[tier];
+        const most = minutes * 60 * PLACEMENT_FILL;
+        const shapes = new Map<string, number>();
+        let work = 0;
+        for (let seed = 1; seed <= SEEDS; seed++) {
+          const plan = planGame("placement", track, tier, seed, all);
+          const where = `${track} ${tier} seed ${seed}`;
+          if (!plan.ok) {
+            problems.push(`${where}: ${plan.why}`);
+            continue;
+          }
+          const order = plan.parts.map((part) => part.category).join(",");
+          if (!/^(trace,)+(trigger,)+coding$/.test(order)) problems.push(`${where}: ${order}`);
+          const seconds = plan.items.reduce((n, c) => n + (c ? itemSeconds(c.item) : 0), 0);
+          if (seconds > most) problems.push(`${where}: ${Math.round(seconds)} s of ${most} s`);
+          const again = planGame("placement", track, tier, seed, all);
+          if (JSON.stringify(again.ok && again.parts) !== JSON.stringify(plan.parts)) {
+            problems.push(`${where}: another draw the second time`);
+          }
+          const count = (category: string) =>
+            plan.parts.filter((part) => part.category === category).length;
+          const shape = `${count("trace")}/${count("trigger")}/${count("coding")}`;
+          shapes.set(shape, (shapes.get(shape) ?? 0) + 1);
+          work += seconds / SEEDS;
+        }
+        if (minutes < below.minutes) problems.push(`${track} ${tier}: shorter than the tier below`);
+        if (minutes > below.minutes && work <= below.work) {
+          problems.push(`${track} ${tier}: no more work than the tier below`);
+        }
+        below = { minutes, work };
+        const [[common = "none"] = []] = [...shapes].sort((a, b) => b[1] - a[1]);
+        seen.push(
+          `${track} ${tier} ${minutes} min, about ${(work / 60).toFixed(1)} min of work, most often ${common} (trace/trigger/coding)`,
+        );
+      }
+    }
+    mode(
+      "probe sizes",
+      `over ${SEEDS} seeds a tier, a probe's items fill at most ${PLACEMENT_FILL * 100}% of its time, with a trace, a trigger and one coding item, the same for the same seed, and more work in a longer probe`,
+      problems.length > 0 ? problems.slice(0, 10).join("; ") : seen.join("; "),
+      problems.length === 0,
+    );
+    expect(problems).toEqual([]);
   });
 });
 

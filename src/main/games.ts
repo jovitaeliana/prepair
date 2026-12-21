@@ -39,12 +39,14 @@ import {
   GAMES,
   type GameKind,
   gameBlocked,
+  gameMinutes,
   type LadderState,
   ladderAt,
   nextDropAt,
   type OpenGame,
   PASS_PERCENT,
   type PartScore,
+  PLACEMENT_MINUTES,
   PLACEMENT_TIERS,
   REIMPLEMENT_DUE_DAYS,
   REIMPLEMENT_RR,
@@ -648,7 +650,7 @@ export function openGames(deps: GamesDeps): Games {
         ? {
             tier: games.placementOffer,
             probes: order.slice(order.indexOf(games.placementOffer)),
-            minutes: GAMES.placement.minutes,
+            minutes: PLACEMENT_MINUTES[games.placementOffer],
             passPercent: PASS_PERCENT,
           }
         : null;
@@ -866,7 +868,7 @@ export function openGames(deps: GamesDeps): Games {
             track,
             tier,
             seed,
-            durationMs: GAMES[kind].minutes * 60_000,
+            durationMs: gameMinutes(kind, tier) * 60_000,
             parts: plan.parts,
           };
           const recorded = await ladder.record(choice ? [choice, start] : [start]);
