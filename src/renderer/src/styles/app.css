@@ -1343,8 +1343,10 @@ button.cl {
 .drill input.tin {
   height: var(--h-btn-sm);
 }
-/* A box that starts one row high and grows with its text, wrapped lines included. */
-.drill textarea.tin.grow {
+/* A box that starts one row high and grows with its text, wrapped lines included. A marked
+   answer is sized the same way, so a one-line answer is not left with empty rows under it. */
+.drill textarea.tin.grow,
+.drill textarea.tin:disabled {
   field-sizing: content;
   min-height: var(--h-btn-sm);
   max-height: 14lh;

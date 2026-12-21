@@ -24,6 +24,7 @@ The screenshots in `screenshots/` show each screen before and after, at 1280 by 
 | The "Answer" label sat 2 px above the recorded answer. | 4 px. |
 | Radio choices that wrap to a second row were 4 px apart. | 8 px. |
 | File tabs on a multi-file code question floated 6 px above the editor, styled as if joined to it. | The tabs are plain rounded tabs 8 px above the editor. |
+| A marked answer kept the empty rows of its box, so a one-line answer had a gap under it. | Once marked, a box is as tall as its text. While you answer, it keeps its rows. |
 | Rows of a stacked answer table and form fields had 10 px of padding where question parts had 12. | 12 px. |
 
 ### Other screens
