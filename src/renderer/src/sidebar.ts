@@ -1,4 +1,4 @@
-// The right sidebar's state: open or not and its width (both kept in localStorage), and the tabs
+// Both sidebars' widths, and the right sidebar's state: open or not and its width (both kept in localStorage), and the tabs
 // of each page, kept in memory while the app is open. Pages are keyed by pageKey: a subconcept's
 // steps share one set of tabs, and its threads are replaced when the step changes phase.
 import { useSyncExternalStore } from "react";
@@ -120,6 +120,37 @@ export function useSidebarLayout(): SidebarLayout {
     },
     () => layout,
   );
+}
+
+// The left sidebar's width when it is not folded to a rail, kept in localStorage.
+export const NAV_MIN_WIDTH = 200;
+export const NAV_MAX_WIDTH = 360;
+const NAV_DEFAULT_WIDTH = 232;
+const NAV_WIDTH_KEY = "prepair.nav.width";
+
+export function clampNavWidth(width: number): number {
+  return Math.round(Math.min(NAV_MAX_WIDTH, Math.max(NAV_MIN_WIDTH, width)));
+}
+
+let navWidth = clampNavWidth(Number(localStorage.getItem(NAV_WIDTH_KEY)) || NAV_DEFAULT_WIDTH);
+const navListeners = new Set<() => void>();
+
+export function useNavWidth(): number {
+  return useSyncExternalStore(
+    (listener) => {
+      navListeners.add(listener);
+      return () => navListeners.delete(listener);
+    },
+    () => navWidth,
+  );
+}
+
+export function setNavWidth(width: number): void {
+  const next = clampNavWidth(width);
+  if (next === navWidth) return;
+  navWidth = next;
+  localStorage.setItem(NAV_WIDTH_KEY, String(next));
+  for (const listener of navListeners) listener();
 }
 
 /** Which tab set a route uses: one per screen, and one per subconcept for all its steps. */

@@ -1592,7 +1592,7 @@ test("an edit follow-up starts from the line it changes, typed as the listing sh
   await capture("drill-edit-indented");
 });
 
-test("back restores the ladder track and scroll; the sidebar folds to a rail", async () => {
+test("back restores the ladder track and scroll; the sidebar folds to a rail and resizes", async () => {
   const sidebar = page.getByRole("navigation", { name: "Main" });
   const main = page.locator("main");
   await nav("Ladder");
@@ -1627,8 +1627,33 @@ test("back restores the ladder track and scroll; the sidebar folds to a rail", a
   await sidebar.getByRole("button", { name: "Pair" }).click();
   await heading("Pair");
   await capture("rail");
+  // The rail is one width: it has no edge to drag.
+  assert.equal(await sidebar.getByRole("separator").count(), 0);
   await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
   await sidebar.getByText(playerName, { exact: true }).waitFor();
+
+  // Unfolded, its right edge resizes it, within limits, and the width is kept.
+  const widthNow = async () => (await sidebar.boundingBox())?.width ?? 0;
+  const before = await widthNow();
+  const dragTo = async (x: number) => {
+    const edge = await sidebar.getByRole("separator", { name: "Resize navigation" }).boundingBox();
+    assert.ok(edge, "the resize edge is on screen");
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + 300);
+    await page.mouse.down();
+    await page.mouse.move(x, edge.y + 300, { steps: 5 });
+    await page.mouse.up();
+  };
+  await dragTo(before + 60);
+  assert.ok(Math.abs((await widthNow()) - (before + 60)) <= 2, `${before} -> ${await widthNow()}`);
+  const stored = () => page.evaluate(() => Number(localStorage.getItem("prepair.nav.width")));
+  assert.ok(Math.abs((await stored()) - (await widthNow())) <= 2);
+  await capture("nav-wide");
+  await dragTo(40);
+  assert.equal(await stored(), 200, "it stops at its narrowest");
+  await capture("nav-narrow");
+  // Back to where it was, for the screens that follow.
+  await dragTo(before);
+  assert.equal(await widthNow(), before);
 });
 
 test("notes folder: generated around the player's files, and no path leaves it", async () => {

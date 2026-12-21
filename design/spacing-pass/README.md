@@ -1,7 +1,7 @@
 # Spacing, alignment and scrolling pass
 
-A pass over the renderer's two stylesheets, `src/renderer/src/styles/tokens.css` and `app.css`.
-No markup, component or behaviour changed.
+A pass over the renderer's two stylesheets, `src/renderer/src/styles/tokens.css` and `app.css`, plus one new behaviour: the left sidebar can be resized.
+Nothing else in the markup, components or behaviour changed.
 The screenshots in `screenshots/` show each screen before and after, at 1280 by 800.
 
 ## What was wrong, and what changed
@@ -41,6 +41,17 @@ The screenshots in `screenshots/` show each screen before and after, at 1280 by 
 | Settings | A row reached with the keyboard could stop under the pinned heading. | `scroll-padding-top`. |
 | A game's coding part | A field reached with the keyboard could stop behind the pinned Run row. | `scroll-padding-bottom`, on coding parts only. |
 
+### Resizing the left sidebar
+
+The right sidebar could already be dragged wider or narrower. The left one was fixed at 232 px.
+
+- The left sidebar's right edge now drags, from 200 to 360 px. With the edge focused, the left and right arrow keys move it 16 px.
+- The width is kept in `localStorage` under `prepair.nav.width`, on this computer only.
+- The rail (the folded sidebar) stays 64 px and has no edge to drag.
+- Both sidebars use one component, `components/ResizeEdge.tsx`, lifted out of `SidePanel.tsx`.
+  The left edge is named "Resize navigation" and the right one keeps "Resize sidebar".
+- `sidebar-resize.png` shows the narrowest width and a wider one.
+
 ### The spacing scale
 
 The scale had 14 steps, 2 px apart from 2 to 24.
@@ -64,8 +75,9 @@ Screens used 14, 16 and 18 px for the same job, such as a card's padding.
 ## Checks
 
 - `bun run typecheck` and `bun run lint` pass.
-- `e2e/app.e2e.mts`: all 31 tests passed on the draft, including the recall match and the assistant. After the review fixes, the 29 tests that spend no match or assistant quota were run again and passed.
-- `e2e/games.e2e.mts`: all 13 tests pass.
+- `e2e/app.e2e.mts`: all 31 tests passed on the spacing draft, including the recall match and the assistant. After the review fixes, and again after the sidebar resize, the 29 tests that spend no match or assistant quota were run and passed.
+  The rail test now also drags the left sidebar wider, to its narrowest and back.
+- `e2e/games.e2e.mts`: all 13 tests passed on the spacing changes. It was not run again after the sidebar resize.
 - Not run: the pair, account, packaged and update suites.
 - Not captured: game and due-work screens, and a multi-file code question. Their rules changed, but the before-and-after set comes from `e2e/app.e2e.mts`, which does not visit them.
 - The code screenshot (`drill-code-failing.png`) is scrolled differently before and after. The test takes it while the pane is still moving.
