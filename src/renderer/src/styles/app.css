@@ -115,6 +115,7 @@ nav.side {
 }
 .brand .toggle {
   margin-left: auto;
+  flex: none;
 }
 .side.rail {
   padding: var(--s24) var(--s10) var(--s20);
@@ -202,7 +203,8 @@ nav.side {
 }
 .pr {
   display: grid;
-  grid-template-columns: 36px 1fr auto;
+  /* The name column gives way in a narrow sidebar: a long name ends in an ellipsis. */
+  grid-template-columns: 36px minmax(0, 1fr) auto;
   gap: var(--s10);
   align-items: center;
   padding: var(--s6) var(--s12);
@@ -215,6 +217,9 @@ nav.side {
   font-weight: 500;
   display: block;
   line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .pr small {
   font-size: var(--t12);

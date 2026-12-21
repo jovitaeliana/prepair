@@ -201,8 +201,9 @@ export function Sidebar({
   const width = useNavWidth();
   return (
     <nav className={collapsed ? "side rail" : "side"} aria-label="Main">
-      {/* The rail is one fixed width; only the full sidebar is resized, from its right edge. */}
-      {!collapsed && (
+      {/* The rail is one fixed width; only the full sidebar is resized, from its right edge, and
+          not while it is locked. */}
+      {!collapsed && locked === null && (
         <ResizeEdge
           side="left"
           label="Resize navigation"

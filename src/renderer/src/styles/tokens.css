@@ -41,7 +41,7 @@
   --sans: "Host Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
   --mono: "JetBrains Mono Variable", ui-monospace, monospace;
 
-  --sidebar: 232px;
+  /* The left sidebar folded. Its open width is the player's, kept by sidebar.ts. */
   --rail: 64px;
   /* The right sidebar when closed. Its open width is the player's, kept by sidebar.ts. */
   --side-strip: 48px;

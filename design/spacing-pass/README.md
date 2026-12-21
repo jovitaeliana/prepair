@@ -47,7 +47,10 @@ The right sidebar could already be dragged wider or narrower. The left one was f
 
 - The left sidebar's right edge now drags, from 200 to 360 px. With the edge focused, the left and right arrow keys move it 16 px.
 - The width is kept in `localStorage` under `prepair.nav.width`, on this computer only.
-- The rail (the folded sidebar) stays 64 px and has no edge to drag.
+- The rail (the folded sidebar) stays 64 px and has no edge to drag. A locked sidebar (during a recall match) has none either.
+- The page keeps at least 400 px between the two sidebars. In a narrow window, or beside a wide right sidebar, the left one is shown narrower than the width the player chose, down to 200 px. The chosen width is kept and comes back when there is room.
+- A long player name in the standings ends in an ellipsis in a narrow sidebar.
+- Dragging either edge follows how far the pointer moved. Before, the right sidebar jumped a few pixels when its edge was grabbed off-centre.
 - Both sidebars use one component, `components/ResizeEdge.tsx`, lifted out of `SidePanel.tsx`.
   The left edge is named "Resize navigation" and the right one keeps "Resize sidebar".
 - `sidebar-resize.png` shows the narrowest width and a wider one.
@@ -75,9 +78,9 @@ Screens used 14, 16 and 18 px for the same job, such as a card's padding.
 ## Checks
 
 - `bun run typecheck` and `bun run lint` pass.
-- `e2e/app.e2e.mts`: all 31 tests passed on the spacing draft, including the recall match and the assistant. After the review fixes, and again after the sidebar resize, the 29 tests that spend no match or assistant quota were run and passed.
-  The rail test now also drags the left sidebar wider, to its narrowest and back.
-- `e2e/games.e2e.mts`: all 13 tests passed on the spacing changes. It was not run again after the sidebar resize.
+- `e2e/app.e2e.mts`: all 31 tests passed on the spacing draft, including the recall match and the assistant. On the final code, the 29 tests that spend no match or assistant quota pass.
+  The rail test now also drags the left sidebar wider, to its narrowest, as wide as the page allows, and back.
+- `e2e/games.e2e.mts`: all 13 tests pass on the final code.
 - Not run: the pair, account, packaged and update suites.
 - Not captured: game and due-work screens, and a multi-file code question. Their rules changed, but the before-and-after set comes from `e2e/app.e2e.mts`, which does not visit them.
 - The code screenshot (`drill-code-failing.png`) is scrolled differently before and after. The test takes it while the pane is still moving.

@@ -122,26 +122,50 @@ export function useSidebarLayout(): SidebarLayout {
   );
 }
 
-// The left sidebar's width when it is not folded to a rail, kept in localStorage.
+// The left sidebar's width when it is not folded to a rail, kept in localStorage. The width the
+// player chose is kept as chosen; the width shown gives way to the page, which keeps
+// MAIN_MIN_WIDTH between the two sidebars in a narrow window or beside a wide right sidebar.
 export const NAV_MIN_WIDTH = 200;
 export const NAV_MAX_WIDTH = 360;
 const NAV_DEFAULT_WIDTH = 232;
 const NAV_WIDTH_KEY = "prepair.nav.width";
+const MAIN_MIN_WIDTH = 400;
+/** The right sidebar's strip when it is closed: --side-strip in tokens.css. */
+const SIDE_STRIP = 48;
 
-export function clampNavWidth(width: number): number {
-  return Math.round(Math.min(NAV_MAX_WIDTH, Math.max(NAV_MIN_WIDTH, width)));
+/** The widest the left sidebar may be now, given the window and the right sidebar. */
+function navRoom(): number {
+  const right = state.open ? state.width : SIDE_STRIP;
+  const room = window.innerWidth - right - MAIN_MIN_WIDTH;
+  return Math.min(NAV_MAX_WIDTH, Math.max(NAV_MIN_WIDTH, room));
 }
 
-let navWidth = clampNavWidth(Number(localStorage.getItem(NAV_WIDTH_KEY)) || NAV_DEFAULT_WIDTH);
+export function clampNavWidth(width: number): number {
+  return Math.round(Math.min(navRoom(), Math.max(NAV_MIN_WIDTH, width)));
+}
+
+let navWidth = Math.round(
+  Math.min(
+    NAV_MAX_WIDTH,
+    Math.max(NAV_MIN_WIDTH, Number(localStorage.getItem(NAV_WIDTH_KEY)) || NAV_DEFAULT_WIDTH),
+  ),
+);
 const navListeners = new Set<() => void>();
 
+/** The left sidebar's width as shown: the player's, or less where the page needs the room. */
 export function useNavWidth(): number {
   return useSyncExternalStore(
     (listener) => {
       navListeners.add(listener);
-      return () => navListeners.delete(listener);
+      layoutListeners.add(listener);
+      window.addEventListener("resize", listener);
+      return () => {
+        navListeners.delete(listener);
+        layoutListeners.delete(listener);
+        window.removeEventListener("resize", listener);
+      };
     },
-    () => navWidth,
+    () => Math.min(navWidth, navRoom()),
   );
 }
 

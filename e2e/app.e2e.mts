@@ -1635,24 +1635,30 @@ test("back restores the ladder track and scroll; the sidebar folds to a rail and
   // Unfolded, its right edge resizes it, within limits, and the width is kept.
   const widthNow = async () => (await sidebar.boundingBox())?.width ?? 0;
   const before = await widthNow();
-  const dragTo = async (x: number) => {
+  const dragBy = async (dx: number) => {
     const edge = await sidebar.getByRole("separator", { name: "Resize navigation" }).boundingBox();
     assert.ok(edge, "the resize edge is on screen");
-    await page.mouse.move(edge.x + edge.width / 2, edge.y + 300);
+    const x = edge.x + edge.width / 2;
+    await page.mouse.move(x, edge.y + 300);
     await page.mouse.down();
-    await page.mouse.move(x, edge.y + 300, { steps: 5 });
+    await page.mouse.move(x + dx, edge.y + 300, { steps: 5 });
     await page.mouse.up();
   };
-  await dragTo(before + 60);
+  await dragBy(60);
   assert.ok(Math.abs((await widthNow()) - (before + 60)) <= 2, `${before} -> ${await widthNow()}`);
   const stored = () => page.evaluate(() => Number(localStorage.getItem("prepair.nav.width")));
   assert.ok(Math.abs((await stored()) - (await widthNow())) <= 2);
   await capture("nav-wide");
-  await dragTo(40);
+  await dragBy(-400);
   assert.equal(await stored(), 200, "it stops at its narrowest");
   await capture("nav-narrow");
+  // It gives way to the page: however far it is dragged, the page keeps 400 px between it and
+  // the right sidebar's strip.
+  await dragBy(900);
+  const room = await page.evaluate(() => window.innerWidth - 48 - 400);
+  assert.equal(await stored(), Math.min(360, room));
   // Back to where it was, for the screens that follow.
-  await dragTo(before);
+  await dragBy(before - (await widthNow()));
   assert.equal(await widthNow(), before);
 });
 
