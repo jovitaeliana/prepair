@@ -436,7 +436,7 @@ export default {
         },
         {
           question:
-            "That key with count 0 is never deleted. Why is the answer still right, and when would it be wrong?",
+            "A key whose count drops to 0 in `counts` is never deleted. Why is the answer still right, and when would it be wrong?",
           answer:
             "The answer reads `dupes`, not the number of keys, and a count of 0 adds no extra copies. It would be wrong if the window were judged by `len(counts) == k`.",
           check: { kind: "judged" },
@@ -608,7 +608,7 @@ export default {
           check: { kind: "stdout", expected: "19\n" },
         },
         {
-          question: "Which tracks does that answer cut?",
+          question: "Which tracks does the returned answer cut from the ends?",
           answer:
             "The first track, 5, and the last two, 8 and 6. The middle stretch kept is 2, 7, 1 and 3.",
           check: { kind: "judged" },

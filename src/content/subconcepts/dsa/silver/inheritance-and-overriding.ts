@@ -234,7 +234,7 @@ export default {
         },
         {
           question:
-            "What is the call stack when line 18 runs for the kitchen alarm, outermost first?",
+            "What is the call stack when line 18 runs for the kitchen alarm, outermost first? Count the module as one.",
           answer:
             "The module, then `report`, then `KitchenAlarm.sound`, then `SmokeAlarm.sound`, reached through `super()`.",
           check: {
@@ -320,7 +320,8 @@ export default {
           },
         },
         {
-          question: "What is the call stack when line 6 runs for `x`?",
+          question:
+            "What is the call stack when line 6 runs for `x`, outermost first? Count the module as one.",
           answer: "The module, then `Leaf.label`, then `Base.label`, reached through `super()`.",
           check: {
             kind: "value",

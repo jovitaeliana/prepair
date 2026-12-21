@@ -476,7 +476,8 @@ export default {
             cells: { sees: "New hours", why: "A hit on the copy A stored at 110 s." },
           },
           {
-            prompt: "How long after the update can some customer still see the old hours?",
+            prompt:
+              "To B just before 600 s. In Why, also give how long after the update some customer can still see the old hours.",
             cells: {
               sees: "Old hours",
               why: "500 s, until B's and C's copies expire at 600 s. A customer who refreshes can see both answers.",
@@ -603,7 +604,7 @@ export default {
       title: "Hits under four policies",
       subskills: ["eviction-ttl"],
       prompt: [
-        "The same 13 requests as the LRU drill: P, Q, P, R, S, P, Q, T, P, U, V, W, P, starting from an empty cache.",
+        "A cache starts empty and serves 13 requests in order: P, Q, P, R, S, P, Q, T, P, U, V, W, P.",
         "FIFO evicts the key that was loaded earliest, whatever has been read since. LFU evicts the key with the fewest reads since it was last loaded, and breaks a tie by evicting the least recently used of them.",
         "For each policy and size, give the number of hits and which requests they are.",
       ],

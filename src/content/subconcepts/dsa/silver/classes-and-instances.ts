@@ -236,8 +236,7 @@ export default {
       `,
       checkpoints: [
         {
-          question:
-            "On `ben`'s first tap, is the test on line 13 True or False, and what happens to the gate?",
+          question: "On `ben`'s first tap, is the test on line 13 True or False?",
           answer:
             "True: 2 is less than the fare of 3, so `tap` returns False and `opened` stays as it was.",
           check: {
@@ -259,7 +258,8 @@ export default {
           },
         },
         {
-          question: "What is the call stack when line 15 runs for `ben`, outermost first?",
+          question:
+            "What is the call stack when line 15 runs for `ben`, outermost first? Count the module as one.",
           answer:
             "The module, then `let_through` (with `self` as the gate), then `tap` (with `self` as `ben`).",
           check: {
@@ -499,7 +499,8 @@ export default {
           },
         },
         {
-          question: "What is the call stack the first time line 13 runs, outermost first?",
+          question:
+            "What is the call stack the first time line 13 runs, outermost first? Count the module as one.",
           answer: "The module, then `step`, then `note`.",
           check: {
             kind: "value",
@@ -648,7 +649,7 @@ export default {
       ],
       followUps: [
         {
-          question: "Line 8 becomes `def label(self):`. What does the first line of output become?",
+          question: "Line 8 becomes `def label(self):`. What is printed now?",
           line: 8,
           replacement: "def label(self):",
           expected: {
@@ -976,14 +977,14 @@ export default {
           },
         },
         {
-          question: "lou and ned both ran 51 seconds. Which one does `fastest` return, and why?",
+          question: "lou and ned both ran 51 seconds. Which runner does `fastest` return?",
           answer:
             "lou. `ned < lou` is `51 < 51`, which is False, so the first of the tied runners stays the best.",
           check: { kind: "value", expr: "best.name", expected: "'lou'" },
         },
         {
           question:
-            "`Runner` has no `__gt__`. Which runner is `self` in `__lt__` when line 20 runs?",
+            "`Runner` has no `__gt__`. Which runner is `self` in `__lt__` when line 21 runs?",
           answer:
             "quin. Python finds no `__gt__` for `pat > quin`, so it asks the right operand instead: `quin < pat`.",
           check: {

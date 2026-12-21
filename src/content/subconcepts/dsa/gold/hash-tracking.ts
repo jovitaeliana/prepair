@@ -428,7 +428,8 @@ export default {
           check: { kind: "judged" },
         },
         {
-          question: "With `earlier` as a set, how many membership tests run for the same input?",
+          question:
+            "With `earlier` as a set, how many membership tests run for n values that are all different?",
           answer:
             "5, one per value, each O(1) on average, so the scan is O(n) with O(n) extra space.",
           check: { kind: "judged" },

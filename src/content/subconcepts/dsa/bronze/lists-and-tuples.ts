@@ -349,7 +349,7 @@ export default {
       subskills: ["what-can-change"],
       prompt: [
         "`(8,)` is a tuple of one item: the comma makes it a tuple.",
-        "Give the output without running the code. If a line raises, say which line and the exception type.",
+        "Give the output without running the code. If it raises, say which exception and what was printed before it.",
       ],
       program: py`
         name = "pip"
@@ -459,7 +459,7 @@ export default {
       ],
       followUps: [
         {
-          question: 'Line 9 becomes `a.append("hi")`. What is the last line printed now?',
+          question: 'Line 9 becomes `a.append("hi")`. What is printed now?',
           line: 9,
           replacement: 'a.append("hi")',
           expected: {
@@ -497,7 +497,7 @@ export default {
       ],
       followUps: [
         {
-          question: 'Line 8 becomes `visits[tuple([3, 7])] = "away"`. What is printed last?',
+          question: 'Line 8 becomes `visits[tuple([3, 7])] = "away"`. What is printed now?',
           line: 8,
           replacement: 'visits[tuple([3, 7])] = "away"',
           expected: { kind: "prints", stdout: "(3, 7) 7 3\nhome\n1\n" },

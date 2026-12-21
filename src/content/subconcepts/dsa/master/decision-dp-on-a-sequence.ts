@@ -355,7 +355,7 @@ export default {
       followUps: [
         {
           question:
-            "Change line 5 so that `chain_length` may only extend the box just before, and give the new output.",
+            "Look at the changed program, where `chain_length` may only extend the box just before. What is printed now?",
           line: 5,
           replacement: "if i == j + 1 and sizes[i] >= 2 * sizes[j]:",
           expected: { kind: "prints", stdout: "2 2\n3 3\n" },
@@ -535,7 +535,7 @@ export default {
       title: "One value against two states",
       subskills: ["state-per-choice"],
       prompt: [
-        "The courier again: each day a short or a long route, never two long routes on consecutive days. Three functions try to give the best total.",
+        "A courier chooses a short or a long route each day, and never takes two long routes on consecutive days. Three functions try to give the best total.",
         "Give the output without running the code.",
       ],
       program: py`
@@ -647,7 +647,7 @@ export default {
       title: "States times choices, counted",
       subskills: ["complexity"],
       prompt: [
-        "Two tables you have met: the best rising total ending at each index, and the cheapest price for each amount.",
+        "Two DP tables: the best rising total ending at each index, and the cheapest price for each amount.",
         "Trace the program by hand and answer each question.",
       ],
       tag: "trace:algorithm",
@@ -758,7 +758,7 @@ export default {
       subskills: ["state-definition", "last-choice"],
       prompt: [
         "Each statement is shown without a label.",
-        "Name the pattern and the words that decided it. Where greedy and DP both look possible, give a counterexample to the greedy rule, or say why there is none.",
+        "Name the pattern and the words that decided it.",
       ],
       statements: [
         {

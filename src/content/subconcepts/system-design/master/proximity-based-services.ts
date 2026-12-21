@@ -307,7 +307,7 @@ export default {
       title: "Which neighbouring cells to search",
       subskills: ["spatial-indexes"],
       prompt: [
-        "Use the toy map of the cafe drill: 1 km cells, codes from a, b, c and d per level. The radius is 0.3 km unless the row says otherwise.",
+        "A 4 km by 4 km map has x east from the west edge and y north from the south edge. A toy geohash splits it into four 2 km quadrants and then 1 km cells, adding a for south-west, b for north-west, c for south-east and d for north-east. The radius is 0.3 km unless the row says otherwise.",
         "For each point, give how many cells besides its own the circle reaches, name them, and say why.",
       ],
       table: {
@@ -619,7 +619,8 @@ export default {
         ],
         rows: [
           {
-            prompt: "Shops that actually lie within 1 km",
+            prompt:
+              "Shops that actually lie within 1 km, to the nearest whole number (using pi = 3.1416)",
             cells: { count: "3,142", why: "The circle covers about 3.14 km²." },
             calc: { count: "round(3.14159 * 1 ** 2 * 1_000)", why: "round(3.14159 * 1 ** 2, 2)" },
           },
@@ -828,7 +829,7 @@ export default {
       title: "Three nearest bakeries, widening the search",
       subskills: ["widen-search"],
       prompt: [
-        "Use the toy map of the cafe drill. A user at (3.4, 0.5) wants the 3 nearest bakeries. The service reads every cell the circle touches, starting at 0.5 km, and doubles the radius until at least 3 bakeries lie within it. Cells read in an earlier pass are not read again.",
+        "A 4 km by 4 km map has x east from the west edge and y north from the south edge, split into four 2 km quadrants and then 1 km cells, with a for south-west, b for north-west, c for south-east and d for north-east. A user at (3.4, 0.5) wants the 3 nearest bakeries. The service reads every cell the circle touches, including a cell whose edge sits right at the radius, starting at 0.5 km, and doubles the radius until at least 3 bakeries lie within it. Cells read in an earlier pass are not read again.",
         "The bakeries are Crumb (3.6, 0.7), Loaf (2.7, 0.9), Rye (2.1, 1.9), Knead (3.8, 1.95), Scone (1.95, 0.6) and Proof (3.5, 3.2).",
         "For each pass, give the new cells read and the bakeries within the radius.",
       ],

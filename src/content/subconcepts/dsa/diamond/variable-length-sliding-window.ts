@@ -482,7 +482,8 @@ export default {
           },
         },
         {
-          question: "What do the parcels from `start` to `end` really weigh at that moment?",
+          question:
+            "When `end` is 3, once line 10 has run, what do the parcels from `start` to `end` really weigh?",
           answer: "10: `1 + 2 + 7`.",
           check: {
             kind: "value",
@@ -508,7 +509,7 @@ export default {
           check: { kind: "judged" },
         },
         {
-          question: "With that line fixed, what does the call print?",
+          question: "With line 8 fixed to subtract `loads[start]`, what does the call print?",
           answer: "`3`, for `[4, 1, 2]`, which weighs 7 kilograms. No run of four fits.",
           check: { kind: "judged" },
         },

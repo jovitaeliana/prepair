@@ -224,8 +224,7 @@ export default {
           check: { kind: "stdout", expected: "20\n" },
         },
         {
-          question:
-            "How many pair totals does line 5 compute, against how many pairs the list has?",
+          question: "How many pair totals does line 5 compute?",
           answer: "5, against 15 pairs.",
           check: { kind: "runs", line: 5, expected: 5 },
         },
@@ -606,7 +605,8 @@ export default {
           check: { kind: "judged" },
         },
         {
-          question: "And `all_pairs`, in the same case?",
+          question:
+            "For n values and no pair that works, at most how many turns does `all_pairs` take, and what are its time and extra space?",
           answer: "n(n - 1) / 2 checks, so O(n squared) time and O(1) extra space.",
           check: { kind: "judged" },
         },
@@ -646,7 +646,7 @@ export default {
       followUps: [
         {
           question:
-            "Replace line 2 with two lines that sort the weights first. What is printed now?",
+            "Look at the changed program, where line 2 is replaced by two lines that sort the weights first. What is printed now?",
           line: 2,
           replacement: "weights = sorted(weights)\nlo, hi = 0, len(weights) - 1",
           expected: { kind: "prints", stdout: "True\nTrue\n" },
@@ -693,7 +693,7 @@ export default {
       subskills: ["needs-sorted", "ends-and-condition"],
       prompt: [
         "Each statement is shown without a label.",
-        "Name the pattern and the words that decided it. Where it is converging pointers, say what the two pointers compare.",
+        "Name the pattern and the words that decided it.",
       ],
       statements: [
         {

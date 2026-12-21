@@ -183,7 +183,7 @@ export default {
           },
         },
         {
-          question: "Give the boundaries after the left side of the first turn.",
+          question: "Give `(top, bottom, left, right)` after the left side of the first turn.",
           answer: "`(1, 2, 1, 1)`.",
           check: {
             kind: "value",
@@ -708,7 +708,7 @@ export default {
       title: "tick with old and new in one cell",
       subskills: ["encode-state"],
       prompt: [
-        "The same lamp rule, done in place. Each cell keeps its old state as the value mod 2 and gets 2 added when its new state is on.",
+        "Each cell in `board` is a lamp (`1` on, `0` off) updated simultaneously from its four-way neighbours in place. Each cell keeps its old state as the value mod 2 and gets 2 added when its new state is on.",
         "Trace the program by hand and answer each question.",
       ],
       tag: "trace:stateful",
@@ -756,7 +756,7 @@ export default {
         },
         {
           question:
-            "When (1, 0) counts its neighbours, (0, 0) has already had its turn. What does `board[0][0] % 2` give then, and why?",
+            "When (1, 0) counts its neighbours, (0, 0) has already had its turn. What does `board[0][0] % 2` give then?",
           answer:
             "1. (0, 0) had no lit neighbour, so nothing was added and it still holds 1, which says on now and off next tick.",
           check: {

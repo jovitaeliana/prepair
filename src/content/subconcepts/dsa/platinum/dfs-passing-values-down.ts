@@ -421,7 +421,7 @@ export default {
       followUps: [
         {
           question:
-            "Replace line 11 with a leaf check that returns the same test, followed by the same return. What is printed now?",
+            "Look at the changed program, where line 11 checks for a leaf first before recursing. What is printed now?",
           line: 11,
           replacement:
             "if node.left is None and node.right is None:\n    return 1 if total <= limit else 0\nreturn count_paths(node.left, total, limit) + count_paths(node.right, total, limit)",

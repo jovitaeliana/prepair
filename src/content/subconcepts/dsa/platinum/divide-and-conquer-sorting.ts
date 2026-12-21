@@ -280,7 +280,8 @@ export default {
           },
         },
         {
-          question: "And the sums `s` for those pairs?",
+          question:
+            "While `i` is 0, what are the sums `s` for the pairs `(lo, hi)` tried on line 6, in order?",
           answer: "40, 36, 41, 36 and 39.",
           check: {
             kind: "value",
@@ -558,7 +559,7 @@ export default {
           check: { kind: "runs", line: 7, when: "nums is a", expected: 28 },
         },
         {
-          question: "And while sorting `b`?",
+          question: "How many times does the comparison on line 7 run while sorting `b`?",
           answer: "13. The first pivot, 5, splits the rest into 4 and 3 values.",
           check: { kind: "runs", line: 7, when: "nums is b", expected: 13 },
         },
@@ -574,7 +575,8 @@ export default {
           },
         },
         {
-          question: "And while sorting `b`?",
+          question:
+            "How many `quicksort` frames are on the stack at the deepest point while sorting `b`?",
           answer: "4.",
           check: {
             kind: "value",
@@ -705,7 +707,7 @@ export default {
       subskills: ["sort-first", "merge-sort"],
       prompt: [
         "Each statement is shown without a label.",
-        "Name the pattern and the words that decided it. When sorting is involved, say whether sorting first is allowed.",
+        "Name the pattern and the words that decided it.",
       ],
       statements: [
         {

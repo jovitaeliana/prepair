@@ -639,7 +639,7 @@ export default {
       subskills: ["read-write", "two-sequences"],
       prompt: [
         "Each statement is shown without a label.",
-        "Name the pattern and the words that decided it. For two pointers, say whether they move the same way or towards each other.",
+        "Name the pattern and the words that decided it.",
       ],
       statements: [
         {

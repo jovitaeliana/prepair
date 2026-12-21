@@ -305,7 +305,7 @@ export default {
           },
         },
         {
-          question: "What does the second loop add up?",
+          question: "What does the second loop add up to?",
           answer: "The values only: 14 + 19 + 11 + 19, which is 63.",
           check: { kind: "value", expr: "total", expected: "63", at: { line: 9 } },
         },

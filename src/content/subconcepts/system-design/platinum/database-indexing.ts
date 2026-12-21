@@ -300,7 +300,8 @@ export default {
       title: "Index nodes read and rows returned",
       subskills: ["b-tree-lookups"],
       prompt: [
-        "Use the same `badge_no` index as the drill before. Each badge number appears once.",
+        "A gym's `members` table has a B-tree index on `badge_no`, where each badge number appears once. Its root holds the keys 40 and 80. The second level has three nodes: A holds 15 and 28, B holds 52 and 67, and C holds 91 and 105. The leaves, left to right, are L1: 3, 9, 12; L2: 15, 21, 26; L3: 28, 33, 37; L4: 40, 44, 49; L5: 52, 58, 63; L6: 67, 71, 76; L7: 80, 84, 88; L8: 91, 97, 102; L9: 105, 110, 118.",
+        "Each node with two keys has three pointers: left for keys below the first key, middle for keys from the first key up to the second, right for keys from the second key up. A key equal to a separator goes right of it.",
         "For each query, count the index nodes read, internal nodes and leaves together, and the rows returned. A range scan reads leaves left to right and stops at the first key past its end. Then say what the search did.",
       ],
       table: {

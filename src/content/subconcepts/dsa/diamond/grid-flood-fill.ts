@@ -220,7 +220,7 @@ export default {
           check: { kind: "runs", line: 2, expected: 25 },
         },
         {
-          question: "How many of those calls stop at line 3, outside the grid?",
+          question: "How many calls to `paint` stop at line 3, outside the grid?",
           answer:
             "8: one above (0, 1), two around (0, 0), one left of (1, 0), two around (2, 0), and one below each of (2, 1) and (2, 2).",
           check: { kind: "runs", line: 3, expected: 8 },
@@ -391,7 +391,7 @@ export default {
       followUps: [
         {
           question:
-            "Change one line so that each cell is marked as it is put on the queue, and give the new output.",
+            "Look at the changed program, where each cell is marked as it is put on the queue. What is printed now?",
           line: 20,
           replacement: "seen.add((nr, nc))\nqueue.append((nr, nc))",
           expected: { kind: "prints", stdout: "(2, 7)\n" },
@@ -428,7 +428,8 @@ export default {
       ],
       followUps: [
         {
-          question: "Change one line so that each `o` cell is counted once, and give the output.",
+          question:
+            "Look at the changed program, where each `o` cell is counted once. What is printed now?",
           line: 6,
           replacement: 'grid[r][c] = "x"\ntotal = 1',
           expected: { kind: "prints", stdout: "3\n" },
@@ -556,7 +557,7 @@ export default {
           },
         },
         {
-          question: "How many times does line 8 run, and what does that count?",
+          question: "How many times does line 8 run?",
           answer: "5, once per spill: each run starts a new fill.",
           check: { kind: "runs", line: 8, expected: 5 },
         },
@@ -671,7 +672,7 @@ export default {
       title: "A border loop that checks two edges",
       subskills: ["border-inward"],
       prompt: [
-        "This version of `inland` counts lake cells, using the same `flood` as before, but its border test is different.",
+        "This version of `inland` tries to count lake cells (water cells that do not reach the border), but its border test is wrong.",
         "Give the output without running the code.",
       ],
       program: py`

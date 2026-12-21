@@ -397,7 +397,7 @@ export default {
           },
           {
             prompt:
-              "Member 58 reloads her profile twice. The first read reaches F1 at t = 2,700 ms, the second reaches F2 at t = 2,750 ms. Give both names, and say whether the second is the newest.",
+              "Member 58 reloads her profile twice. The first read reaches F1 at t = 2,700 ms, the second reaches F2 at t = 2,750 ms. Give both names as `first, then second`, and say whether the second is the newest.",
             cells: {
               name: "M. Rivera, then Moss Rivera",
               newest: "No",
@@ -417,7 +417,7 @@ export default {
       subskills: ["leader-follower"],
       prompt: [
         "A leader commits each write locally in 4 ms, then sends it to both followers at once. F1 is in the same zone, and its confirmation reaches the leader 2 ms after the leader sends. F2 is in another region, and its confirmation arrives 140 ms after the leader sends.",
-        "For each setup, give how long the client waits for OK, counted from when the leader receives the write. Then say whether an acknowledged write survives if the leader dies the instant it sends OK, taking with it every write no follower has confirmed. Last, say what happens to writes while F2's region is cut off.",
+        "For each setup, give how long the client waits for OK, counted from when the leader receives the write, or write `Never` if writes stop. Then say whether an acknowledged write survives if the leader dies the instant it sends OK, taking with it every write no follower has confirmed. Last, say what happens to writes while F2's region is cut off.",
       ],
       table: {
         promptLabel: "Setup",
@@ -522,7 +522,7 @@ export default {
           },
           {
             prompt:
-              "Paris restarts, still holding its own writes 4,119 and 4,120. What must it do with them?",
+              "Paris restarts, still holding its own writes 4,119 and 4,120. Must it keep them or discard them? Answer `Keep them` or `Discard them`.",
             cells: {
               answer: "Discard them",
               why: "Lyon has since given those positions to new writes. Paris rejoins as a follower and copies Lyon's log, so its own versions must go.",
@@ -539,7 +539,7 @@ export default {
           },
           {
             prompt:
-              "Suppose Paris was never dead, only cut off for 30 seconds, and it comes back still acting as leader after Lyon was promoted. What is the danger?",
+              "Suppose Paris was never dead, only cut off for 30 seconds, and it comes back still acting as leader after Lyon was promoted. What is the danger: stale reads, lost writes, or two leaders?",
             cells: {
               answer: "Two leaders",
               why: "Both accept writes and their logs split. The cluster must stop the old leader, for example by giving each new leader a higher term number that replicas check, so writes from an older term are refused.",
@@ -605,7 +605,7 @@ export default {
           },
           {
             prompt:
-              "How long would catching up take if the leader stayed at 2,000 writes a second after the sale?",
+              "How long would catching up take if the leader stayed at 2,000 writes a second after the sale? Write `Never` if it does not catch up.",
             cells: {
               answer: "Never",
               why: "The follower applies exactly as fast as writes arrive, so the backlog of 30,000 never shrinks.",

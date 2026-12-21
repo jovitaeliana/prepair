@@ -287,8 +287,7 @@ export default {
           check: { kind: "stdout", expected: "[2, 5, 3, 9, 6, 8, 4]\n[1, 2, 3, 5, 6, 8, 4, 9]\n" },
         },
         {
-          question:
-            "Which values are the children of index 1 in the final heap, and why may they be in any order?",
+          question: "Which values are the children of index 1 in the final heap?",
           answer:
             "Indices 3 and 4 hold 5 and 6. The heap property only compares a parent with its children, never one child with the other.",
           check: {
@@ -306,7 +305,7 @@ export default {
       title: "Swaps for fifteen pushes",
       subskills: ["cost"],
       prompt: [
-        "`push` is the same hand-written `heappush` as before. Each run of line 6 is one swap.",
+        "`push` is a hand-written `heappush`. Each run of line 6 is one swap.",
         "Trace the program by hand and answer each question.",
       ],
       tag: "trace:single-function",
@@ -731,7 +730,7 @@ export default {
       subskills: ["size-k", "cost"],
       prompt: [
         "Each statement is shown without a label.",
-        "Name the pattern and the words that decided it. For a heap, say which kind and what size.",
+        "Name the pattern and the words that decided it.",
       ],
       statements: [
         {

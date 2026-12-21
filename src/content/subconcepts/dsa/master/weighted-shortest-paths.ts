@@ -183,7 +183,7 @@ export default {
           },
         },
         {
-          question: "What is `dist` at that moment?",
+          question: "What is `dist` just after the third pop?",
           answer: "A 0, B 5, C 2, D 10, E 12.",
           check: {
             kind: "value",
@@ -422,8 +422,7 @@ export default {
           },
         },
         {
-          question:
-            "In the first call, what is `cost` after round 2, and what does the call return?",
+          question: "In the first call, what is `cost` after round 2?",
           answer: "A 0, B 4, C 8, D 24. 24 is within 25, so it returns 2.",
           check: {
             kind: "value",
@@ -661,7 +660,7 @@ export default {
           check: { kind: "stdout", expected: "{'p': 0, 'q': 2, 'r': 1, 's': 3} 6\n" },
         },
         {
-          question: "How many times does the relax test on line 15 run, and why that number?",
+          question: "How many times does the relax test on line 15 run?",
           answer:
             "6, once for each edge: every node is settled once, and each edge is looked at only from its settled start.",
           check: { kind: "runs", line: 15, expected: 6 },
@@ -679,7 +678,8 @@ export default {
           check: { kind: "runs", line: 10, expected: 6 },
         },
         {
-          question: "Turn those counts into a bound for V nodes and E edges.",
+          question:
+            "Turn the counts of relax tests (line 15), heap pushes (line 17) and pops (line 10) into a time bound for V nodes and E edges.",
           answer:
             "At most E + 1 pushes and pops, each O(log E) on a heap of at most E + 1 entries, plus O(V) to set up and O(E) relax tests. log E is at most 2 log V, so the total is O((V + E) log V), with O(V + E) space for the heap.",
           check: { kind: "judged" },
@@ -800,7 +800,7 @@ export default {
       subskills: ["choose-algorithm", "redefine-distance"],
       prompt: [
         "Each statement is shown without a label.",
-        "Name the pattern and the words that decided it. For a shortest path, also name the algorithm.",
+        "Name the pattern and the words that decided it.",
       ],
       statements: [
         {

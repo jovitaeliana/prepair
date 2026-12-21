@@ -652,7 +652,7 @@ export default {
       title: "spread without the hold",
       subskills: ["cooldown"],
       prompt: [
-        "This version pushes the artist straight back after playing a song.",
+        "`schedule` pushes the artist straight back onto the heap after playing a song, with no cooldown wait.",
         "Give the output without running the code.",
       ],
       program: py`
@@ -686,7 +686,7 @@ export default {
       subskills: ["scheduler", "seed-successor", "cooldown"],
       prompt: [
         "Each statement is shown without a label.",
-        "Name the pattern and the words that decided it. For a heap, say what one entry holds.",
+        "Name the pattern and the words that decided it.",
       ],
       statements: [
         {

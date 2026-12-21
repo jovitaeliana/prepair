@@ -547,7 +547,7 @@ export default {
       subskills: ["bursts", "write-ladder"],
       prompt: [
         "A queue holds a backlog of 90,000 messages. A pool of consumers takes them off the queue and writes each one to a store.",
-        "Each row says how fast new messages arrive and what limits the writes. Give the time the backlog takes to drain, or say it never drains, and why.",
+        "Each row says how fast new messages arrive and what limits the writes. Give the time the backlog takes to drain, or write `Never`, and say why.",
       ],
       table: {
         promptLabel: "Situation",
@@ -591,7 +591,7 @@ export default {
           },
           {
             prompt:
-              "1,000 new messages a second. The store takes 4,000 writes a second. The messages are van positions from 3,000 vans, and only each van's newest position matters.",
+              "1,000 new messages a second, each still written to the store. The store takes 4,000 writes a second. The backlog holds van positions from 3,000 vans, and only each van's newest position in the backlog is kept.",
             cells: {
               seconds: "1",
               why: "Keep only the newest message per van, which leaves 3,000 writes. Throwing away superseded messages is the best thing to drop.",

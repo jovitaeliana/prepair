@@ -333,7 +333,7 @@ export default {
         promptLabel: "Moment",
         columns: [
           { id: "visits", label: "visits", marking: "exact" },
-          { id: "names", label: "names", marking: "judged" },
+          { id: "names", label: "names, or printed line", marking: "judged" },
           { id: "why", label: "Why", marking: "judged" },
         ],
         rows: [
@@ -393,7 +393,7 @@ export default {
       subskills: ["process", "thread"],
       prompt: [
         "A process runs three threads.",
-        "For each item, say whether every thread has its own, or whether there is one per process that all its threads share. Then say what goes wrong if you get it backwards.",
+        "For each item, say whether every thread has its own, or whether there is one per process that all its threads share. Then say why.",
       ],
       table: {
         promptLabel: "Item",

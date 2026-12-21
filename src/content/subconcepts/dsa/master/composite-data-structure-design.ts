@@ -704,7 +704,7 @@ export default {
           },
         },
         {
-          question: "How many times does `_push_front` run, and how many times does `_unlink`?",
+          question: "How many times does `_push_front` run?",
           answer:
             "`_push_front` 5 times, once per `touch`. `_unlink` twice: for the second `docs` and for `close`.",
           check: { kind: "runs", line: 21, expected: 5 },
@@ -800,8 +800,7 @@ export default {
       ],
       followUps: [
         {
-          question:
-            "Guard line 9 so it only runs when `node.prev` is not `None`. Does the program now finish?",
+          question: "Guard line 9 so it only runs when `node.prev` is not `None`.",
           line: 9,
           replacement: "if node.prev is not None:\n    node.prev.next = node.next",
           expected: { kind: "raises", exception: "AttributeError", stdout: "c a\n" },
@@ -864,7 +863,7 @@ export default {
       followUps: [
         {
           question:
-            "Change line 25 so that `close` also unlinks the node. What is printed before the error now?",
+            "Look at the changed program, where line 25 also unlinks the node in `close`. What happens now?",
           line: 25,
           replacement:
             "node = self.where.pop(key)\nnode.prev.next = node.next\nnode.next.prev = node.prev",

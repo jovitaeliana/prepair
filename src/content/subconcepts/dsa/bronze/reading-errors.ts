@@ -221,13 +221,13 @@ export default {
       checkpoints: [
         {
           question:
-            "What does the last line of the traceback name, and which line does the entry just above it point at?",
+            "Which exception does the last line of the traceback name, and which line of the program raised it?",
           answer: "`ZeroDivisionError`, raised on line 5, inside `mean`.",
           check: { kind: "raises", exception: "ZeroDivisionError", line: 5 },
         },
         {
           question:
-            "Which functions are active when it fails, from the top of the traceback to the bottom?",
+            "Which frames are active when the program fails, from the top of the traceback to the bottom? Count the module as one.",
           answer: "The module, `report`, `spread` and `mean`: one entry each.",
           check: {
             kind: "value",
@@ -237,7 +237,7 @@ export default {
           },
         },
         {
-          question: "Which line of `spread` does its entry show?",
+          question: "Which line of `spread` appears in the traceback?",
           answer:
             "Line 10, `out.append(mean(row) - min(row))`: the call to `mean` that never returned.",
           check: { kind: "judged" },
@@ -383,7 +383,7 @@ export default {
       subskills: ["classify"],
       prompt: [
         "`to_celsius` should turn a Fahrenheit temperature into Celsius, rounded down: subtract 32, then multiply by 5 and floor-divide by 9.",
-        "Give the output without running the code, then say what kind of error this is.",
+        "Give the output without running the code.",
       ],
       program: py`
         def to_celsius(f):
@@ -460,8 +460,7 @@ export default {
           },
         },
         {
-          question:
-            "How many pairs of neighbours does a list of 4 days have, and how many does the loop add?",
+          question: "How many pairs of neighbours does the loop add?",
           answer: "Three pairs, and the loop adds two.",
           check: { kind: "runs", line: 4, expected: 2 },
         },

@@ -481,7 +481,7 @@ export default {
           },
         },
         {
-          question: "How many frames are passed over on line 8, and which?",
+          question: "How many frames are passed over on line 8?",
           answer: "Two: frame 3, too small for rider 4, and frame 6, too small for rider 7.",
           check: { kind: "runs", line: 8, expected: 2 },
         },
@@ -565,7 +565,8 @@ export default {
           check: { kind: "judged" },
         },
         {
-          question: "Why may `best` start at 0 here, when `warmest` went wrong starting at 0?",
+          question:
+            "Why may `best` start at 0 here, unlike a maximum-element loop over a list that can hold negative numbers?",
           answer:
             "A climb is never negative, and a walk with no uphill step really has a biggest climb of 0. Here 0 is a real answer, not a guess.",
           check: { kind: "judged" },
@@ -620,7 +621,7 @@ export default {
       subskills: ["greedy-choice", "counterexample"],
       prompt: [
         "Each statement is shown without a label.",
-        "Say whether one greedy pass is safe or every option must be explored, and name the pattern and the words that decided it.",
+        "Name the pattern and the words that decided it.",
       ],
       statements: [
         {

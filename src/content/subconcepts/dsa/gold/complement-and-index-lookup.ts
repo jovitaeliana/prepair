@@ -470,7 +470,7 @@ export default {
           },
         },
         {
-          question: "What is in `guest_of` at the same moment?",
+          question: "What is in `guest_of` when `i` is 3, before line 5 runs?",
           answer: '`{12: "ana", 14: "ben"}`',
           check: {
             kind: "value",
@@ -683,7 +683,8 @@ export default {
           check: { kind: "value", expr: "(lo, hi)", expected: "(1, 3)", at: { line: 7 } },
         },
         {
-          question: "At which positions of `prices` do the two values sit?",
+          question:
+            "At which positions of `prices` do `s[lo]` and `s[hi]` sit when `pair_values` returns, in that order?",
           answer: "6 is at index 4 and 13 at index 0. Neither matches `lo` or `hi`.",
           check: {
             kind: "value",

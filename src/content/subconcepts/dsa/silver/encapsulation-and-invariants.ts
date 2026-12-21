@@ -205,7 +205,7 @@ export default {
           check: { kind: "value", expr: "ok(s)", expected: "True", at: { line: 32 } },
         },
         {
-          question: "Which call is the first to break the invariant, and how?",
+          question: "Which call is the first to break the invariant?",
           answer:
             "`s.shrink(1)` on line 32. It sets the capacity to 1 while the shelf holds 2 items.",
           check: {
@@ -371,7 +371,7 @@ export default {
       ],
       followUps: [
         {
-          question: "Line 11 becomes `return list(self._lines)`. What is printed now?",
+          question: "Line 11 becomes `return list(self._lines)`. What happens now?",
           line: 11,
           replacement: "return list(self._lines)",
           expected: { kind: "raises", exception: "AttributeError", stdout: "8\n8\n" },

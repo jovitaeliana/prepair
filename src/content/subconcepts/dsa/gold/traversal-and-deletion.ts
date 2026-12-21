@@ -310,7 +310,7 @@ export default {
           check: { kind: "runs", line: 15, expected: 3 },
         },
         {
-          question: "What happens on line 21?",
+          question: "When line 21 runs, which exception is raised and on which line?",
           answer:
             "`AttributeError` on line 14: `node` is `None`, and `None` has no `next`. `while node.next` assumes the list has at least one node.",
           check: { kind: "raises", exception: "AttributeError", line: 14 },
@@ -898,8 +898,7 @@ export default {
       ],
       checkpoints: [
         {
-          question:
-            "How many hops (line 7) does inserting at position 0 take, and how many moves (line 15)?",
+          question: "How many moves (line 15) does inserting at position 0 take?",
           answer:
             "0 hops and 5 moves: the front is free for the linked list and costs a move of every item in the array.",
           check: { kind: "runs", line: 15, when: "k == 0", expected: 5 },
@@ -3302,9 +3301,9 @@ export default {
       title: "turn_around(train) without a loop",
       subskills: ["reverse"],
       statement: [
-        "Write `turn_around(train)` again, with the same behaviour, but without a loop: `for` and `while` are not allowed.",
+        "A train is a chain of `Car` objects. Each car knows only the car behind it, `behind`, and the `Train` keeps references to its `front` and `back` cars. Write `turn_around(train)` without a loop: `for` and `while` are not allowed. It changes the `behind` references in place so that the cars run in the reverse order, then updates `train.front` and `train.back`. It returns nothing.",
         "A function may call itself on a smaller input; that is recursion, taught fully in Platinum. Write a helper that turns round the cars from a given car to the back and returns the new front car. A car with nothing behind it is already turned. Otherwise turn round everything behind it first, then hang this car behind the car that used to follow it, and make sure this car now has nothing behind it.",
-        "`Car` and `Train` are given. The tests build trains with `make_train` and read them with `codes`, as before.",
+        "`Car` and `Train` are given.",
       ],
       starter: `${TRAIN}\n\n${py`
         def turn_around(train):

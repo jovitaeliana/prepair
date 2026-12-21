@@ -787,7 +787,8 @@ export default {
       ],
       checkpoints: [
         {
-          question: "Inside `fee`, which calls are active, outermost first?",
+          question:
+            "Inside `fee`, which frames are active, outermost first? Count the module as one.",
           answer:
             "`main.py`'s top-level code, then `total`, then `fee`. The chain crosses all three files.",
           check: {
@@ -1507,7 +1508,7 @@ export default {
       subskills: ["runs-once", "import-forms", "whose-globals"],
       statement: [
         "A text tool keeps a registry of commands in three files. The plugin module `loud.py` registers its command when it is imported, and `main.py` registers one of its own. `global calls` inside `run` lets it rebind the registry's own `calls`.",
-        "Give the output of `main.py`, then run it and compare.",
+        "Give the output of `main.py` without running the code.",
       ],
       program: [
         {

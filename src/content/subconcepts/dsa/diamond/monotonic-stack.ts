@@ -250,7 +250,7 @@ export default {
           },
         },
         {
-          question: "How many times does line 10 run, and what does it mean when it does?",
+          question: "How many times does line 10 run?",
           answer:
             "2, on day 0 and day 5. The stack is empty, so no earlier day had a longer queue and the span reaches back to day 0.",
           check: { kind: "runs", line: 10, expected: 2 },
@@ -269,7 +269,7 @@ export default {
         },
         {
           question:
-            "In `next_cheaper` the answer is written at the popped index. Where is it written here, and why?",
+            "Where is each day's answer written in `spans`, and why there rather than at a popped index?",
           answer:
             "At the current day, after the pops. A popped day is not settled by today: its span was already known when it was pushed. What today needs is the nearest earlier day that survives the pops.",
           check: { kind: "judged" },
@@ -305,7 +305,7 @@ export default {
       followUps: [
         {
           question:
-            "Change one line so that the function returns the heights still waiting instead of their indices. What order are they in?",
+            "Look at the changed program, which returns the heights still waiting instead of their indices. What is printed now?",
           line: 8,
           replacement: "return answer, [heights[j] for j in waiting]",
           expected: { kind: "prints", stdout: "([8, 8, -1, 5, -1, 4, -1], [8, 5, 4])\n" },
@@ -544,7 +544,7 @@ export default {
           check: { kind: "stdout", expected: "[9, -1, 6, 9, 5]\n" },
         },
         {
-          question: "Which index is still waiting at the end, and why can it never be settled?",
+          question: "Which index is still waiting at the end?",
           answer: "Index 1, the 9. It is the strongest player, so no lap can find anyone stronger.",
           check: {
             kind: "value",

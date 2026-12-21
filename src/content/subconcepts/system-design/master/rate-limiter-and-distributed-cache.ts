@@ -379,7 +379,8 @@ export default {
             calc: { reply: "0" },
           },
           {
-            prompt: "`ZREVRANGE board:wk31 0 2 WITHSCORES`",
+            prompt:
+              "`ZREVRANGE board:wk31 0 2 WITHSCORES` (write each entry as `name score`, separated by commas)",
             cells: {
               reply: "pia 410, nadia 380, omar 365",
               why: "Highest score first, ranks 0 to 2 inclusive: the top three. It reads the start of an ordered structure, so it costs about log n plus the three returned.",
@@ -400,7 +401,8 @@ export default {
             calc: { reply: "0" },
           },
           {
-            prompt: "`ZADD board:wk31 290 rosa`, then `ZREVRANGE board:wk31 3 4`",
+            prompt:
+              "`ZADD board:wk31 290 rosa`, then `ZREVRANGE board:wk31 3 4` (give the second reply)",
             cells: {
               reply: "rosa, quinn",
               why: "rosa and quinn tie at 290. Equal scores are ordered by member name, and ZREVRANGE reverses that too, so rosa comes first.",

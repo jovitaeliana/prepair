@@ -203,8 +203,7 @@ export default {
           check: { kind: "judged" },
         },
         {
-          question:
-            "How many times does line 7 run in the first call, and what does that make the cost for n posts?",
+          question: "How many times does line 7 run in the first call?",
           answer: "8, once per post but the last. The scan is O(n) time and O(1) extra space.",
           check: { kind: "runs", line: 7, when: "reach[0] == 2", expected: 8 },
         },
@@ -216,7 +215,7 @@ export default {
       title: "Always take the longest hop",
       subskills: ["reach-commit", "proof"],
       prompt: [
-        "`longest_hop` uses a simpler rule: from each post, carry the parcel as far as it can go. `fewest_legs` is the scan from the relay drill.",
+        "`reach[i]` is the furthest post reachable from post `i`. `longest_hop` always jumps as far as it can from each post; `fewest_legs` scans each leg for the best next reach.",
         "Give the output without running the code.",
       ],
       program: py`
@@ -599,7 +598,7 @@ export default {
       title: "Every plan against the greedy ends",
       subskills: ["proof"],
       prompt: [
-        "`reach` is read as in the relay drill. `every_plan` keeps the set of every post some plan can stand on after each leg, and records the farthest. `greedy_ends` records `end` after each committed leg.",
+        "From post `i`, a rider can reach up to post `reach[i]`. `every_plan` keeps the set of every post some plan can stand on after each leg, and records the farthest. `greedy_ends` records `end` after each committed leg.",
         "Trace the program by hand and answer each question.",
       ],
       tag: "trace:algorithm",
@@ -672,7 +671,7 @@ export default {
       title: "cheapest route when posts charge a toll",
       subskills: ["dp-fallback"],
       prompt: [
-        "Posts are read as in the relay drill, and each post now charges `toll[i]` when a rider lands on it. `cheapest` returns the smallest total toll from post 0 to the last post.",
+        "From post `i`, a rider can reach up to post `reach[i]`, and each post charges `toll[i]` when a rider lands on it. `cheapest` returns the smallest total toll from post 0 to the last post.",
         "Trace the program by hand and answer each question.",
       ],
       tag: "trace:algorithm",
@@ -725,7 +724,7 @@ export default {
         },
         {
           question:
-            "For n posts, how many times is that, and what is the cost against the reach greedy?",
+            "For n posts, at most how many times does line 7 run, and how does that Big-O cost compare with a single linear scan?",
           answer:
             "n(n - 1) / 2, so O(n squared) time and O(n) space, against one O(n) pass. If a leg can cover at most k posts, j only needs the k posts before i, which gives O(n k).",
           check: { kind: "judged" },
@@ -746,7 +745,7 @@ export default {
       subskills: ["reach-commit", "reset-start", "last-positions", "dp-fallback"],
       prompt: [
         "Each statement is shown without a label.",
-        "Name the pattern and the words that decided it. For a reach or cover statement, say whether a greedy rule is safe or DP is needed.",
+        "Name the pattern and the words that decided it.",
       ],
       statements: [
         {

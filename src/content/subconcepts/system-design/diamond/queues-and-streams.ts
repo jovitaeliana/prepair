@@ -814,7 +814,7 @@ export default {
           },
           {
             prompt:
-              "With no dead-letter queue, how many deliveries of `invoice 9` start before 200 s?",
+              "With no dead-letter queue, how many deliveries of `invoice 9` start before 200 s, and where is it at 199 s?",
             cells: {
               where: "Hidden",
               deliveries: "10",

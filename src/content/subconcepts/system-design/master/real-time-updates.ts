@@ -961,7 +961,7 @@ export default {
       subskills: ["connection", "routing", "catch-up", "big-audience"],
       prompt: [
         "Each requirement is shown without a label.",
-        "Say whether it needs push or whether polling, or no live channel at all, is enough, name the subconcept, and give the words that decided it.",
+        "Say whether it needs push, polling, or no live channel at all, and give the words that decided it.",
       ],
       statements: [
         {

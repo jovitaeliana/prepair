@@ -535,7 +535,7 @@ export default {
       subskills: ["balancer-job", "stateless", "up-or-out"],
       prompt: [
         "Three instances serve a shop behind a load balancer, and one of them dies at noon.",
-        "For each setup, say who notices and what they see.",
+        "For each setup, say who notices at noon and what they see.",
       ],
       table: {
         promptLabel: "Setup",

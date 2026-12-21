@@ -608,7 +608,7 @@ export default {
           check: { kind: "runs", line: 22, when: "words is large", expected: 4 },
         },
         {
-          question: "How many times does line 30 run for each list?",
+          question: "How many times does line 30 run across both calls in total?",
           answer:
             "3 for the small list and 12 for the large one: every word is tried, because none starts with `melt`.",
           check: { kind: "runs", line: 30, expected: 15 },
@@ -681,7 +681,7 @@ export default {
           check: { kind: "stdout", expected: "['bat', 'bet', 'bit', 'bot', 'but']\n" },
         },
         {
-          question: "How many calls does line 24 make, and from which node?",
+          question: "How many calls does line 24 make?",
           answer: "5, all from the `b` node, one for each of a, e, i, o and u.",
           check: { kind: "runs", line: 24, expected: 5 },
         },
@@ -718,7 +718,7 @@ export default {
       title: "A wildcard that tries one child",
       subskills: ["wildcard"],
       prompt: [
-        "`count_fits` should count the stored words that fit the pattern, where `?` stands for any one letter. `add` is the insert from the crossword drill.",
+        "`count_fits` should count the stored words that fit the pattern, where `?` stands for any one letter.",
         "Give the output without running the code.",
       ],
       program: py`
@@ -928,7 +928,7 @@ export default {
       subskills: ["vs-set", "wildcard", "cost"],
       prompt: [
         "Each statement is shown without a label.",
-        "Name the structure or pattern and the words that decided it. For a trie, say which questions are asked many times.",
+        "Name the structure or pattern and the words that decided it.",
       ],
       statements: [
         {

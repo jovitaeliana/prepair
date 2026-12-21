@@ -659,7 +659,7 @@ export default {
           },
           {
             prompt:
-              "Every layer makes 1 attempt and up to 3 retries, D is down, and 250 user requests arrive each second.",
+              "Every layer makes 1 attempt and up to 3 retries, D is down, and 250 user requests arrive each second. Give the calls reaching D each second.",
             cells: {
               calls: "16,000",
               why: "64 calls for each request, so 16,000 a second aimed at a database that is already down.",

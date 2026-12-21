@@ -181,7 +181,8 @@ export default {
       `,
       checkpoints: [
         {
-          question: "Which functions are active, outermost first, when the first `raise` runs?",
+          question:
+            "Which frames are active, outermost first, when the first `raise` runs? Count the module as one.",
           answer: "The module, `run`, `lend` and `take`.",
           check: {
             kind: "value",
@@ -218,8 +219,7 @@ export default {
           },
         },
         {
-          question:
-            "What is left in `desk.shelf.titles` at the end, and why does the second Dune fail?",
+          question: "What is left in `desk.shelf.titles` at the end?",
           answer:
             "`['Ulysses']`. The first loan removed the only copy of Dune, so the second `take` finds none and raises.",
           check: {
@@ -438,7 +438,7 @@ export default {
       followUps: [
         {
           question:
-            'Replace line 20 with a `try` that appends the average and an `except ZeroDivisionError:` that appends `name + " no readings"`. What is printed?',
+            'Look at the changed program, where line 20 is wrapped in a `try` with an `except ZeroDivisionError:` that appends `name + " no readings"`. What is printed?',
           line: 20,
           replacement:
             'try:\n    out.append(name + " " + str(self.meters[name].average()))\nexcept ZeroDivisionError:\n    out.append(name + " no readings")',

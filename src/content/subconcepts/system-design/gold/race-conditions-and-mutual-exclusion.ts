@@ -1656,7 +1656,8 @@ export default {
       {
         id: "two-web-requests",
         form: "interleaving",
-        prompt: "Describe the same race between two web requests that update one database row.",
+        prompt:
+          "Show how two concurrent web requests updating the same database row can lose one of the updates.",
         judgeLooksFor: [
           "Two requests each read the row, compute in application code, and write the row back.",
           "Both reads come before either write, so one write is lost.",

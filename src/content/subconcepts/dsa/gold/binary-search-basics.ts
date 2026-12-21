@@ -300,7 +300,7 @@ export default {
           },
         },
         {
-          question: "How many prices are still possible at that point?",
+          question: "Just before the fourth guess is computed, how many prices are still possible?",
           answer: "14: every price from 76 to 89.",
           check: {
             kind: "value",
@@ -310,7 +310,8 @@ export default {
           },
         },
         {
-          question: "At that point, what do you know about every price below 76, and how?",
+          question:
+            "Just before the fourth guess is computed, what do you know about every price below 76, and how?",
           answer:
             'None of them is the secret. The host said "higher" after the guess of 75, so the secret is above 75, and `lo` moved to 76.',
           check: { kind: "judged" },
@@ -682,7 +683,7 @@ export default {
       `,
       checkpoints: [
         {
-          question: "How many times does line 5 run in `probes(8, 0)`? Give `hi` after each turn.",
+          question: "How many times does line 5 run in `probes(8, 0)`?",
           answer: "4. `hi` goes 4, 2, 1, 0.",
           check: { kind: "runs", line: 5, when: "n == 8", expected: 4 },
         },

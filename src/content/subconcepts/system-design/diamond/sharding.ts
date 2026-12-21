@@ -812,7 +812,7 @@ export default {
         rows: [
           {
             prompt:
-              "The keys of the ring drill, at 3, 17, 29, 41, 58, 66, 77 and 93, placed by modulo instead, as N goes from 4 to 5",
+              "Eight keys at 3, 17, 29, 41, 58, 66, 77 and 93, placed by modulo, as N goes from 4 to 5",
             cells: {
               moved: "6",
               why: "Only the keys at 3 and 41 leave the same remainder for 4 and for 5.",
@@ -822,7 +822,8 @@ export default {
             },
           },
           {
-            prompt: "The same keys on the ring of that drill, when N5 joins at 72",
+            prompt:
+              "The same eight keys on a ring of positions 0 to 99 with nodes at 10, 35, 60 and 85, when N5 joins at 72",
             cells: { moved: "1", why: "Only the key at 66, in the arc from 60 to 72." },
             calc: { moved: "len([h for h in [3, 17, 29, 41, 58, 66, 77, 93] if 60 < h <= 72])" },
           },
@@ -881,7 +882,7 @@ export default {
         "A ring has positions 0 to 99, and a key belongs to the first point at or clockwise after it, wrapping from 99 to 0. Keys are spread evenly, so a node's share is the number of positions it owns.",
         "Layout 1: nodes A, B, C and D have one point each, at 5, 12, 50 and 90.",
         "Layout 2: each node has three points. A is at 6, 40 and 83; B at 23, 66 and 91; C at 31, 57 and 99; D at 14, 48 and 74.",
-        "Give how many positions each node owns.",
+        "Give how many positions each node owns, or write `None` for a node that has left.",
       ],
       table: {
         promptLabel: "Layout",

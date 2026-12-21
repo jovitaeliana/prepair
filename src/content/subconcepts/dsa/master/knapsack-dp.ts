@@ -182,7 +182,7 @@ export default {
           check: { kind: "runs", line: 5, expected: 12 },
         },
         {
-          question: "What is printed, and which items make the 9?",
+          question: "What is printed?",
           answer:
             "`[0, 0, 3, 4, 6, 7, 9]`. The 9 is the first and third items, 2 + 4 kilos, 3 + 6.",
           check: { kind: "stdout", expected: "[0, 0, 3, 4, 6, 7, 9]\n" },
@@ -230,8 +230,7 @@ export default {
           check: { kind: "value", expr: "ways[3][7]", expected: "1" },
         },
         {
-          question:
-            "When `i` is 4 and `c` is 7, which two values does line 10 combine, and which cells are they?",
+          question: "When `i` is 4 and `c` is 7, which two values does line 10 combine?",
           answer:
             "`ways[3][7]`, 1, for skipping the second 2, and `ways[3][5]`, 2, for taking it: 3 in all.",
           check: {
@@ -292,7 +291,7 @@ export default {
       followUps: [
         {
           question:
-            "Change line 4 so that each item is used at most once, and give the new output.",
+            "Look at the changed program, where line 4 ensures each item is used at most once. What is printed now?",
           line: 4,
           replacement: "for c in range(cap, weight - 1, -1):",
           expected: { kind: "prints", stdout: "5\n12\n" },
@@ -624,7 +623,7 @@ export default {
       subskills: ["state", "take-or-skip"],
       prompt: [
         "Each statement is shown without a label.",
-        'Name the pattern and the words that decided it. For a "partition" or "assign signs" statement, also give the subset-sum target.',
+        "Name the pattern and the words that decided it.",
       ],
       statements: [
         {

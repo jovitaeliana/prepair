@@ -470,7 +470,8 @@ export default {
             },
           },
           {
-            prompt: "t = 1.0 s: a shopper searches for walking boots.",
+            prompt:
+              "t = 1.0 s: a shopper searches for walking boots. The row asks about product 5120.",
             cells: {
               primary: "New title",
               search: "Old title",
@@ -497,7 +498,8 @@ export default {
             calc: { note: ["2.0 + 2", "4.0 + 1", "5.0 - 2.1", "2 + 1"] },
           },
           {
-            prompt: "t = 3.0 s: the shopper searches for walking boots again.",
+            prompt:
+              "t = 3.0 s: the shopper searches for walking boots again. The row asks about product 5120.",
             cells: {
               primary: "New title",
               search: "New title",

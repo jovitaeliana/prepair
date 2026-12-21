@@ -315,7 +315,7 @@ export default {
           check: { kind: "stdout", expected: "4\n3\n2\n2\n1\n[3, 3, 3, 4, 4]\n" },
         },
         {
-          question: "Which cable leaves the count unchanged, and what does that say about it?",
+          question: "Which cable `(a, b)` leaves the count unchanged?",
           answer:
             "`(0, 2)`. Both ends already have the root 3, so the cable joins two machines that were already connected, and it closes a cycle.",
           check: {
@@ -825,7 +825,7 @@ export default {
       subskills: ["adjacency", "state-space-bfs", "union-find"],
       prompt: [
         "Each statement is shown without a label.",
-        "Name the pattern and the words that decided it. For a graph, also say what the nodes and edges are.",
+        "Name the pattern and the words that decided it.",
       ],
       statements: [
         {

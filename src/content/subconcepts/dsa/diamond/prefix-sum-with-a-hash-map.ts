@@ -685,7 +685,7 @@ export default {
       subskills: ["window-fails", "transform"],
       prompt: [
         "Each statement is shown without a label.",
-        "Name the pattern and the words that decided it. For a contiguous run, say whether a window is safe.",
+        "Name the pattern and the words that decided it.",
       ],
       statements: [
         {

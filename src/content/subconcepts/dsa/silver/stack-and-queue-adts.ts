@@ -572,7 +572,7 @@ export default {
       subskills: ["deque-queue"],
       prompt: [
         "A ferry loads cars in the order they reach the ramp. `Queue` keeps them in a `deque` named `items`, made in `__init__`.",
-        "Write `enqueue(car)`, which adds a car at the back, and `dequeue()`, which removes and returns the car at the front. Both must be O(1), so the deque must stay a deque.",
+        "Write `enqueue(car)`, which adds a car at the back, and `dequeue()`, which removes and returns the car at the front, raising `IndexError` when the queue is empty. Both must be O(1), so the deque must stay a deque.",
       ],
       starter: py`
         from collections import deque

@@ -1609,7 +1609,7 @@ export default {
         id: "customer-after-crash",
         form: "crash",
         prompt:
-          "Describe what a customer sees if the server crashes halfway, with and without the transaction.",
+          "A money transfer debits one account and credits another. Describe what a customer sees if the database server crashes between the two updates, with and without a transaction.",
         judgeLooksFor: [
           "Without: the money has left one account and not arrived in the other.",
           "With: after restart neither change is there, and the customer can try again.",

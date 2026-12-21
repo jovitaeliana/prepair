@@ -173,7 +173,7 @@ export default {
           },
         },
         {
-          question: "How many calls to `total` are active at that point?",
+          question: "When the base case is reached, how many calls to `total` are active?",
           answer: "Four.",
           check: {
             kind: "value",

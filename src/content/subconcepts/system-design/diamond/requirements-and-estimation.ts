@@ -1775,7 +1775,7 @@ export default {
         id: "over-built-diagram",
         form: "critique",
         prompt:
-          "A team holiday-booking tool has these requirements: staff can request days off, managers can approve or decline, everyone can see the team calendar; the company has 400 staff; the tool stays up when one server fails. The displayed diagram has a client, a load balancer, two app instances, three caches (one each for requests, approvals and calendar reads), and a database split into four shards by staff ID. Name the parts that the requirements do not justify.",
+          "A team holiday-booking tool has these requirements: staff can request days off, managers can approve or decline, everyone can see the team calendar; the company has 400 staff; the tool stays up when one server fails. The proposed diagram has a client, a load balancer, two app instances, three caches (one each for requests, approvals and calendar reads), and a database split into four shards by staff ID. Name the parts that the requirements do not justify.",
         judgeLooksFor: [
           "All three caches: 400 staff make a tiny read load, and caches add staleness to approvals.",
           "The shards: the data of 400 staff fits on one database, and sharding by staff ID turns the team calendar into a query across every shard.",

@@ -589,8 +589,7 @@ export default {
       `),
       checkpoints: [
         {
-          question:
-            "List the values returned from line 16, in the order the calls return, and say which node each belongs to.",
+          question: "List the values returned from line 16, in the order the calls return.",
           answer: "-2, 5, 11, -6, -2, 6: nodes -2, 5, 8, -6, 4 and the root, -3.",
           check: {
             kind: "value",
@@ -600,7 +599,7 @@ export default {
           },
         },
         {
-          question: "What is `best` just after each node finishes, in the same order?",
+          question: "What is `best` just after each node finishes, in the order the calls return?",
           answer: "-2, 5, 11, 11, 11, 11.",
           check: {
             kind: "value",
@@ -761,8 +760,7 @@ export default {
           },
         },
         {
-          question:
-            "How many times does line 12 compare two values in the whole program? Are the two 5s ever compared in the second call?",
+          question: "How many times does line 12 compare two values in the whole program?",
           answer:
             "6: four pairs of nodes in the first call and two in the second. The 5s are never compared in the second call, because the left half returned `False` and `and` never evaluates its right side.",
           check: { kind: "runs", line: 12, expected: 6 },

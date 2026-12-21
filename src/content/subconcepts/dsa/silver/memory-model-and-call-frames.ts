@@ -199,7 +199,8 @@ export default {
       `,
       checkpoints: [
         {
-          question: "Give the call stack, outermost first, the first time line 2 is about to run.",
+          question:
+            "Give the call stack, outermost first, the first time line 2 is about to run. Count the module as one.",
           answer:
             "The module frame, then `run`, `stage` and `record`: four frames, one per active call.",
           check: {
@@ -284,7 +285,8 @@ export default {
       `,
       checkpoints: [
         {
-          question: "Give the call stack, outermost first, the first time line 2 runs.",
+          question:
+            "Give the call stack, outermost first, the first time line 2 runs. Count the module as one.",
           answer: "The module frame, then `audit`, `gather` and `tidy`.",
           check: {
             kind: "value",
@@ -311,7 +313,8 @@ export default {
           check: { kind: "runs", line: 2, expected: 3 },
         },
         {
-          question: "Give the call stack when line 11 runs.",
+          question:
+            "Give the call stack when line 11 runs, outermost first. Count the module as one.",
           answer:
             "The module frame, `audit` and `tally`. `gather` returned before `tally` was called, so its frame is gone.",
           check: {
@@ -570,7 +573,7 @@ export default {
       ],
       followUps: [
         {
-          question: "Line 7 becomes `b[1] = [8]`. What does line 9 print now?",
+          question: "Line 7 becomes `b[1] = [8]`. What is printed now?",
           line: 7,
           replacement: "b[1] = [8]",
           expected: {
@@ -624,7 +627,7 @@ export default {
           },
         },
         {
-          question: "How many times does line 6 run, and so how many row objects does `safe` hold?",
+          question: "How many times does line 6 run?",
           answer: "3 times, so three separate rows.",
           check: { kind: "runs", line: 6, expected: 3 },
         },
@@ -682,7 +685,7 @@ export default {
       ],
       followUps: [
         {
-          question: "Line 2 becomes `xs.clear()`. What is printed now?",
+          question: "Line 2 becomes `xs.clear()`. What happens now?",
           line: 2,
           replacement: "xs.clear()",
           expected: { kind: "raises", exception: "IndexError", stdout: "[]\n" },
@@ -1762,7 +1765,8 @@ export default {
       `,
       checkpoints: [
         {
-          question: "Which frames are on the call stack at line 5, outermost first?",
+          question:
+            "Which frames are on the call stack at line 5, outermost first? Count the module as one.",
           answer: "The module frame, `report` and `scale`.",
           check: {
             kind: "value",

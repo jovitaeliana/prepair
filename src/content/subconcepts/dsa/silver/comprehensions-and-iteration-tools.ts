@@ -158,8 +158,7 @@ export default {
           },
         },
         {
-          question:
-            "Which `for` clause on line 3 is the outer loop, and how can you tell from `skus`?",
+          question: "Which `for` clause on line 3 is the outer loop?",
           answer:
             "`for s in sizes`, the first one. Every colour for `'S'` comes before any colour for `'M'`.",
           check: {
@@ -227,7 +226,8 @@ export default {
       ],
       followUps: [
         {
-          question: "Line 2 becomes `print([n for n in nums if n])`. What does it print now?",
+          question:
+            "Line 2 becomes `print([n for n in nums if n])`. What does the program print now?",
           line: 2,
           replacement: "print([n for n in nums if n])",
           expected: {

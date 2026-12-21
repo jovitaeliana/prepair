@@ -172,8 +172,7 @@ export default {
           check: { kind: "value", expr: "p[3] - p[2]", expected: "0" },
         },
         {
-          question:
-            "How many times does line 4 run, and what is the cost of the build for n values?",
+          question: "How many times does line 4 run?",
           answer: "5 times, once per value, so the build is O(n) time and O(n) extra space.",
           check: { kind: "runs", line: 4, expected: 5 },
         },

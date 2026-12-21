@@ -411,7 +411,7 @@ export default {
       table: {
         promptLabel: "Event",
         columns: [
-          { id: "when", label: "When (ms)", marking: "exact" },
+          { id: "when", label: "When or how long (ms)", marking: "exact" },
           { id: "what", label: "What follows", marking: "judged" },
         ],
         rows: [
@@ -738,7 +738,8 @@ export default {
             calc: { until: "1 + 8", sees: ["10 - 9.5", "5 - 0"] },
           },
           {
-            prompt: "7. Another design: holds have no expiry. Raj tries at minute 30.",
+            prompt:
+              "7. Another design: holds have no expiry. Raj tries at minute 30. Write `Never` in Held until when a hold has no expiry.",
             cells: {
               holder: "Mia",
               until: "Never",

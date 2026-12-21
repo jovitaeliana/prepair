@@ -172,7 +172,7 @@ export default {
           check: { kind: "judged" },
         },
         {
-          question: "What is the first row of `ways`, and why?",
+          question: "What is the first row of `ways`?",
           answer:
             "`[1, 1, 1, 1]`: a junction in the top row can only be reached by moving east along it.",
           check: { kind: "value", expr: "ways[0]", expected: "[1, 1, 1, 1]" },
@@ -243,7 +243,7 @@ export default {
       `,
       checkpoints: [
         {
-          question: "What does column 0 hold once lines 3 and 4 have run, and why?",
+          question: "What does column 0 hold once lines 3 and 4 have run?",
           answer:
             "`[0, 1, 2, 3, 4]`: the first `i` letters of rate against an empty word need all `i` deleted.",
           check: {
@@ -308,7 +308,7 @@ export default {
       followUps: [
         {
           question:
-            "Change line 3 so that the first row stops at the first block, and give the new output.",
+            "Look at the changed program, where the first row stops at the first block. What is printed now?",
           line: 3,
           replacement:
             'ways = [[0 if "#" in plan[0][: c + 1] else 1 for c in range(cols)]] + [[0] * cols for _ in range(rows - 1)]',
@@ -357,7 +357,7 @@ export default {
       title: "One row and an overwritten diagonal",
       subskills: ["fill-order"],
       prompt: [
-        "This is `deletions` from the trace drill, reduced to one row: `row[j]` holds the cell above until it is overwritten with the current one.",
+        "`deletions(a, b)` tries to find the fewest character deletions needed to make `a` and `b` equal using one row: `row[j]` holds the cell above until it is overwritten with the current one.",
         "Give the output without running the code.",
       ],
       program: py`
@@ -420,7 +420,8 @@ export default {
       ],
       followUps: [
         {
-          question: "Change line 5 so that every neighbour is ready, and give the new output.",
+          question:
+            "Look at the changed program, where line 5 fills each row so every neighbour is ready. What is printed now?",
           line: 5,
           replacement: "for c in range(cols):",
           expected: { kind: "prints", stdout: "[2, 9, 10]\n12\n" },
@@ -625,8 +626,7 @@ export default {
           },
         },
         {
-          question:
-            "Just before line 7 runs for r = 1 and c = 1, what are `best[c]` and `left`, and which cells of a full table do they stand for?",
+          question: "Just before line 7 runs for r = 1 and c = 1, what are `best[c]` and `left`?",
           answer:
             "`best[c]` is 3, still the cell above, (0, 1). `left` is 4, already the current row's cell to the left, (1, 0).",
           check: {
@@ -643,7 +643,7 @@ export default {
           check: { kind: "stdout", expected: "[4, 10, 15]\n" },
         },
         {
-          question: "How many times does line 7 run, and what are the time and the extra space?",
+          question: "How many times does line 7 run?",
           answer:
             "9, once per tree. Time is O(rows times columns); the extra space is one row, O(columns), against O(rows times columns) for the full table.",
           check: { kind: "runs", line: 7, expected: 9 },
@@ -716,7 +716,7 @@ export default {
       subskills: ["dp-or-search", "table-meaning"],
       prompt: [
         "Each statement is shown without a label.",
-        "Name the pattern and the words that decided it. For a grid, say whether moves are restricted.",
+        "Name the pattern and the words that decided it.",
       ],
       statements: [
         {

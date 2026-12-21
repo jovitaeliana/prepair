@@ -196,7 +196,7 @@ export default {
         },
         {
           question:
-            "Which nodes do those calls belong to, outermost first, and which line is each outer call paused on?",
+            "When `h` is appended on line 10, which nodes do the active `walk` calls belong to, outermost first, and which line is each outer call paused on?",
           answer:
             "k on line 11, d on line 12, g on line 12, and h itself. They are the path from the root to h; a has already returned.",
           check: { kind: "judged" },
@@ -605,7 +605,7 @@ export default {
           check: { kind: "runs", line: 8, when: "out is a", expected: 15 },
         },
         {
-          question: "And `walk(bushy, b)`?",
+          question: "How many calls does `walk(bushy, b)` make, counting calls on `None`?",
           answer: "Also 15. The shape does not change the number of calls.",
           check: { kind: "runs", line: 8, when: "out is b", expected: 15 },
         },
@@ -620,7 +620,7 @@ export default {
           },
         },
         {
-          question: "And for `bushy`?",
+          question: "How many `walk` calls are active at the deepest point for `bushy`?",
           answer: "4: three levels of nodes and one empty child.",
           check: {
             kind: "value",

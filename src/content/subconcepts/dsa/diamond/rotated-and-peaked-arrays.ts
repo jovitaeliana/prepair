@@ -182,7 +182,8 @@ export default {
           },
         },
         {
-          question: "What does the test `slots[mid] <= last` give at each of those turns?",
+          question:
+            "What does the test `slots[mid] <= last` give each time line 6 is reached, in order?",
           answer: "`False`, then `True`, then `True`.",
           check: {
             kind: "value",
@@ -264,8 +265,7 @@ export default {
           },
         },
         {
-          question:
-            "On the first turn for 85, which half is judged sorted, and why does the search then keep `lo..mid - 1`?",
+          question: "On the first turn for 85, which half is judged sorted: left or right?",
           answer:
             "The right half, because `route[0]` is 70 and `route[4]` is 11, so the break is on the left. 85 is not between 11 and 41, so it can only be in the left part.",
           check: {
@@ -504,7 +504,7 @@ export default {
       `,
       checkpoints: [
         {
-          question: "What is `hi` before the first turn, and why is it sure to be enough?",
+          question: "What is `hi` before the first turn?",
           answer:
             "27. The fastest press alone makes a poster every 3 minutes, so in 3 times 9 = 27 minutes it makes all 9 by itself.",
           check: { kind: "value", expr: "hi", expected: "27", at: { line: 9, hit: 1 } },
@@ -520,7 +520,7 @@ export default {
           },
         },
         {
-          question: "Give `made` at each of those turns.",
+          question: "Give `made` each time line 12 is reached, in order.",
           answer: "9, 4, 7, 9 and 9.",
           check: {
             kind: "value",

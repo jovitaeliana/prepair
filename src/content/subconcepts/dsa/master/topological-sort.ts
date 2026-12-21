@@ -653,7 +653,7 @@ export default {
           check: { kind: "value", expr: "node", expected: '"serve"', at: { line: 12, hit: 1 } },
         },
         {
-          question: "What is `state` just before that node is marked done?",
+          question: "In the first call, what is `state` just before the first node is marked done?",
           answer: "boil, steep, pour and serve are active, and cup is still new.",
           check: {
             kind: "value",
@@ -699,7 +699,7 @@ export default {
       subskills: ["edge-direction", "cycle-check"],
       prompt: [
         "Each statement is shown without a label.",
-        "Name the pattern and the words that decided it. For an ordering problem, say which way the edges point.",
+        "Name the pattern and the words that decided it.",
       ],
       statements: [
         {

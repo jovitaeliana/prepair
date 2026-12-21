@@ -363,7 +363,8 @@ export default {
       title: "Queries PostgreSQL refuses, and NULL in aggregates",
       subskills: ["queries"],
       prompt: [
-        "Use the `orders` table from the drill before, run in PostgreSQL, with one more row: `(8, 'max', NULL, 'paid')`.",
+        "The `orders` table, run in PostgreSQL:",
+        "```sql\nid | customer | amount | status\n 1 | kim      |     30 | paid\n 2 | kim      |     45 | paid\n 3 | lee      |     20 | paid\n 4 | lee      |     15 | refunded\n 5 | max      |     60 | paid\n 6 | kim      |     10 | refunded\n 7 | lee      |     25 | paid\n 8 | max      |   NULL | paid\n```",
         "Say whether each query runs. If it does, give its result; if not, say why and fix it.",
       ],
       table: {

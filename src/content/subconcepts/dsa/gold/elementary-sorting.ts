@@ -514,7 +514,7 @@ export default {
           check: { kind: "runs", line: 4, when: "len(nums) == 6", expected: 5 },
         },
         {
-          question: "How many times does the comparison on line 12 run for the same sorted list?",
+          question: "How many times does the comparison on line 12 run for the sorted list of six?",
           answer: "15: 5 + 4 + 3 + 2 + 1, the same as for any list of six.",
           check: { kind: "runs", line: 12, expected: 15 },
         },

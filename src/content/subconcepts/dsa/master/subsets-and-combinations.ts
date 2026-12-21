@@ -321,7 +321,7 @@ export default {
         },
         {
           question:
-            "Why does this loop start from the first runner every time, when `committees` passed a start index?",
+            "Why does this loop start from the first runner every time instead of passing a `start` index?",
           answer:
             "Order matters on a podium, so kai-lu and lu-kai are different answers, and lu must be able to come before kai. The used set stops a runner appearing twice in one podium instead.",
           check: { kind: "judged" },
@@ -617,7 +617,7 @@ export default {
       subskills: ["pruning"],
       prompt: [
         'Write `no_double_b(n)`, which returns every string of length n made of the letters "a" and "b" in which no two "b"s are next to each other, in any order.',
-        "Cut a branch as soon as it breaks the rule, instead of building every string and filtering at the end. The tests check the answers; the pruning drill shows what the cut saves.",
+        "Cut a branch as soon as it breaks the rule, instead of building every string and filtering at the end.",
       ],
       starter: py`
         def no_double_b(n):
@@ -852,7 +852,7 @@ export default {
       subskills: ["start-index-and-used", "output-size"],
       prompt: [
         "Each statement is shown without a label.",
-        "Name the pattern and the words that decided it. For backtracking, also say whether order matters.",
+        "Name the pattern and the words that decided it.",
       ],
       statements: [
         {

@@ -492,7 +492,7 @@ export default {
       title: "A memo that outlives its input",
       subskills: ["memo-and-table"],
       prompt: [
-        "`cost(i, tolls)` is the least paid from stop 0 to stop i under the toll rules of the previous drill: moves of 1 or 2 stops, paying every stop stood on. The memo is a module-level dictionary.",
+        "`cost(i, tolls)` is the least paid from stop 0 to stop i: moves of 1 or 2 stops, paying every stop stood on. The memo is a module-level dictionary.",
         "Give the output without running the code.",
       ],
       program: py`
@@ -533,7 +533,7 @@ export default {
       title: "Cheapest tolls with two variables",
       subskills: ["rolling-variables"],
       prompt: [
-        "The same toll road, with the table replaced by two variables: `two_back` and `one_back` hold the cheapest cost to stand on the stop two back and one back. `tolls[2:]` is every toll from index 2 on.",
+        "On a toll road (start on stop 0, move 1 or 2 stops at a time, pay every stop stood on), the table is replaced by two variables: `two_back` and `one_back` hold the cheapest cost to stand on the stop two back and one back. `tolls[2:]` is every toll from index 2 on.",
         "Trace the program by hand and answer each question.",
       ],
       tag: "trace:stateful",
@@ -613,7 +613,7 @@ export default {
       title: "A toll table filled from the back",
       subskills: ["define-state", "base-cases"],
       prompt: [
-        "The same toll road again: start on stop 0, moves of 1 or 2 stops, finish on the last stop, pay every stop stood on. This version fills its table from the far end.",
+        "A toll road: start on stop 0, moves of 1 or 2 stops, finish on the last stop, pay every stop stood on. This version fills its table from the far end.",
         "Trace the program by hand and answer each question.",
       ],
       tag: "trace:stateful",
@@ -670,7 +670,7 @@ export default {
       subskills: ["define-state", "recurrence"],
       prompt: [
         "Each statement is shown without a label.",
-        "Name the pattern and the words that decided it. For a DP, say what `dp[i]` would mean.",
+        "Name the pattern and the words that decided it.",
       ],
       statements: [
         {

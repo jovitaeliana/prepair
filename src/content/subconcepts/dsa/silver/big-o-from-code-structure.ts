@@ -292,7 +292,7 @@ export default {
       subskills: ["loop-nest", "log-n"],
       prompt: [
         "Each function counts how many times its innermost line runs.",
-        "Give the output without running the code. Then name the Big-O of each function from how its count changes when n doubles.",
+        "Give the output without running the code.",
       ],
       program: py`
         def s1(n):
@@ -649,7 +649,7 @@ export default {
       subskills: ["log-n"],
       prompt: [
         "In a knockout tournament each round pairs the players still in, and each pair sends one winner on. With an odd number, one player sits out and goes on too, so 5 players leave 3.",
-        "Write `rounds(players)`, which returns how many rounds it takes to get down to one winner. Do it with a loop, without `math`, and say why your loop is O(log n).",
+        "Write `rounds(players)`, which returns how many rounds it takes to get down to one winner. Do it with a loop, without `import`, `math`, `log2` or `bit_length`.",
       ],
       starter: py`
         def rounds(players):
